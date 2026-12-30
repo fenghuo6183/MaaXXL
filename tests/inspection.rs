@@ -1,4 +1,5 @@
-use maa_xxl::inspect::{open_png, Profile};
+use maa_xxl::adb::Frame;
+use maa_xxl::inspect::{open_png, Inspection, InspectionRow, Profile};
 use std::{fs, path::PathBuf};
 
 struct Pack(PathBuf);
@@ -40,6 +41,12 @@ impl Pack {
         }
         enc.write_header().unwrap().write_image_data(&rgb).unwrap();
     }
+    fn scaled_scene(&self, w: u32, h: u32) -> Frame {
+        self.png("input", w, h, |x, y| {
+            scene((2 * x + 1) * 96 / (2 * w), (2 * y + 1) * 64 / (2 * h))
+        });
+        open_png(&self.0.join("input.png")).unwrap()
+    }
 }
 impl Drop for Pack {
     fn drop(&mut self) {
@@ -62,38 +69,94 @@ fn scene(x: u32, y: u32) -> [u8; 4] {
     [12, 13, 14, 255]
 }
 
+fn row(label: &'static str, rect: [u32; 4]) -> InspectionRow {
+    InspectionRow { label, rect }
+}
+
 #[test]
 fn offline_profile_matches_page_and_mixed_rows_at_double_resolution() {
     let pack = Pack::new("mixed");
-    pack.png("input", 192, 128, |x, y| scene(x / 2, y / 2));
     let profile = Profile::load(&pack.0.join("profile.json")).unwrap();
-    let result = profile.inspect(&open_png(&pack.0.join("input.png")).unwrap());
-    assert!(
-        result.contains("日常任务")
-            && result.contains("第 1 行 · 可领")
-            && result.contains("第 2 行 · 付费"),
-        "{result}"
+    let image = pack.scaled_scene(192, 128);
+    let Inspection { text, rows } = profile.inspect_rows(&image);
+    assert_eq!(
+        text,
+        "页面 · 日常任务  /  双标记匹配\r\n第 1 行 · 可领\r\n第 2 行 · 付费"
+    );
+    assert_eq!(profile.inspect(&image), text);
+    assert_eq!(
+        rows,
+        [
+            row("可领", [16, 64, 48, 32]),
+            row("付费", [112, 64, 48, 32]),
+        ]
     );
 }
 
 #[test]
-fn wrong_page_overlay_wrong_shape_and_ambiguous_rows_never_claim() {
-    let pack = Pack::new("unknown");
+fn row_rectangles_cover_fractional_pixels_on_each_image_axis() {
+    let pack = Pack::new("scaled");
     let profile = Profile::load(&pack.0.join("profile.json")).unwrap();
-    for (w, h) in [(96, 64), (96, 96), (96, 32)] {
+    for (w, h, first, second) in [
+        (48, 32, [4, 16, 12, 8], [28, 16, 12, 8]),
+        (129, 86, [10, 43, 33, 22], [75, 43, 33, 22]),
+        // At 250 x 167 the bottom edge is 125.25. Using the x scale would lose a pixel.
+        (250, 167, [20, 83, 64, 43], [145, 83, 64, 43]),
+        (288, 192, [24, 96, 72, 48], [168, 96, 72, 48]),
+    ] {
+        let result = profile.inspect_rows(&pack.scaled_scene(w, h));
+        assert_eq!(
+            result.rows,
+            [row("可领", first), row("付费", second)],
+            "{w}x{h}: {}",
+            result.text
+        );
+    }
+}
+
+#[test]
+fn unmatched_row_can_touch_the_bottom_right_image_edge() {
+    let pack = Pack::new("edge");
+    let path = pack.0.join("profile.json");
+    let config = fs::read_to_string(&path).unwrap();
+    pack.config(&config.replace("[56,32,24,16]", "[72,48,24,16]"));
+    let profile = Profile::load(&path).unwrap();
+    let result = profile.inspect_rows(&pack.scaled_scene(129, 86));
+    assert_eq!(result.rows[1], row("无法判断（不匹配）", [96, 64, 33, 22]));
+    assert!(result.text.ends_with("第 2 行 · 无法判断（不匹配）"));
+}
+
+#[test]
+fn wrong_page_overlay_and_wrong_shape_report_the_reason_without_rows() {
+    let pack = Pack::new("wrong-page");
+    let profile = Profile::load(&pack.0.join("profile.json")).unwrap();
+    for (w, h, cover_x, reason) in [
+        (96, 64, 0, "无法判断 · 页面标记 1 不符"),
+        (96, 64, 64, "无法判断 · 页面标记 2 不符"),
+        (96, 96, 96, "无法判断 · 画面比例或尺寸不符"),
+        (96, 32, 96, "无法判断 · 画面比例或尺寸不符"),
+        (45, 30, 45, "无法判断 · 画面比例或尺寸不符"),
+        (291, 194, 291, "无法判断 · 画面比例或尺寸不符"),
+    ] {
         pack.png("input", w, h, |x, y| {
-            if h == 64 && x >= 64 && y < 16 {
+            if (cover_x..cover_x + 24).contains(&x) && y < 16 {
                 [255; 4]
             } else {
                 scene(x, y)
             }
         });
-        let result = profile.inspect(&open_png(&pack.0.join("input.png")).unwrap());
-        assert!(
-            result.contains("无法判断") && !result.contains("可领"),
-            "{result}"
-        );
+        let image = open_png(&pack.0.join("input.png")).unwrap();
+        let result = profile.inspect_rows(&image);
+        assert_eq!(result.text, reason);
+        assert_eq!(profile.inspect(&image), reason);
+        assert!(result.rows.is_empty());
     }
+}
+
+#[test]
+fn ambiguous_rows_stay_locatable_without_claiming() {
+    let pack = Pack::new("unknown");
+    let profile = Profile::load(&pack.0.join("profile.json")).unwrap();
     pack.png("input", 96, 64, |x, y| {
         let mut c = scene(x, y);
         if (8..32).contains(&x) && (32..48).contains(&y) {
@@ -105,10 +168,17 @@ fn wrong_page_overlay_wrong_shape_and_ambiguous_rows_never_claim() {
         }
         c
     });
-    let result = profile.inspect(&open_png(&pack.0.join("input.png")).unwrap());
-    assert!(
-        result.contains("第 1 行 · 无法判断") && result.contains("第 2 行 · 付费"),
-        "{result}"
+    let result = profile.inspect_rows(&open_png(&pack.0.join("input.png")).unwrap());
+    assert_eq!(
+        result.text,
+        "页面 · 日常任务  /  双标记匹配\r\n第 1 行 · 无法判断（相似）\r\n第 2 行 · 付费"
+    );
+    assert_eq!(
+        result.rows,
+        [
+            row("无法判断（相似）", [8, 32, 24, 16]),
+            row("付费", [56, 32, 24, 16]),
+        ]
     );
 }
 

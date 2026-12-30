@@ -1,7 +1,10 @@
 //! Win32 UI. Only the window thread owns controls and preview pixels.
 //! Workers receive a copy of the selected device and return data over a channel.
+#[cfg(not(target_arch = "x86_64"))]
+compile_error!("MaaXXL requires a Windows x64 target.");
+
 use maa_xxl::adb::{find_adb, Adb, Device, Frame, Program, Version, MIN_API};
-use maa_xxl::inspect::{open_png, Profile};
+use maa_xxl::inspect::{open_png, InspectionRow, Profile};
 use maa_xxl::ports::{self, Discovery};
 use std::{
     cell::{Cell, RefCell},
@@ -22,7 +25,7 @@ use windows_sys::{
                 GetOpenFileNameW, OFN_DONTADDTORECENT, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR,
                 OFN_PATHMUSTEXIST, OPENFILENAMEW,
             },
-            Input::KeyboardAndMouse::{EnableWindow, GetKeyState},
+            Input::KeyboardAndMouse::{EnableWindow, GetKeyState, SetFocus, VK_SHIFT, VK_TAB},
             WindowsAndMessaging::*,
         },
     },
@@ -53,6 +56,9 @@ const RESULT: usize = 121;
 const RESULT_TITLE: usize = 122;
 const EXAMPLE_HANT: usize = 123;
 const SOURCE: usize = 124;
+const ROWS: usize = 125;
+const ROW_HINT: usize = 126;
+const REPORT_TITLE: usize = 127;
 // Static control styles (not exported by WindowsAndMessaging).
 const SS_NOPREFIX: u32 = 0x0080;
 const SS_ENDELLIPSIS: u32 = 0x4000;
@@ -111,6 +117,7 @@ struct App {
     profile: RefCell<Option<Box<Profile>>>,
     devices: RefCell<Vec<Device>>,
     image: RefCell<Option<Frame>>,
+    rows: RefCell<Vec<InspectionRow>>,
     fit: Cell<bool>,
     pending: RefCell<Option<Receiver<Outcome>>>,
     discard: Cell<bool>,
@@ -170,6 +177,7 @@ pub fn run() -> Result<(), String> {
             profile: RefCell::default(),
             devices: RefCell::default(),
             image: RefCell::default(),
+            rows: RefCell::default(),
             fit: Cell::new(true),
             pending: RefCell::default(),
             discard: Cell::new(false),
@@ -210,8 +218,24 @@ pub fn run() -> Result<(), String> {
                 _ => {}
             }
             if msg.message == WM_KEYDOWN {
-                if msg.wParam == 9 && IsDialogMessageW(hwnd, &msg) != 0 {
+                if msg.wParam == 0x1b && app.selected_rect().is_some() {
+                    SendMessageW(app.control(ROWS), LB_SETCURSEL, usize::MAX, 0);
+                    app.redraw_preview();
                     continue;
+                }
+                if msg.wParam == VK_TAB as usize {
+                    // Multiline EDIT controls claim Tab even when read-only.
+                    if msg.hwnd == app.control(RESULT) || msg.hwnd == app.control(STATUS) {
+                        let backward = GetKeyState(VK_SHIFT as i32) < 0;
+                        let next = GetNextDlgTabItem(hwnd, msg.hwnd, backward.into());
+                        if !next.is_null() {
+                            SetFocus(next);
+                            continue;
+                        }
+                    }
+                    if IsDialogMessageW(hwnd, &msg) != 0 {
+                        continue;
+                    }
                 }
                 if msg.wParam == 0x74 || (msg.wParam == 0x52 && GetKeyState(0x11) < 0) {
                     app.start(Request::Refresh);
@@ -290,7 +314,7 @@ unsafe extern "system" fn preview_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
     let data = GetWindowLongPtrW(GetParent(hwnd), GWLP_USERDATA);
     if let Some(app) = (data as *const App).as_ref() {
         if let Some(frame) = app.image.borrow().as_ref() {
-            paint_frame(hdc, &rect, frame, app.fit.get());
+            paint_frame(hdc, &rect, frame, app.fit.get(), app.selected_rect());
         } else {
             SetBkMode(hdc, TRANSPARENT as i32);
             SetTextColor(hdc, 0x00826E5D);
@@ -318,7 +342,7 @@ unsafe extern "system" fn preview_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
     0
 }
 
-unsafe fn paint_frame(hdc: HDC, rect: &RECT, frame: &Frame, fit: bool) {
+unsafe fn paint_frame(hdc: HDC, rect: &RECT, frame: &Frame, fit: bool, selected: Option<[u32; 4]>) {
     let scale = if fit {
         ((rect.right - 24).max(1) as f64 / frame.width as f64)
             .min((rect.bottom - 24).max(1) as f64 / frame.height as f64)
@@ -328,6 +352,30 @@ unsafe fn paint_frame(hdc: HDC, rect: &RECT, frame: &Frame, fit: bool) {
     };
     let width = ((frame.width as f64 * scale).round() as i32).max(1);
     let height = ((frame.height as f64 * scale).round() as i32).max(1);
+    let mut left = (rect.right - width) / 2;
+    let mut top = (rect.bottom - height) / 2;
+    // Use the rounded destination size passed to StretchDIBits on each axis.
+    // Round the two edges outwards so the outline never hides button pixels.
+    let outline = selected.map(|[x, y, w, h]| {
+        let project = |start: u32, len: u32, src: u32, dest: i32, view: i32, offset: &mut i32| {
+            let start = start as u64;
+            let a = (start * dest as u64 / src as u64) as i32;
+            let b = ((start + len as u64) * dest as u64).div_ceil(src as u64) as i32;
+            if !fit && dest + 8 > view {
+                // Keep the target in view while avoiding unnecessary blank margins.
+                *offset = ((view - a - b) / 2).clamp(view - dest - 4, 4);
+            }
+            (*offset + a, *offset + b)
+        };
+        let (left, right) = project(x, w, frame.width, width, rect.right, &mut left);
+        let (top, bottom) = project(y, h, frame.height, height, rect.bottom, &mut top);
+        RECT {
+            left,
+            top,
+            right,
+            bottom,
+        }
+    });
     let info = BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
             biSize: mem::size_of::<BITMAPINFOHEADER>() as u32,
@@ -346,8 +394,8 @@ unsafe fn paint_frame(hdc: HDC, rect: &RECT, frame: &Frame, fit: bool) {
     SetBrushOrgEx(hdc, 0, 0, ptr::null_mut());
     StretchDIBits(
         hdc,
-        (rect.right - width) / 2,
-        (rect.bottom - height) / 2,
+        left,
+        top,
         width,
         height,
         0,
@@ -359,6 +407,17 @@ unsafe fn paint_frame(hdc: HDC, rect: &RECT, frame: &Frame, fit: bool) {
         DIB_RGB_COLORS,
         SRCCOPY,
     );
+    if let Some(mut bounds) = outline {
+        // COLORREF uses BGR byte order. Both strokes sit outside the source area.
+        for color in [0x00FFE500, 0x003E2614] {
+            let brush = CreateSolidBrush(color);
+            for _ in 0..2 {
+                InflateRect(&mut bounds, 1, 1);
+                FrameRect(hdc, &bounds, brush);
+            }
+            DeleteObject(brush);
+        }
+    }
 }
 
 impl App {
@@ -369,6 +428,7 @@ impl App {
     unsafe fn create_controls(&self, body: HFONT, heading: HFONT) -> Result<(), String> {
         let edit = WS_TABSTOP | ES_AUTOHSCROLL as u32;
         let button = WS_TABSTOP | BS_PUSHBUTTON as u32;
+        let list = WS_TABSTOP | WS_VSCROLL | (LBS_NOTIFY | LBS_NOINTEGRALHEIGHT) as u32;
         let items = [
             (HEADER, w!("STATIC"), "MaaXXL", 0),
             (HINT, w!("STATIC"), "只读 · 不操作游戏", 0),
@@ -379,12 +439,7 @@ impl App {
             (PORT, w!("EDIT"), "", edit),
             (CONNECT, w!("BUTTON"), "连接端口", button),
             (REFRESH, w!("BUTTON"), "刷新", button),
-            (
-                DEVICES,
-                w!("LISTBOX"),
-                "",
-                WS_TABSTOP | WS_VSCROLL | (LBS_NOTIFY | LBS_NOINTEGRALHEIGHT) as u32,
-            ),
+            (DEVICES, w!("LISTBOX"), "", list),
             (DIAGNOSE, w!("BUTTON"), "诊断", button),
             (CAPTURE, w!("BUTTON"), "截图", button),
             (ZOOM, w!("BUTTON"), "原始尺寸", button),
@@ -396,6 +451,9 @@ impl App {
             (EXAMPLE_HANT, w!("BUTTON"), "繁中示例", button),
             (PROFILE, w!("STATIC"), "未加载模板", 0),
             (RESULT_TITLE, w!("STATIC"), "识别结果", 0),
+            (ROW_HINT, w!("STATIC"), "选行定位   ↑ ↓ 切换   Esc 取消", 0),
+            (ROWS, w!("LISTBOX"), "", list),
+            (REPORT_TITLE, w!("STATIC"), "完整报告 · 可选中文本复制", 0),
             (
                 RESULT,
                 w!("EDIT"),
@@ -412,7 +470,7 @@ impl App {
             (STATUS, w!("EDIT"), "", (ES_READONLY | ES_MULTILINE) as u32),
         ];
         for (id, class, text, style) in items {
-            let edge = if matches!(id, PATH | PORT | DEVICES) {
+            let edge = if matches!(id, PATH | PORT | DEVICES | ROWS) {
                 WS_EX_CLIENTEDGE
             } else {
                 0
@@ -482,7 +540,7 @@ impl App {
             let left = left.min(320);
             place(RESULT_TITLE, 20, 66, left, 26);
             place(PROFILE, 20, 99, left, 25);
-            place(RESULT, 20, 132, left, h - 252);
+            self.layout_results(132, left, h - 252);
             place(ZOOM, 20, h - 104, 100, 32);
             place(CLEAR, 128, h - 104, 80, 32);
             place(SOURCE, left + 36, 66, w - left - 56, 25);
@@ -509,9 +567,41 @@ impl App {
         place(DEVICES, 20, top, left, middle - top);
         place(RESULT_TITLE, 20, middle + 14, left, 26);
         place(PROFILE, 20, middle + 43, left, 25);
-        place(RESULT, 20, middle + 74, left, h - middle - 126);
+        self.layout_results(middle + 74, left, h - middle - 126);
         place(SOURCE, left + 36, top, w - left - 56, 25);
         place(PREVIEW, left + 36, top + 28, w - left - 56, h - top - 80);
+    }
+
+    unsafe fn layout_results(&self, top: i32, width: i32, height: i32) {
+        let count = self.rows.borrow().len() as i32;
+        let mut y = top;
+        let list = self.control(ROWS);
+        let hint = self.control(ROW_HINT);
+        let title = self.control(REPORT_TITLE);
+        if count > 0 {
+            let item = SendMessageW(list, LB_GETITEMHEIGHT, 0, 0).max(1) as i32;
+            // Keep the report scrollable and at least two rows usable at minimum size.
+            let rows = count.min(((height - 80) / (2 * item)).max(2));
+            let list_height = rows * item + 4;
+            MoveWindow(hint, 20, y, width, 23, 1);
+            y += 25;
+            MoveWindow(list, 20, y, width, list_height, 1);
+            y += list_height + 8;
+            MoveWindow(title, 20, y, width, 23, 1);
+            y += 25;
+        }
+        let show = if count > 0 { SW_SHOWNA } else { SW_HIDE };
+        for control in [hint, list, title] {
+            ShowWindow(control, show);
+        }
+        MoveWindow(
+            self.control(RESULT),
+            20,
+            y,
+            width,
+            (top + height - y).max(1),
+            1,
+        );
     }
 
     unsafe fn set(&self, id: usize, text: &str) {
@@ -556,10 +646,21 @@ impl App {
         None
     }
 
+    unsafe fn selected_rect(&self) -> Option<[u32; 4]> {
+        let index = SendMessageW(self.control(ROWS), LB_GETCURSEL, 0, 0);
+        self.rows.borrow().get(index as usize).map(|row| row.rect)
+    }
+
+    unsafe fn redraw_preview(&self) {
+        let preview = self.control(PREVIEW);
+        InvalidateRect(preview, ptr::null(), 0);
+        UpdateWindow(preview);
+    }
+
     unsafe fn set_fit(&self, fit: bool) {
         self.fit.set(fit);
         self.set(ZOOM, if fit { "原始尺寸" } else { "适应窗口" });
-        InvalidateRect(self.control(PREVIEW), ptr::null(), 0);
+        self.redraw_preview();
     }
 
     unsafe fn example(&self, language: &str) {
@@ -606,10 +707,12 @@ impl App {
         }
         self.image.replace(image);
         self.recognize();
-        InvalidateRect(self.control(PREVIEW), ptr::null(), 0);
     }
 
     unsafe fn recognize(&self) {
+        let list = self.control(ROWS);
+        self.rows.borrow_mut().clear();
+        SendMessageW(list, LB_RESETCONTENT, 0, 0);
         self.set(
             RESULT_TITLE,
             if self.image.borrow().is_none() {
@@ -633,9 +736,33 @@ impl App {
             (Some(_), Some(p)) if p.synthetic() && self.from_device.get() => {
                 "无法判断 · 设备截图需本机模板".into()
             }
-            (Some(image), Some(p)) => p.inspect(image),
+            (Some(image), Some(p)) => {
+                let report = p.inspect_rows(image);
+                if report.rows.is_empty() {
+                    format!(
+                        "{}\r\n\r\n请打开同一页面的完整图片，或加载与当前画面匹配的模板。",
+                        report.text
+                    )
+                } else {
+                    let mut text = report.text;
+                    for (i, row) in report.rows.iter().enumerate() {
+                        let label = wide(&format!("第 {} 行 · {}", i + 1, row.label));
+                        if SendMessageW(list, LB_ADDSTRING, 0, label.as_ptr() as isize) < 0 {
+                            SendMessageW(list, LB_RESETCONTENT, 0, 0);
+                            text.push_str("\r\n无法显示定位列表，请重新加载模板。");
+                            break;
+                        }
+                    }
+                    if SendMessageW(list, LB_GETCOUNT, 0, 0) == report.rows.len() as isize {
+                        self.rows.replace(report.rows);
+                    }
+                    text
+                }
+            }
         };
         self.set(RESULT, &result);
+        self.layout();
+        self.redraw_preview();
     }
 
     unsafe fn reset_devices(&self) {
@@ -653,6 +780,7 @@ impl App {
                 self.reset_devices();
                 self.set(STATUS, "ADB 路径已更改。请确认路径后重新刷新。");
             }
+            (ROWS, LBN_SELCHANGE) => self.redraw_preview(),
             (DEVICES, LBN_SELCHANGE) => {
                 self.discard.set(true);
                 self.set_image(None);

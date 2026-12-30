@@ -4,9 +4,9 @@
 
 ## 不接设备也能试
 
-1. 在仓库根目录运行 `.\dist\MaaXXL.exe --demo`。该模式隐藏设备控件，不查找或调用 ADB。右侧是合成的简中日常任务，左侧第 1 至 5 行依次应为可领、已领、未完成、付费、无法判断。第 5 行模拟加载中。
-2. 点 **原始尺寸**，再点 **繁中示例**。右侧应自动恢复全图预览，显示竖屏“登入獎勵”，左侧显示“合成示例 · 繁体中文 · 登录奖励”。点 **简中示例** 切回横屏。两个按钮都会同时加载对应目录里的 `sample.png` 和 `profile.json`。
-3. 保持简中示例，点 **打开 PNG…**，选择 `dist\demo\zh-Hans\wrong-page.png`。右上角标记被遮住，按钮还在，结果应为“无法判断 · 页面标记 2 不符”。旧行结论应全部消失。
+1. 在仓库根目录运行 `.\dist\MaaXXL.exe --demo`。该模式隐藏设备控件，不查找或调用 ADB。右侧是合成的简中日常任务，左侧第 1 至 5 行依次应为可领、已领、未完成、付费、无法判断。第 5 行模拟加载中。初始不选中任何行。点击第 4 行，再按 ↓ 移到第 5 行，检查双色空心框是否跟随，按钮文字应保持可读。
+2. 点 **原始尺寸**，核对选中的按钮已移到视野内。按 Esc，检查框消失且画面恢复居中。再点 **繁中示例**。右侧应自动恢复全图预览，显示竖屏“登入獎勵”，左侧显示“合成示例 · 繁体中文 · 登录奖励”。点 **简中示例** 切回横屏。两个按钮都会同时加载对应目录里的 `sample.png` 和 `profile.json`。
+3. 保持简中示例，点 **打开 PNG…**，选择 `dist\demo\zh-Hans\wrong-page.png`。右上角标记被遮住，按钮还在，结果应为“无法判断 · 页面标记 2 不符”。行列表和定位框应全部消失，报告会提示换图或加载对应模板。
 4. 单独打开 `dist\demo\zh-Hant\sample.png` 时仍沿用简中横屏模板，程序会提示比例或尺寸不符。点 **加载模板…**，选同目录的 `profile.json` 即可恢复五行判断。
 5. 点 **移除模板** 可保留图片、撤销判定。点 **清空** 可清掉图片和在途结果，保留模板供下张图使用。想连接模拟器时，用不带参数的程序启动正常模式。
 
@@ -76,7 +76,7 @@
 | 连接已变化、PNG 损坏或超时 | 刷新重选，检查设备是否重启或掉线，再取一张。此时旧画面不会被当作成功结果。 |
 | 模板仅支持简体中文和繁体中文 | 从窗口加载不受支持的模板时，当前图片会保留，旧模板和结果会清除。重新选择匹配当前画面的中文模板。 |
 | 设备截图需本机模板 | 示例仅供离线试用。没有真实模板时可先查看截图，不能据此判断奖励。 |
-| 原始尺寸看不全 | 原始尺寸按 1∶1 居中裁切，点“适应窗口”恢复全图。 |
+| 原始尺寸看不全 | 选行可将对应区域移入视野。按 Esc 恢复居中，点“适应窗口”查看全图。 |
 
 如需反馈，只需给出模拟器名称与版本、Android API、点击了哪个按钮、脱敏后的状态文字和画面是否对应。请勿提供账号、验证码、完整日志或私人截图。
 
@@ -100,11 +100,13 @@
 | [src/main.rs](../src/main.rs) | Windows GUI 入口与启动错误提示。 |
 | [src/inspect.rs](../src/inspect.rs) | `open_png` 和设备截图共用 PNG 解码。`Profile::load` 校验中文字形、区域与六张模板，`inspect` 先判页面再逐行判定。 |
 | [tests/make_demo.py](../tests/make_demo.py) · [tests/inspection.rs](../tests/inspection.rs) | 生成两组不同排列的合成画面，分别用来裁模板和验收。Rust 测试覆盖缩放、混合按钮、歧义、非法配置和损坏素材。 |
-| [src/ui.rs](../src/ui.rs) | `App::command` 分派操作。`start` 发起单个后台请求，`poll` 在窗口线程接收结果。`paint_frame` 等比例显示或居中显示原图。 |
+| [src/ui.rs](../src/ui.rs) | `App::command` 分派操作。`start` 发起单个后台请求，`poll` 在窗口线程接收结果。`paint_frame` 用同一组绘制坐标显示原图和选中行的双色外框。 |
 | [src/ports.rs](../src/ports.rs) | 读取已注册 MuMu 安装目录的管理器信息，只接受安卓已启动且公开本机回环端口的实例。跳过已列出的端口，不扫描、不猜端口。其他 ADB 可从现有列表的本机 TCP 地址匹配。单独的 emulator 序列号不能推断 ADB 端口。 |
 | [src/adb.rs](../src/adb.rs) | `find_adb` 尝试 SDK、MuMu 和 PATH。`Adb::devices` 过滤本机序列号，`connect` 校验端口，`diagnose` 读取系统属性，`capture` 校验 PNG 与设备身份。 |
 | [src/tests.rs](../src/tests.rs) | 按命令模拟 ADB，检查错误处理、设备替换、超时和像素顺序。 |
 | [tests/windows_preview.py](../tests/windows_preview.py) · [tests/mock_adb.cs](../tests/mock_adb.cs) | 单独启动交付程序，使用隔离的 ADB 替身、窗口控件和合成图做端到端检查。Python 与 C# 仅用于测试。 |
+
+模板匹配时，`Profile::inspect_rows` 一次生成完整报告和按模板顺序排列的结果行。行矩形使用当前原图的像素坐标，左上向下取整，右下向上取整。整页核验失败时不返回可选行，单行无法判断时仍能定位。窗口切换图片、重载或移除模板时会清空旧选择并重绘。
 
 一次截图的顺序如下。
 
@@ -116,15 +118,17 @@
 
 先按 [README 的构建步骤](../README.md#从源码构建) 生成交付程序。关闭自己打开的旧版本后再覆盖文件。仓库外的同名程序不参与验证。
 
-在 Windows 仓库根目录运行以下命令。桌面测试需要交互式 Windows 桌面、Python 3、支持按窗口取图的 Pillow、Windows 字体与 .NET Framework 64 位 C# 编译器。首次测试会在本项目的 `local\preview-check\rust-native` 中创建临时目录。
+在 Windows x64 源码目录运行以下命令。桌面测试需要交互式 Windows 桌面、64 位 Python 3、支持按窗口取图的 Pillow、Windows 字体与 .NET Framework 64 位 C# 编译器。首次测试会在本项目的 `local\preview-check\rust-native` 中创建临时目录。
 
 ```powershell
-python -X utf8 -B tests/windows_preview.py
+python -X utf8 -B tests/windows_preview.py dist\MaaXXL.exe
 if ($LASTEXITCODE -ne 0) { throw '窗口验收未通过' }
 Get-Content -Encoding utf8 local/preview-check/rust-native/suite.json
 ```
 
-- Rust 单元测试 19 项，识别集成测试 4 项。窗口脚本应输出 23 行 PASS，最终正常退出，报告中失败、跳过与错误均为零。
+- Rust 单元测试 19 项，识别集成测试 7 项。窗口脚本应输出 31 行 PASS，并正常退出。每次运行前会清除上次生成的 `suite.json`。核对新报告包含 31 项检查，失败、跳过与错误均为零，`exe_sha256` 与 `Get-FileHash dist\MaaXXL.exe` 的 SHA-256 一致。
+- 离线演示下用 Tab 从结果列表进入完整报告，再经过缩放等按钮回到列表。测试读取窗口线程的实际焦点，在报告内按 Esc 取消定位，回到列表后用方向键重新定位。简繁两套示例还逐像素检查原始尺寸下按 Esc 恢复居中。
+- 程序只交付 Windows x64 版。窗口脚本在启动前检查指定的 EXE 和临时编译的 x64 替身，核对 PE 签名、AMD64 机器类型 `0x8664` 和 PE32+ 格式 `0x020B`。验证其他分发目录时，把最后一个参数改为其中的程序路径，并保留旁边的 `demo` 目录。
 - 脚本只对它启动的窗口发送操作。它先确认使用临时的 ADB 替身，才会测试连接。模拟的端口值不能用作真实设备配置。
 - 先检查交付目录只有两套中文示例，每套含一个 JSON 和八张 PNG。再验证 `--demo` 下两种字形切换、加载旧版不支持的模板后清除判定、错页拒绝和设备模拟流程。
 - 窗口测试把简中和繁中预览分别保存为 `inspection-demo.png`、`inspection-demo-hant.png`。`mock-window.png`、`lang0.png` 和 `lang1.png` 也只含合成内容，保存在上述本机目录。普通使用时程序不会自动保存截图。构建产物、截图、设备配置与本地进度都不提交。

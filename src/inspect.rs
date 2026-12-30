@@ -14,6 +14,24 @@ const STATES: [(&str, &str); 4] = [
 #[derive(Clone, Copy, Deserialize)]
 struct Area(u32, u32, u32, u32);
 
+impl Area {
+    fn project(self, [cw, ch]: [u32; 2], image: &Frame) -> [u32; 4] {
+        // Round both edges outwards so a partial pixel stays inside the box.
+        fn span(start: u32, length: u32, base: u32, size: u32) -> (u32, u32) {
+            let base = u64::from(base);
+            let scale = |n: u32| u64::from(n) * u64::from(size);
+            let first = ((scale(start) / base) as u32).min(size);
+            let end = (scale(start + length).div_ceil(base) as u32).min(size);
+            (first, end - first)
+        }
+
+        let Area(x, y, w, h) = self;
+        let (left, width) = span(x, w, cw, image.width);
+        let (top, height) = span(y, h, ch, image.height);
+        [left, top, width, height]
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Layout {
@@ -69,6 +87,29 @@ pub struct Profile {
     layout: Layout,
     anchors: [Frame; 2],
     buttons: Vec<Frame>,
+}
+
+#[derive(Debug)]
+pub struct Inspection {
+    pub text: String,
+    /// In template order, empty when the page cannot be verified.
+    pub rows: Vec<InspectionRow>,
+}
+
+impl Inspection {
+    fn rejected(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            rows: Vec::new(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InspectionRow {
+    pub label: &'static str,
+    /// `[x, y, width, height]` in pixels of the inspected image.
+    pub rect: [u32; 4],
 }
 
 fn read_local(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
@@ -168,6 +209,11 @@ impl Profile {
     }
 
     pub fn inspect(&self, image: &Frame) -> String {
+        self.inspect_rows(image).text
+    }
+
+    /// Build the report and row locations in one pass, including uncertain rows.
+    pub fn inspect_rows(&self, image: &Frame) -> Inspection {
         let [w, h] = self.layout.canvas;
         let sx = image.width as f64 / w as f64;
         let sy = image.height as f64 / h as f64;
@@ -175,14 +221,15 @@ impl Profile {
             || (sx / sy - 1.).abs() > 0.003
             || image.bgra.len() as u64 != 4 * image.width as u64 * image.height as u64
         {
-            return "无法判断 · 画面比例或尺寸不符".into();
+            return Inspection::rejected("无法判断 · 画面比例或尺寸不符");
         }
         for (i, (&area, template)) in self.layout.anchors.iter().zip(&self.anchors).enumerate() {
             if self.distance(image, area, template) > 0.075 {
-                return format!("无法判断 · 页面标记 {} 不符", i + 1);
+                return Inspection::rejected(format!("无法判断 · 页面标记 {} 不符", i + 1));
             }
         }
-        let mut report = format!("页面 · {}  /  双标记匹配", self.page());
+        let mut text = format!("页面 · {}  /  双标记匹配", self.page());
+        let mut rows = Vec::with_capacity(self.layout.buttons.len());
         for (i, &area) in self.layout.buttons.iter().enumerate() {
             let mut scores: Vec<_> = self
                 .buttons
@@ -199,9 +246,13 @@ impl Profile {
             } else {
                 label
             };
-            report.push_str(&format!("\r\n第 {} 行 · {label}", i + 1));
+            text.push_str(&format!("\r\n第 {} 行 · {label}", i + 1));
+            rows.push(InspectionRow {
+                label,
+                rect: area.project(self.layout.canvas, image),
+            });
         }
-        report
+        Inspection { text, rows }
     }
 
     fn distance(&self, image: &Frame, Area(x, y, w, h): Area, template: &Frame) -> f64 {
