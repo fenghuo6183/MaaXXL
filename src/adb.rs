@@ -128,7 +128,7 @@ pub(crate) fn execute(mut cmd: Command, limit: Duration) -> Result<Vec<u8>, Stri
     Ok(out)
 }
 
-fn parse_port(s: &str) -> Option<u16> {
+pub(crate) fn parse_port(s: &str) -> Option<u16> {
     if s.len() > 5 || !s.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
@@ -315,7 +315,7 @@ pub fn find_adb() -> Option<PathBuf> {
 }
 
 #[cfg(windows)]
-fn mumu_adb() -> Option<PathBuf> {
+pub(crate) fn mumu_adb() -> Option<PathBuf> {
     use std::{ffi::OsString, os::windows::ffi::OsStringExt, ptr::null_mut};
     use windows_sys::Win32::System::Registry::*;
     let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<_>>();

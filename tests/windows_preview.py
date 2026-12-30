@@ -98,15 +98,17 @@ def test(adb):
     click(REFRESH)
     status("已刷新")
     assert send(LIST, 0x18b) == 4 and send(LIST, 0x188) == -1 and not enabled(SHOT)
+    assert not read(PORT), "Multiple devices must not preselect a port"
     passed("4 local rows, no implicit selection")
     select(0)
     assert not enabled(SHOT)
     click(DIAG)
     status("离线")
     select(1)
-    assert enabled(SHOT)
+    assert enabled(SHOT) and read(PORT) == "16384"
     send(LIST, 0x100, 0x28)
     assert send(LIST, 0x188) == 2 and not enabled(SHOT)
+    assert read(PORT) == "15555"
     click(DIAG)
     status("未授权")
     passed("offline, keyboard selection, unauthorized")

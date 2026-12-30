@@ -201,3 +201,62 @@ fn stalled_child_is_stopped() {
         .contains("超时"));
     assert!(start.elapsed() < Duration::from_secs(5));
 }
+
+#[test]
+fn running_mumu_instances_use_their_reported_ports_only() {
+    let info = br#"{
+       "0":{"index":"0","name":"Player A","is_android_started":true,"adb_port":16432,"adb_host_ip":"127.0.0.1"},
+       "2":{"index":2,"is_android_started":true,"adb_port":"17123","adb_host_ip":"127.0.0.1"},
+       "3":{"is_android_started":false,"adb_port":16384,"adb_host_ip":"127.0.0.1"},
+       "4":{"is_android_started":true,"adb_port":5555,"adb_host_ip":"10.0.0.2"},
+       "5":{"is_android_started":true,"adb_port":0,"adb_host_ip":"127.0.0.1"},
+       "6":{"is_android_started":true,"adb_port":"99999","adb_host_ip":"127.0.0.1"}
+    }"#;
+    let ports = crate::ports::parse(info);
+    assert_eq!(ports.len(), 2);
+    assert!(ports[&16432].contains("Player A"));
+    assert!(ports[&17123].contains('2'));
+    assert!(crate::ports::parse(b"invalid").is_empty());
+}
+
+#[test]
+fn discovery_connects_a_missing_port_then_reuses_its_device() {
+    let ports = crate::ports::parse(
+        br#"{"index":0,"is_android_started":true,"adb_host_ip":"127.0.0.1","adb_port":16384}"#,
+    );
+    let script = Script::default();
+    script.reply("devices -l", "List of devices attached\n");
+    script.reply("connect 127.0.0.1:16384", "connected to 127.0.0.1:16384");
+    script.reply("devices -l", DEVICES);
+    script.reply("devices -l", DEVICES);
+    let adb = Adb(script);
+    let first = crate::ports::match_devices(&adb, ports.clone()).unwrap();
+    assert_eq!(first.devices[1], target());
+    assert_eq!(first.failed, 0);
+    assert_eq!(first.suggestion(), None);
+    let second = crate::ports::match_devices(&adb, ports).unwrap();
+    assert_eq!(second.devices, first.devices);
+    assert!(adb.0 .0.borrow().is_empty());
+}
+
+#[test]
+fn unavailable_port_remains_visible_without_a_fake_device() {
+    let script = Script::default();
+    script.reply("devices -l", "List of devices attached\n");
+    script.reply("connect 127.0.0.1:16424", "failed to connect");
+    let ports = [(16424, "MuMu 1".into())].into();
+    let found = crate::ports::match_devices(&Adb(script), ports).unwrap();
+    assert!(found.devices.is_empty());
+    assert_eq!(found.failed, 1);
+    assert_eq!(found.suggestion(), Some(16424));
+}
+
+#[test]
+fn port_selection_accepts_only_real_loopback_endpoints() {
+    use crate::ports::local_port;
+    assert_eq!(local_port("emulator-5554"), None);
+    assert_eq!(local_port("127.0.0.1:16416"), Some(16416));
+    assert_eq!(local_port("localhost:16416"), Some(16416));
+    assert_eq!(local_port("[::1]:16416"), Some(16416));
+    assert_eq!(local_port("192.168.1.1:16416"), None);
+}
