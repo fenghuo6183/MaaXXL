@@ -4,6 +4,8 @@
 /screenshots/
 /logs/
 /debug/
+/参考/
+/templates/
 .env
 .env.*
 !.env.example

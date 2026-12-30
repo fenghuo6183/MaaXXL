@@ -1,10 +1,13 @@
 //! Win32 UI. Only the window thread owns controls and preview pixels.
 //! Workers receive a copy of the selected device and return data over a channel.
 use maa_xxl::adb::{find_adb, Adb, Device, Frame, Program, Version, MIN_API};
+use maa_xxl::inspect::{open_png, Profile};
 use maa_xxl::ports::{self, Discovery};
 use std::{
     cell::{Cell, RefCell},
-    mem, ptr,
+    mem,
+    path::PathBuf,
+    ptr,
     sync::mpsc::{self, Receiver, TryRecvError},
     thread,
 };
@@ -16,8 +19,8 @@ use windows_sys::{
         System::LibraryLoader::GetModuleHandleW,
         UI::{
             Controls::Dialogs::{
-                GetOpenFileNameW, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR, OFN_PATHMUSTEXIST,
-                OPENFILENAMEW,
+                GetOpenFileNameW, OFN_DONTADDTORECENT, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR,
+                OFN_PATHMUSTEXIST, OPENFILENAMEW,
             },
             Input::KeyboardAndMouse::{EnableWindow, GetKeyState},
             WindowsAndMessaging::*,
@@ -41,15 +44,26 @@ const HEADER: usize = 112;
 const HINT: usize = 113;
 const PATH_LABEL: usize = 114;
 const PORT_LABEL: usize = 115;
+const OPEN_PNG: usize = 116;
+const LOAD_PROFILE: usize = 117;
+const UNLOAD: usize = 118;
+const EXAMPLE: usize = 119;
+const PROFILE: usize = 120;
+const RESULT: usize = 121;
+const RESULT_TITLE: usize = 122;
 const TIMER: usize = 1;
 
 enum Request {
+    Open(PathBuf, Option<PathBuf>),
+    Load(PathBuf),
     Refresh,
     Connect(String),
     Diagnose(Device),
     Capture(Device),
 }
 enum Response {
+    Offline(Frame, Option<Box<Profile>>),
+    Loaded(Box<Profile>),
     Devices(Discovery, bool),
     Version(Device, Version),
     Image(Device, Frame),
@@ -59,6 +73,13 @@ type Outcome = Result<Response, String>;
 impl Request {
     fn run(self, adb: Adb<Program>) -> Outcome {
         match self {
+            Self::Open(path, profile) => Ok(Response::Offline(
+                open_png(&path)?,
+                profile
+                    .map(|p| Profile::load(&p).map(Box::new))
+                    .transpose()?,
+            )),
+            Self::Load(path) => Ok(Response::Loaded(Box::new(Profile::load(&path)?))),
             Self::Refresh => Ok(Response::Devices(ports::refresh(&adb)?, false)),
             Self::Connect(port) => Ok(Response::Devices(ports::connect(&adb, &port)?, true)),
             Self::Diagnose(device) => {
@@ -75,6 +96,9 @@ impl Request {
 
 struct App {
     hwnd: HWND,
+    offline: bool,
+    from_device: Cell<bool>,
+    profile: RefCell<Option<Box<Profile>>>,
     devices: RefCell<Vec<Device>>,
     image: RefCell<Option<Frame>>,
     fit: Cell<bool>,
@@ -111,7 +135,7 @@ pub fn run() -> Result<(), String> {
         let hwnd = CreateWindowExW(
             0,
             main.lpszClassName,
-            w!("MaaXXL · 本机 ADB 只读截图"),
+            w!("MaaXXL · 本机截图与只读识别"),
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
@@ -125,8 +149,15 @@ pub fn run() -> Result<(), String> {
         if hwnd.is_null() {
             return Err("无法创建 MaaXXL 窗口。".into());
         }
+        let mut args = std::env::args_os().skip(1);
+        let mode = args.next();
+        let demo = mode.as_deref() == Some(std::ffi::OsStr::new("--demo"));
+        let offline = demo || mode.as_deref() == Some(std::ffi::OsStr::new("--offline"));
         let app = App {
             hwnd,
+            offline,
+            from_device: Cell::new(false),
+            profile: RefCell::default(),
             devices: RefCell::default(),
             image: RefCell::default(),
             fit: Cell::new(true),
@@ -145,7 +176,17 @@ pub fn run() -> Result<(), String> {
         app.layout();
         ShowWindow(hwnd, SW_SHOW);
         UpdateWindow(hwnd);
-        if ports::is_mumu(std::path::Path::new(&app.text(PATH))) {
+        if demo {
+            app.example();
+        } else if offline {
+            app.set(
+                STATUS,
+                "离线模式 · 不调用 ADB。打开本机 PNG 和模板，或点击“体验示例”。",
+            );
+            if let Some(png) = args.next() {
+                app.start(Request::Open(png.into(), args.next().map(PathBuf::from)));
+            }
+        } else if ports::is_mumu(std::path::Path::new(&app.text(PATH))) {
             app.start(Request::Refresh);
         }
         let mut msg = mem::zeroed::<MSG>();
@@ -198,8 +239,8 @@ unsafe fn font(size: i32, weight: u32) -> HFONT {
 unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if msg == WM_GETMINMAXINFO {
         let min = &mut (*(lp as *mut MINMAXINFO)).ptMinTrackSize;
-        min.x = 790;
-        min.y = 480;
+        min.x = 814;
+        min.y = 558;
         return 0;
     }
     if msg == WM_NCDESTROY {
@@ -249,7 +290,7 @@ unsafe extern "system" fn preview_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
             );
             DrawTextW(
                 hdc,
-                w!("选中设备后，点击“截图”查看画面"),
+                w!("打开 PNG、体验示例或选择设备截图"),
                 -1,
                 &mut rect,
                 DT_CENTER | DT_VCENTER | DT_SINGLELINE,
@@ -315,13 +356,8 @@ impl App {
         let edit = WS_TABSTOP | ES_AUTOHSCROLL as u32;
         let button = WS_TABSTOP | BS_PUSHBUTTON as u32;
         let items = [
-            (HEADER, w!("STATIC"), "本机模拟器预览", 0),
-            (
-                HINT,
-                w!("STATIC"),
-                "只读模式    仅获取单张截图，不操作游戏。",
-                0,
-            ),
+            (HEADER, w!("STATIC"), "MaaXXL", 0),
+            (HINT, w!("STATIC"), "只读识别  ·  不操作游戏", 0),
             (PATH_LABEL, w!("STATIC"), "ADB 路径", 0),
             (PATH, w!("EDIT"), "", edit),
             (BROWSE, w!("BUTTON"), "浏览…", button),
@@ -339,6 +375,18 @@ impl App {
             (CAPTURE, w!("BUTTON"), "截图", button),
             (ZOOM, w!("BUTTON"), "原始尺寸", button),
             (CLEAR, w!("BUTTON"), "清空", button),
+            (OPEN_PNG, w!("BUTTON"), "打开 PNG…", button),
+            (LOAD_PROFILE, w!("BUTTON"), "加载模板…", button),
+            (UNLOAD, w!("BUTTON"), "移除模板", button),
+            (EXAMPLE, w!("BUTTON"), "体验示例", button),
+            (PROFILE, w!("STATIC"), "未加载模板", 0),
+            (RESULT_TITLE, w!("STATIC"), "识别结果", 0),
+            (
+                RESULT,
+                w!("EDIT"),
+                "等待画面",
+                (ES_READONLY | ES_MULTILINE | ES_AUTOVSCROLL) as u32 | WS_VSCROLL | WS_TABSTOP,
+            ),
             (PREVIEW, w!("MaaXXLPreview"), "", 0),
             (STATUS, w!("EDIT"), "", (ES_READONLY | ES_MULTILINE) as u32),
         ];
@@ -368,7 +416,11 @@ impl App {
             let handle = if id == HEADER { heading } else { body };
             SendMessageW(child, WM_SETFONT, handle as usize, 0);
         }
-        if let Some(path) = find_adb() {
+        if self.offline {
+            for id in [PATH, BROWSE, DEVICES] {
+                EnableWindow(self.control(id), 0);
+            }
+        } else if let Some(path) = find_adb() {
             self.set(PATH, &path.to_string_lossy());
         }
         self.set(
@@ -388,8 +440,8 @@ impl App {
         let place = |id, x, y, width, height| {
             MoveWindow(self.control(id), x, y, width, height, 1);
         };
-        place(HEADER, 20, 14, 180, 33);
-        place(HINT, 210, 19, w - 230, 25);
+        place(HEADER, 20, 14, 108, 33);
+        place(HINT, 134, 19, w - 614, 25);
         place(PATH_LABEL, 20, 62, 84, 25);
         place(PATH, 110, 57, w - 236, 30);
         place(BROWSE, w - 116, 56, 96, 32);
@@ -405,8 +457,21 @@ impl App {
         ] {
             place(id, x, 98, width, 32);
         }
-        place(DEVICES, 20, 147, left, h - 219);
-        place(PREVIEW, left + 36, 147, w - left - 56, h - 219);
+        for (id, x, width) in [
+            (OPEN_PNG, 20, 117),
+            (LOAD_PROFILE, 145, 118),
+            (UNLOAD, 271, 96),
+            (EXAMPLE, 375, 98),
+        ] {
+            place(id, w - 493 + x, 13, width, 32);
+        }
+        let top = 147;
+        let middle = top + ((h - top - 70) / 3).clamp(72, 170);
+        place(DEVICES, 20, top, left, middle - top);
+        place(RESULT_TITLE, 20, middle + 14, left, 26);
+        place(PROFILE, 20, middle + 43, left, 25);
+        place(RESULT, 20, middle + 74, left, h - middle - 144);
+        place(PREVIEW, left + 36, top, w - left - 56, h - top - 72);
         place(STATUS, 20, h - 58, w - 40, 47);
     }
 
@@ -421,21 +486,47 @@ impl App {
         String::from_utf16_lossy(&buf[..n.max(0) as usize])
     }
 
-    unsafe fn browse(&self) {
+    unsafe fn choose(&self, id: usize) -> Option<PathBuf> {
+        use std::os::windows::ffi::OsStringExt;
+        let (filter, title) = match id {
+            OPEN_PNG => (w!("PNG (*.png)\0*.png\0"), w!("打开本机 PNG")),
+            LOAD_PROFILE => (
+                w!("模板配置 (*.json)\0*.json\0"),
+                w!("选择模板目录里的 profile.json"),
+            ),
+            _ => (
+                w!("ADB (adb.exe)\0adb.exe\0程序 (*.exe)\0*.exe\0"),
+                w!("选择本机 adb.exe"),
+            ),
+        };
         let mut buf = vec![0u16; 32768];
         let mut dialog = OPENFILENAMEW {
             lStructSize: mem::size_of::<OPENFILENAMEW>() as u32,
             hwndOwner: self.hwnd,
-            lpstrFilter: w!("ADB (adb.exe)\0adb.exe\0程序 (*.exe)\0*.exe\0"),
-            lpstrTitle: w!("选择本机 adb.exe"),
+            lpstrFilter: filter,
+            lpstrTitle: title,
             lpstrFile: buf.as_mut_ptr(),
             nMaxFile: buf.len() as u32,
-            Flags: OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR,
+            Flags: OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_DONTADDTORECENT,
             ..mem::zeroed()
         };
         if GetOpenFileNameW(&mut dialog) != 0 {
-            SetWindowTextW(self.control(PATH), buf.as_ptr());
+            let end = buf.iter().position(|&c| c == 0)?;
+            return Some(std::ffi::OsString::from_wide(&buf[..end]).into());
         }
+        None
+    }
+
+    unsafe fn example(&self) {
+        let Ok(exe) = std::env::current_exe() else {
+            self.set(STATUS, "未找到程序目录。");
+            return;
+        };
+        let folder = exe.with_file_name("demo").join("zh-Hans");
+        self.start(Request::Open(
+            folder.join("sample.png"),
+            Some(folder.join("profile.json")),
+        ));
     }
 
     unsafe fn selected(&self) -> Option<Device> {
@@ -446,8 +537,15 @@ impl App {
     unsafe fn enable_actions(&self) {
         let idle = self.pending.borrow().is_none();
         for id in [CONNECT, REFRESH, PORT] {
+            EnableWindow(self.control(id), (idle && !self.offline) as i32);
+        }
+        for id in [OPEN_PNG, LOAD_PROFILE, EXAMPLE] {
             EnableWindow(self.control(id), idle as i32);
         }
+        EnableWindow(
+            self.control(UNLOAD),
+            (idle && self.profile.borrow().is_some()) as i32,
+        );
         let selected = self.selected();
         EnableWindow(self.control(DIAGNOSE), (idle && selected.is_some()) as i32);
         let ready = selected.is_some_and(|d| d.state == "device");
@@ -457,7 +555,37 @@ impl App {
 
     unsafe fn set_image(&self, image: Option<Frame>) {
         self.image.replace(image);
+        self.recognize();
         InvalidateRect(self.control(PREVIEW), ptr::null(), 0);
+    }
+
+    unsafe fn recognize(&self) {
+        self.set(
+            RESULT_TITLE,
+            if self.image.borrow().is_none() {
+                "识别结果"
+            } else if self.from_device.get() {
+                "识别结果  /  设备截图"
+            } else {
+                "识别结果  /  离线 PNG"
+            },
+        );
+        let profile = self.profile.borrow();
+        self.set(
+            PROFILE,
+            &profile
+                .as_ref()
+                .map_or_else(|| "未加载模板".into(), |p| p.description()),
+        );
+        let result = match (self.image.borrow().as_ref(), profile.as_ref()) {
+            (None, _) => "等待画面".into(),
+            (Some(_), None) => "无法判断 · 请加载模板".into(),
+            (Some(_), Some(p)) if p.synthetic() && self.from_device.get() => {
+                "无法判断 · 设备截图需本机模板".into()
+            }
+            (Some(image), Some(p)) => p.inspect(image),
+        };
+        self.set(RESULT, &result);
     }
 
     unsafe fn reset_devices(&self) {
@@ -494,7 +622,22 @@ impl App {
                 }
                 self.enable_actions();
             }
-            (BROWSE, 0) => self.browse(),
+            (BROWSE | OPEN_PNG | LOAD_PROFILE, 0) => {
+                if let Some(path) = self.choose(id) {
+                    match id {
+                        OPEN_PNG => self.start(Request::Open(path, None)),
+                        LOAD_PROFILE => self.start(Request::Load(path)),
+                        _ => self.set(PATH, &path.to_string_lossy()),
+                    }
+                }
+            }
+            (EXAMPLE, 0) => self.example(),
+            (UNLOAD, 0) => {
+                self.profile.take();
+                self.recognize();
+                self.enable_actions();
+                self.set(STATUS, "已移除模板。");
+            }
             (REFRESH, 0) => self.start(Request::Refresh),
             (CONNECT, 0) => self.start(Request::Connect(self.text(PORT))),
             (DIAGNOSE, 0) | (CAPTURE, 0) => {
@@ -529,20 +672,27 @@ impl App {
     }
 
     unsafe fn start(&self, request: Request) {
-        if self.pending.borrow().is_some() {
+        let local = matches!(request, Request::Open(..) | Request::Load(_));
+        if self.pending.borrow().is_some() || (self.offline && !local) {
             return;
+        }
+        if matches!(request, Request::Load(_) | Request::Open(_, Some(_))) {
+            self.profile.take();
         }
         if matches!(request, Request::Refresh) {
             self.set(PORT, "");
         }
         if matches!(request, Request::Refresh | Request::Connect(_)) {
             self.reset_devices();
+        } else if matches!(request, Request::Load(_)) {
+            self.recognize();
         } else {
             self.set_image(None);
         }
+        self.enable_actions();
         let path = self.text(PATH);
         let path = path.trim().trim_matches('"');
-        if path.is_empty() {
+        if !local && path.is_empty() {
             self.set(STATUS, "请选择可信的本机 adb.exe 完整路径。");
             return;
         }
@@ -555,7 +705,14 @@ impl App {
         self.discard.set(false);
         self.pending.replace(Some(receive));
         self.enable_actions();
-        self.set(STATUS, "正在等待本机 ADB 响应…");
+        self.set(
+            STATUS,
+            if local {
+                "正在读取本机文件…"
+            } else {
+                "正在等待本机 ADB 响应…"
+            },
+        );
         // A dropped receiver discards the result. No HWND or pointer crosses threads.
         if thread::Builder::new()
             .spawn(move || {
@@ -578,6 +735,25 @@ impl App {
         if !self.discard.get() {
             match outcome {
                 Err(error) => self.set(STATUS, &format!("错误：{error}")),
+                Ok(Response::Loaded(profile)) => {
+                    self.profile.replace(Some(profile));
+                    self.recognize();
+                    self.set(STATUS, "已加载模板。更换画面时将重新识别。");
+                }
+                Ok(Response::Offline(frame, profile)) => {
+                    if profile.is_some() {
+                        self.profile.replace(profile);
+                    }
+                    self.from_device.set(false);
+                    self.set(
+                        STATUS,
+                        &format!(
+                            "离线 PNG  ·  {}×{}  ·  只读分析，未操作设备。",
+                            frame.width, frame.height
+                        ),
+                    );
+                    self.set_image(Some(frame));
+                }
                 Ok(Response::Devices(list, connected)) => self.populate(list, connected),
                 Ok(Response::Version(d, v)) if self.selected().as_ref() == Some(&d) => {
                     let hint = if v.api < MIN_API {
@@ -594,6 +770,7 @@ impl App {
                     );
                 }
                 Ok(Response::Image(d, frame)) if self.selected().as_ref() == Some(&d) => {
+                    self.from_device.set(true);
                     let text = format!(
                         "{}  ·  已加载只读截图 {}×{}。",
                         d.serial, frame.width, frame.height
