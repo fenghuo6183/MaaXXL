@@ -8,7 +8,7 @@ use std::{
 };
 
 pub const MIN_API: u16 = 29;
-const MAX_IMAGE_BYTES: usize = 128_000_000;
+pub(crate) const MAX_IMAGE_BYTES: usize = 128_000_000;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Device {
@@ -275,6 +275,9 @@ pub(crate) fn decode(data: &[u8]) -> Result<Frame, String> {
     let mut bgra = Vec::with_capacity((frame.width * frame.height * 4) as usize);
     for px in buf[..frame.buffer_size()].chunks_exact(frame.color_type.samples()) {
         match px {
+            [_, alpha] | [_, _, _, alpha] if *alpha != 255 => {
+                return Err("PNG 含有透明像素，请使用不透明的原始截图。".into());
+            }
             [gray] | [gray, _] => bgra.extend_from_slice(&[*gray, *gray, *gray, 255]),
             [r, g, b, ..] => bgra.extend_from_slice(&[*b, *g, *r, 255]),
             _ => return Err(BAD.into()),

@@ -5,13 +5,18 @@ from pathlib import Path
 import json
 import os
 import subprocess
+import sys
 import tempfile
+import shutil
 import time
 
 from PIL import Image, ImageDraw, ImageFont, ImageGrab
+from make_demo import LANGUAGES
 
 ROOT = Path.cwd()
-EXE = ROOT / "dist" / "MaaXXL.exe"
+EXE = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / "dist" / "MaaXXL.exe"
+DEMO = EXE.parent / "demo"
+OPEN_PNG, LOAD_PROFILE, UNLOAD, EXAMPLE, PROFILE, RESULT = range(116, 122)
 ART = ROOT / "local" / "preview-check" / "rust-native"
 ART.mkdir(exist_ok=True, parents=True)
 U = C.windll.user32
@@ -86,6 +91,40 @@ def select(index):
     assert send(LIST, 0x186, index) == index
     U.SendMessageW(window, 0x111, LIST | (1 << 16), handle(LIST))
 
+
+def choose(button, path):
+    """Use only our own process's common file dialog."""
+    def find_dialog():
+        matches = []
+        @callback
+        def check(h, _):
+            pid = W.DWORD()
+            U.GetWindowThreadProcessId(h, C.byref(pid))
+            if pid.value == proc.pid and U.IsWindowVisible(h) and U.GetDlgItem(h, 1):
+                matches.append(h)
+            return True
+        U.EnumWindows(check, 0)
+        return matches[0] if matches else None
+    assert enabled(button)
+    U.PostMessageW(handle(button), 0xf5, 0, 0)
+    dialog = wait(find_dialog, "file dialog")
+    def find_edit():
+        edits = []
+        @callback
+        def collect(h, _):
+            cls = C.create_unicode_buffer(64)
+            U.GetClassNameW(h, cls, len(cls))
+            if cls.value == "Edit" and U.IsWindowVisible(h):
+                edits.append(h)
+            return True
+        U.EnumChildWindows(dialog, collect, 0)
+        return edits[0] if len(edits) == 1 else None
+    field = wait(find_edit, "file name field", 4)
+    name = C.create_unicode_buffer(str(path.resolve()))
+    assert U.SendMessageW(field, 12, 0, C.addressof(name))
+    U.PostMessageW(U.GetDlgItem(dialog, 1), 0xf5, 0, 0)
+    wait(lambda: not U.IsWindow(dialog), "file selected", 5)
+
 def count(image, rgb):
     return sum(n for n, c in (image.convert("RGB").getcolors(2000000) or []) if c == rgb)
 
@@ -95,6 +134,15 @@ def grab():
 def test(adb):
     if Path(read(PATH)) != adb or enabled(SHOT):
         raise RuntimeError("Isolated test ADB not selected")
+    click(EXAMPLE)
+    status("离线 PNG")
+    check_rows("zh-Hans")
+    click(UNLOAD)
+    assert "无法判断" in read(RESULT) and "可领" not in read(RESULT)
+    assert enabled(ZOOM)
+    click(CLEAR)
+    assert not enabled(ZOOM) and "可领" not in read(RESULT)
+    passed("native demo, unload pack without losing pixels, clear")
     click(REFRESH)
     status("已刷新")
     assert send(LIST, 0x18b) == 4 and send(LIST, 0x188) == -1 and not enabled(SHOT)
@@ -128,6 +176,36 @@ def test(adb):
     status("API 35")
     assert "127.0.0.1:16384" in read(STATUS)
     passed("connect port + diagnose second device")
+    click(EXAMPLE)
+    status("离线 PNG")
+    check_rows("zh-Hans")
+    adb.with_name("sample.png").write_bytes((DEMO / "zh-Hans/sample.png").read_bytes())
+    click(SHOT)
+    status("已加载只读截图")
+    assert "设备截图需本机模板" in read(RESULT) and "可领" not in read(RESULT)
+    click(UNLOAD)
+    passed("synthetic profile cannot classify a device screenshot")
+    # This pack is marked local only inside the isolated mock. Never attach it to a real device.
+    pack = adb.parent / "本机模拟模板"
+    shutil.copytree(DEMO / "zh-Hans", pack)
+    config = pack / "profile.json"
+    config.write_text(config.read_text(encoding="utf-8").replace('"synthetic"', '"local"'), encoding="utf-8")
+    choose(LOAD_PROFILE, config)
+    status("已加载模板")
+    assert "设备截图" in read(122) and "可领" in read(RESULT) and "付费" in read(RESULT)
+    click(SHOT)
+    status("已加载只读截图")
+    assert "可领" in read(RESULT)
+    choose(OPEN_PNG, pack / "wrong-page.png")
+    status("离线 PNG")
+    assert "页面标记" in read(RESULT) and "可领" not in read(RESULT) and "离线 PNG" in read(122)
+    choose(OPEN_PNG, pack / "sample.png")
+    wait(lambda: "可领" in read(RESULT), "valid sample")
+    (pack / "paid.png").unlink()
+    choose(LOAD_PROFILE, config)
+    status("错误")
+    assert "无法判断" in read(RESULT) and not enabled(UNLOAD) and "可领" not in read(RESULT)
+    passed("file dialogs, mock device reclassification, bad pack invalidates old verdict")
     colors = []
     cases = [("简体中文 画面预览", "msyh.ttc"), ("繁體中文 畫面預覽", "msjh.ttc"),
              ("English preview", "segoeui.ttf"), ("日本語 プレビュー", "YuGothM.ttc"),
@@ -221,6 +299,43 @@ def test(adb):
     assert not enabled(SHOT) and "未授权" in read(STATUS) and count(grab(), color) == 0
     passed("a late frame cannot replace a new selection")
 
+def check_rows(code):
+    assert code in read(PROFILE) and "合成示例" in read(PROFILE), read(PROFILE)
+    rows = read(RESULT)
+    assert ("登录奖励" if code in ("zh-Hant", "ja") else "日常任务") in rows, rows
+    for i, state in enumerate(["可领", "已领", "未完成", "付费", "无法判断"], 1):
+        assert f"第 {i} 行 · {state}" in rows, rows
+
+
+def offline(png, profile=None, error=None):
+    global proc, window
+    args = [str(EXE), "--offline", str(png)]
+    if profile:
+        args.append(str(profile))
+    proc = subprocess.Popen(args)
+    window = None
+    try:
+        window = wait(find, "offline window")
+        assert not enabled(REFRESH) and not enabled(SHOT) and not enabled(CONNECT)
+        status(error or "离线 PNG")
+        assert enabled(ZOOM) == (error is None)
+        if error:
+            assert "可领" not in read(RESULT)
+        elif png.name == "sample.png" and profile:
+            check_rows(profile.parent.name)
+            if profile.parent.name == "zh-Hans":
+                assert not read(PATH) and send(LIST, 0x18b) == 0
+                wait(lambda: count(grab(), (20, 38, 62)) > 10000, "synthetic demo pixels")
+                ImageGrab.grab(window=window).save(ART / "inspection-demo.png")
+        else:
+            assert "无法判断" in read(RESULT) and "可领" not in read(RESULT), read(RESULT)
+    finally:
+        if window:
+            U.PostMessageW(window, 0x10, 0, 0)
+        proc.wait(timeout=6)
+    assert proc.returncode == 0
+
+
 with tempfile.TemporaryDirectory(prefix="Mock SDK ", dir=ART) as tmp:
     sdk = Path(tmp)
     adb = sdk / "platform-tools" / "adb.exe"
@@ -244,4 +359,15 @@ with tempfile.TemporaryDirectory(prefix="Mock SDK ", dir=ART) as tmp:
             raise
     assert proc.returncode == 0
     passed("clean process exit")
+    for code in LANGUAGES:
+        folder = DEMO / code
+        offline(folder / "sample.png", folder / "profile.json")
+        offline(folder / "wrong-page.png", folder / "profile.json")
+        passed(f"{code} offline profile, mixed states and wrong-page rejection")
+    offline(DEMO / "en/sample.png")
+    bad = sdk / "broken.png"
+    bad.write_bytes(b"broken")
+    offline(bad, error="错误")
+    offline(DEMO / "en/sample.png", sdk / "missing.json", error="错误")
+    passed("no profile, corrupt file and missing profile")
 (ART / "suite.json").write_text(json.dumps(dict(tests=len(checks), skipped=0, failures=0, errors=0)))
