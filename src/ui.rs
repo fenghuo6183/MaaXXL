@@ -47,10 +47,11 @@ const PORT_LABEL: usize = 115;
 const OPEN_PNG: usize = 116;
 const LOAD_PROFILE: usize = 117;
 const UNLOAD: usize = 118;
-const EXAMPLE: usize = 119;
+const EXAMPLE_HANS: usize = 119;
 const PROFILE: usize = 120;
 const RESULT: usize = 121;
 const RESULT_TITLE: usize = 122;
+const EXAMPLE_HANT: usize = 123;
 const TIMER: usize = 1;
 
 enum Request {
@@ -177,11 +178,11 @@ pub fn run() -> Result<(), String> {
         ShowWindow(hwnd, SW_SHOW);
         UpdateWindow(hwnd);
         if demo {
-            app.example();
+            app.example("zh-Hans");
         } else if offline {
             app.set(
                 STATUS,
-                "离线模式 · 不调用 ADB。打开本机 PNG 和模板，或点击“体验示例”。",
+                "离线模式 · 打开本机 PNG 和模板，或点击“简中示例”“繁中示例”。",
             );
             if let Some(png) = args.next() {
                 app.start(Request::Open(png.into(), args.next().map(PathBuf::from)));
@@ -290,7 +291,11 @@ unsafe extern "system" fn preview_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
             );
             DrawTextW(
                 hdc,
-                w!("打开 PNG、体验示例或选择设备截图"),
+                if app.offline {
+                    w!("打开 PNG 或选择中文示例")
+                } else {
+                    w!("打开 PNG、选择中文示例或读取设备截图")
+                },
                 -1,
                 &mut rect,
                 DT_CENTER | DT_VCENTER | DT_SINGLELINE,
@@ -357,7 +362,7 @@ impl App {
         let button = WS_TABSTOP | BS_PUSHBUTTON as u32;
         let items = [
             (HEADER, w!("STATIC"), "MaaXXL", 0),
-            (HINT, w!("STATIC"), "只读识别  ·  不操作游戏", 0),
+            (HINT, w!("STATIC"), "只读 · 不操作游戏", 0),
             (PATH_LABEL, w!("STATIC"), "ADB 路径", 0),
             (PATH, w!("EDIT"), "", edit),
             (BROWSE, w!("BUTTON"), "浏览…", button),
@@ -378,7 +383,8 @@ impl App {
             (OPEN_PNG, w!("BUTTON"), "打开 PNG…", button),
             (LOAD_PROFILE, w!("BUTTON"), "加载模板…", button),
             (UNLOAD, w!("BUTTON"), "移除模板", button),
-            (EXAMPLE, w!("BUTTON"), "体验示例", button),
+            (EXAMPLE_HANS, w!("BUTTON"), "简中示例", button),
+            (EXAMPLE_HANT, w!("BUTTON"), "繁中示例", button),
             (PROFILE, w!("STATIC"), "未加载模板", 0),
             (RESULT_TITLE, w!("STATIC"), "识别结果", 0),
             (
@@ -417,8 +423,13 @@ impl App {
             SendMessageW(child, WM_SETFONT, handle as usize, 0);
         }
         if self.offline {
-            for id in [PATH, BROWSE, DEVICES] {
+            self.set(HINT, "离线 · 不连接设备");
+            for id in [
+                PATH_LABEL, PATH, BROWSE, PORT_LABEL, PORT, CONNECT, REFRESH, DIAGNOSE, CAPTURE,
+                DEVICES,
+            ] {
                 EnableWindow(self.control(id), 0);
+                ShowWindow(self.control(id), SW_HIDE);
             }
         } else if let Some(path) = find_adb() {
             self.set(PATH, &path.to_string_lossy());
@@ -440,8 +451,28 @@ impl App {
         let place = |id, x, y, width, height| {
             MoveWindow(self.control(id), x, y, width, height, 1);
         };
-        place(HEADER, 20, 14, 108, 33);
-        place(HINT, 134, 19, w - 614, 25);
+        place(HEADER, 20, 14, 96, 33);
+        place(HINT, 122, 19, w - 648, 25);
+        for (id, x, width) in [
+            (OPEN_PNG, 0, 103),
+            (LOAD_PROFILE, 111, 103),
+            (UNLOAD, 222, 90),
+            (EXAMPLE_HANS, 320, 86),
+            (EXAMPLE_HANT, 414, 86),
+        ] {
+            place(id, w - 520 + x, 13, width, 32);
+        }
+        place(STATUS, 20, h - 58, w - 40, 47);
+        if self.offline {
+            let left = left.min(320);
+            place(RESULT_TITLE, 20, 66, left, 26);
+            place(PROFILE, 20, 99, left, 25);
+            place(RESULT, 20, 132, left, h - 252);
+            place(ZOOM, 20, h - 104, 100, 32);
+            place(CLEAR, 128, h - 104, 80, 32);
+            place(PREVIEW, left + 36, 62, w - left - 56, h - 134);
+            return;
+        }
         place(PATH_LABEL, 20, 62, 84, 25);
         place(PATH, 110, 57, w - 236, 30);
         place(BROWSE, w - 116, 56, 96, 32);
@@ -457,14 +488,6 @@ impl App {
         ] {
             place(id, x, 98, width, 32);
         }
-        for (id, x, width) in [
-            (OPEN_PNG, 20, 117),
-            (LOAD_PROFILE, 145, 118),
-            (UNLOAD, 271, 96),
-            (EXAMPLE, 375, 98),
-        ] {
-            place(id, w - 493 + x, 13, width, 32);
-        }
         let top = 147;
         let middle = top + ((h - top - 70) / 3).clamp(72, 170);
         place(DEVICES, 20, top, left, middle - top);
@@ -472,7 +495,6 @@ impl App {
         place(PROFILE, 20, middle + 43, left, 25);
         place(RESULT, 20, middle + 74, left, h - middle - 144);
         place(PREVIEW, left + 36, top, w - left - 56, h - top - 72);
-        place(STATUS, 20, h - 58, w - 40, 47);
     }
 
     unsafe fn set(&self, id: usize, text: &str) {
@@ -517,12 +539,19 @@ impl App {
         None
     }
 
-    unsafe fn example(&self) {
+    unsafe fn set_fit(&self, fit: bool) {
+        self.fit.set(fit);
+        self.set(ZOOM, if fit { "原始尺寸" } else { "适应窗口" });
+        InvalidateRect(self.control(PREVIEW), ptr::null(), 0);
+    }
+
+    unsafe fn example(&self, language: &str) {
         let Ok(exe) = std::env::current_exe() else {
             self.set(STATUS, "未找到程序目录。");
             return;
         };
-        let folder = exe.with_file_name("demo").join("zh-Hans");
+        let folder = exe.with_file_name("demo").join(language);
+        self.set_fit(true);
         self.start(Request::Open(
             folder.join("sample.png"),
             Some(folder.join("profile.json")),
@@ -539,7 +568,7 @@ impl App {
         for id in [CONNECT, REFRESH, PORT] {
             EnableWindow(self.control(id), (idle && !self.offline) as i32);
         }
-        for id in [OPEN_PNG, LOAD_PROFILE, EXAMPLE] {
+        for id in [OPEN_PNG, LOAD_PROFILE, EXAMPLE_HANS, EXAMPLE_HANT] {
             EnableWindow(self.control(id), idle as i32);
         }
         EnableWindow(
@@ -631,7 +660,8 @@ impl App {
                     }
                 }
             }
-            (EXAMPLE, 0) => self.example(),
+            (EXAMPLE_HANS, 0) => self.example("zh-Hans"),
+            (EXAMPLE_HANT, 0) => self.example("zh-Hant"),
             (UNLOAD, 0) => {
                 self.profile.take();
                 self.recognize();
@@ -655,18 +685,7 @@ impl App {
                 self.enable_actions();
                 self.set(STATUS, "截图已清空。未完成的请求结果也会丢弃。");
             }
-            (ZOOM, 0) => {
-                self.fit.set(!self.fit.get());
-                self.set(
-                    ZOOM,
-                    if self.fit.get() {
-                        "原始尺寸"
-                    } else {
-                        "适应窗口"
-                    },
-                );
-                InvalidateRect(self.control(PREVIEW), ptr::null(), 0);
-            }
+            (ZOOM, 0) => self.set_fit(!self.fit.get()),
             _ => {}
         }
     }

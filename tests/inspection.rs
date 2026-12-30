@@ -113,6 +113,31 @@ fn wrong_page_overlay_wrong_shape_and_ambiguous_rows_never_claim() {
 }
 
 #[test]
+fn only_simplified_and_traditional_chinese_profiles_load() {
+    let pack = Pack::new("language");
+    let path = pack.0.join("profile.json");
+    let json = fs::read_to_string(&path).unwrap();
+    for code in ["en", "ja", "ko", "fr", "zh", "zh-CN", ""] {
+        pack.config(&json.replace("zh-Hans", code));
+        let Err(message) = Profile::load(&path) else {
+            panic!("unexpectedly accepted {code:?}");
+        };
+        assert!(
+            message.contains("简体中文") && message.contains("繁体中文"),
+            "{message}"
+        );
+    }
+    for (code, label) in [("zh-Hans", "简体中文"), ("zh-Hant", "繁体中文")] {
+        pack.config(&json.replace("zh-Hans", code));
+        let profile = Profile::load(&path).unwrap();
+        assert_eq!(
+            profile.description(),
+            format!("本机模板 · {label} · 日常任务")
+        );
+    }
+}
+
+#[test]
 fn invalid_geometry_missing_repeated_flat_or_transparent_templates_are_rejected() {
     let pack = Pack::new("invalid");
     let path = pack.0.join("profile.json");
@@ -122,7 +147,6 @@ fn invalid_geometry_missing_repeated_flat_or_transparent_templates_are_rejected(
         ("56,32", "80,32"),
         ("56,32", "9,32"),
         ("56,32", "4294967295,32"),
-        ("zh-Hans", "fr"),
         ("daily", "other"),
         ("local", "???"),
     ] {

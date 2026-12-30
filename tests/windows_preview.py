@@ -11,12 +11,12 @@ import shutil
 import time
 
 from PIL import Image, ImageDraw, ImageFont, ImageGrab
-from make_demo import LANGUAGES
 
 ROOT = Path.cwd()
 EXE = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / "dist" / "MaaXXL.exe"
 DEMO = EXE.parent / "demo"
-OPEN_PNG, LOAD_PROFILE, UNLOAD, EXAMPLE, PROFILE, RESULT = range(116, 122)
+SAMPLES = {"zh-Hans": ("简体中文", "日常任务"), "zh-Hant": ("繁体中文", "登录奖励")}
+OPEN_PNG, LOAD_PROFILE, UNLOAD, HANS, PROFILE, RESULT, RESULT_TITLE, HANT = range(116, 124)
 ART = ROOT / "local" / "preview-check" / "rust-native"
 ART.mkdir(exist_ok=True, parents=True)
 U = C.windll.user32
@@ -32,6 +32,18 @@ if not __debug__:
 def passed(description):
     print("PASS", description, flush=True)
     checks.append(description)
+
+def check_demo():
+    assert {p.name for p in DEMO.iterdir()} == set(SAMPLES), "演示目录应只包含简中和繁中"
+    for code in SAMPLES:
+        folder = DEMO / code
+        assert {p.name for p in folder.iterdir()} == {
+            "profile.json", "sample.png", "wrong-page.png", "anchor1.png", "anchor2.png",
+            "claimable.png", "claimed.png", "incomplete.png", "paid.png",
+        }, code
+        profile = json.loads((folder / "profile.json").read_text(encoding="utf-8"))
+        assert profile["source"] == "synthetic" and profile["language"] == code, code
+    passed("only two Chinese synthetic packs, complete and correctly labelled")
 
 def wait(fn, label, timeout=12):
     deadline = time.monotonic() + timeout
@@ -134,7 +146,7 @@ def grab():
 def test(adb):
     if Path(read(PATH)) != adb or enabled(SHOT):
         raise RuntimeError("Isolated test ADB not selected")
-    click(EXAMPLE)
+    click(HANS)
     status("离线 PNG")
     check_rows("zh-Hans")
     click(UNLOAD)
@@ -176,7 +188,7 @@ def test(adb):
     status("API 35")
     assert "127.0.0.1:16384" in read(STATUS)
     passed("connect port + diagnose second device")
-    click(EXAMPLE)
+    click(HANS)
     status("离线 PNG")
     check_rows("zh-Hans")
     adb.with_name("sample.png").write_bytes((DEMO / "zh-Hans/sample.png").read_bytes())
@@ -192,13 +204,13 @@ def test(adb):
     config.write_text(config.read_text(encoding="utf-8").replace('"synthetic"', '"local"'), encoding="utf-8")
     choose(LOAD_PROFILE, config)
     status("已加载模板")
-    assert "设备截图" in read(122) and "可领" in read(RESULT) and "付费" in read(RESULT)
+    assert "设备截图" in read(RESULT_TITLE) and "可领" in read(RESULT) and "付费" in read(RESULT)
     click(SHOT)
     status("已加载只读截图")
     assert "可领" in read(RESULT)
     choose(OPEN_PNG, pack / "wrong-page.png")
     status("离线 PNG")
-    assert "页面标记" in read(RESULT) and "可领" not in read(RESULT) and "离线 PNG" in read(122)
+    assert "页面标记" in read(RESULT) and "可领" not in read(RESULT) and "离线 PNG" in read(RESULT_TITLE)
     choose(OPEN_PNG, pack / "sample.png")
     wait(lambda: "可领" in read(RESULT), "valid sample")
     (pack / "paid.png").unlink()
@@ -207,10 +219,9 @@ def test(adb):
     assert "无法判断" in read(RESULT) and not enabled(UNLOAD) and "可领" not in read(RESULT)
     passed("file dialogs, mock device reclassification, bad pack invalidates old verdict")
     colors = []
-    cases = [("简体中文 画面预览", "msyh.ttc"), ("繁體中文 畫面預覽", "msjh.ttc"),
-             ("English preview", "segoeui.ttf"), ("日本語 プレビュー", "YuGothM.ttc"),
-             ("한국어 미리보기", "malgun.ttf")]
-    for i, (text, font) in enumerate(cases):
+    cases = [("简体中文 画面预览", "测试画面", "msyh.ttc"),
+             ("繁體中文 畫面預覽", "測試畫面", "msjh.ttc")]
+    for i, (text, caption, font) in enumerate(cases):
         w, h = (720, 1280) if i % 2 else (1280, 720)
         color = (25 + i * 15, 48, 100)
         colors.append(color)
@@ -221,8 +232,8 @@ def test(adb):
         fonts = Path(os.environ["WINDIR"]) / "Fonts"
         draw.text((x, y-24), text, font=ImageFont.truetype(str(fonts/font), 46),
                   fill="white", anchor="mm")
-        draw.text((x, y+64), "MaaXXL   /   TEST FRAME", anchor="mm", fill="#82dcd7",
-                  font=ImageFont.truetype(str(fonts/"segoeui.ttf"), 26))
+        draw.text((x, y+64), caption, anchor="mm", fill="#82dcd7",
+                  font=ImageFont.truetype(str(fonts/font), 26))
         image.save(adb.with_name("sample.png"))
         click(SHOT)
         status(f"{w}×{h}")
@@ -300,35 +311,85 @@ def test(adb):
     passed("a late frame cannot replace a new selection")
 
 def check_rows(code):
-    assert code in read(PROFILE) and "合成示例" in read(PROFILE), read(PROFILE)
+    language, page = SAMPLES[code]
+    assert read(PROFILE) == f"合成示例 · {language} · {page}", read(PROFILE)
     rows = read(RESULT)
-    assert ("登录奖励" if code in ("zh-Hant", "ja") else "日常任务") in rows, rows
+    assert page in rows and "双标记匹配" in rows, rows
     for i, state in enumerate(["可领", "已领", "未完成", "付费", "无法判断"], 1):
         assert f"第 {i} 行 · {state}" in rows, rows
 
 
-def offline(png, profile=None, error=None):
+def check_switching(scratch):
+    status("1280×720")
+    check_rows("zh-Hans")
+    assert read(HANS) == "简中示例" and read(HANT) == "繁中示例"
+    click(ZOOM)
+    assert read(ZOOM) == "适应窗口"
+    for code, button, size, name in [
+        ("zh-Hant", HANT, "720×1024", "inspection-demo-hant.png"),
+        ("zh-Hans", HANS, "1280×720", "inspection-demo.png"),
+    ]:
+        click(button)
+        status(size)
+        check_rows(code)
+        assert read(ZOOM) == "原始尺寸", "切换示例应恢复全图预览"
+        wait(lambda: count(grab(), (20, 38, 62)) > 10000, "synthetic demo pixels")
+        ImageGrab.grab(window=window).save(ART / name)
+    passed("offline --demo, switch between both Chinese samples and back")
+    choose(OPEN_PNG, DEMO / "zh-Hant/sample.png")
+    status("720×1024")
+    assert "比例或尺寸不符" in read(RESULT) and "可领" not in read(RESULT)
+    choose(LOAD_PROFILE, DEMO / "zh-Hant/profile.json")
+    status("已加载模板")
+    check_rows("zh-Hant")
+    passed("wrong layout clears old rows, matching traditional Chinese pack restores them")
+    old_pack = scratch / "old-pack"
+    shutil.copytree(DEMO / "zh-Hant", old_pack)
+    config = old_pack / "profile.json"
+    data = json.loads(config.read_text(encoding="utf-8"))
+    data["language"] = "en"
+    config.write_text(json.dumps(data), encoding="utf-8")
+    choose(LOAD_PROFILE, config)
+    status("模板仅支持简体中文")
+    assert "繁体中文" in read(STATUS) and read(PROFILE) == "未加载模板"
+    assert enabled(ZOOM) and not enabled(UNLOAD)
+    assert "无法判断" in read(RESULT) and "可领" not in read(RESULT)
+    passed("unsupported language preserves preview and removes prior verdict")
+
+
+def offline(png=None, profile=None, error=None, *, demo_scratch=None):
     global proc, window
-    args = [str(EXE), "--offline", str(png)]
+    args = [str(EXE), "--demo" if demo_scratch else "--offline"]
+    if png:
+        args.append(str(png))
     if profile:
         args.append(str(profile))
-    proc = subprocess.Popen(args)
+    proc = subprocess.Popen(args, env=fixture_env)
     window = None
     try:
         window = wait(find, "offline window")
         assert not enabled(REFRESH) and not enabled(SHOT) and not enabled(CONNECT)
-        status(error or "离线 PNG")
-        assert enabled(ZOOM) == (error is None)
+        assert not any(U.IsWindowVisible(handle(i)) for i in (PATH, PORT, LIST, CONNECT, SHOT))
+        assert not read(PATH) and send(LIST, 0x18b) == 0
+        blank = not demo_scratch and not png
+        status(error or ("离线模式" if blank else "离线 PNG"))
+        assert enabled(ZOOM) == (not blank and error is None)
         if error:
             assert "可领" not in read(RESULT)
+        elif demo_scratch:
+            check_switching(demo_scratch)
+        elif blank:
+            assert not enabled(UNLOAD) and "等待画面" in read(RESULT)
+            click(HANT)
+            status("720×1024")
+            check_rows("zh-Hant")
+            passed("empty --offline window, no device controls, traditional Chinese example")
         elif png.name == "sample.png" and profile:
             check_rows(profile.parent.name)
-            if profile.parent.name == "zh-Hans":
-                assert not read(PATH) and send(LIST, 0x18b) == 0
-                wait(lambda: count(grab(), (20, 38, 62)) > 10000, "synthetic demo pixels")
-                ImageGrab.grab(window=window).save(ART / "inspection-demo.png")
         else:
             assert "无法判断" in read(RESULT) and "可领" not in read(RESULT), read(RESULT)
+            if profile:
+                assert "页面标记 2 不符" in read(RESULT), read(RESULT)
     finally:
         if window:
             U.PostMessageW(window, 0x10, 0, 0)
@@ -336,6 +397,7 @@ def offline(png, profile=None, error=None):
     assert proc.returncode == 0
 
 
+check_demo()
 with tempfile.TemporaryDirectory(prefix="Mock SDK ", dir=ART) as tmp:
     sdk = Path(tmp)
     adb = sdk / "platform-tools" / "adb.exe"
@@ -343,7 +405,10 @@ with tempfile.TemporaryDirectory(prefix="Mock SDK ", dir=ART) as tmp:
     csc = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
     subprocess.run([str(csc), "/nologo", "/target:exe", f"/out:{adb}",
                     str(Path(__file__).with_name("mock_adb.cs"))], check=True)
-    proc = subprocess.Popen([str(EXE)], env={**os.environ, "ANDROID_SDK_ROOT": str(sdk)})
+    fixture_env = {**os.environ, "ANDROID_SDK_ROOT": str(sdk)}
+    offline(demo_scratch=sdk)
+    offline()
+    proc = subprocess.Popen([str(EXE)], env=fixture_env)
     window = None
     try:
         window = wait(find, "main window")
@@ -359,15 +424,15 @@ with tempfile.TemporaryDirectory(prefix="Mock SDK ", dir=ART) as tmp:
             raise
     assert proc.returncode == 0
     passed("clean process exit")
-    for code in LANGUAGES:
+    for code in SAMPLES:
         folder = DEMO / code
         offline(folder / "sample.png", folder / "profile.json")
         offline(folder / "wrong-page.png", folder / "profile.json")
         passed(f"{code} offline profile, mixed states and wrong-page rejection")
-    offline(DEMO / "en/sample.png")
+    offline(DEMO / "zh-Hans/sample.png")
     bad = sdk / "broken.png"
     bad.write_bytes(b"broken")
     offline(bad, error="错误")
-    offline(DEMO / "en/sample.png", sdk / "missing.json", error="错误")
+    offline(DEMO / "zh-Hant/sample.png", sdk / "missing.json", error="错误")
     passed("no profile, corrupt file and missing profile")
 (ART / "suite.json").write_text(json.dumps(dict(tests=len(checks), skipped=0, failures=0, errors=0)))

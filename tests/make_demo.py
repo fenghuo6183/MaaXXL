@@ -1,4 +1,4 @@
-"""Generate only synthetic PNGs and their language-specific packs for the desktop demo."""
+"""Generate the simplified and traditional Chinese desktop demos."""
 import json
 import os
 from pathlib import Path
@@ -8,9 +8,6 @@ from PIL import Image, ImageDraw, ImageFont
 LANGUAGES = {
     "zh-Hans": ("msyh.ttc", "日常任务", "领取", "已领取", "未完成", "购买", "加载中"),
     "zh-Hant": ("msjh.ttc", "登入獎勵", "領取", "已領取", "未完成", "購買", "載入中"),
-    "en": ("segoeui.ttf", "Daily tasks", "Claim", "Claimed", "In progress", "Buy", "Loading"),
-    "ja": ("YuGothM.ttc", "ログイン報酬", "受取", "受取済み", "未達成", "購入", "読込中"),
-    "ko": ("malgun.ttf", "일일 임무", "받기", "수령 완료", "미완료", "구매", "로딩 중"),
 }
 STATES = ["claimable", "claimed", "incomplete", "paid"]
 FONTS = Path(os.environ["WINDIR"]) / "Fonts"
@@ -19,7 +16,7 @@ FONTS = Path(os.environ["WINDIR"]) / "Fonts"
 def generate(folder, lang):
     folder.mkdir(parents=True, exist_ok=True)
     face, title, *labels = LANGUAGES[lang]
-    portrait = lang in ("zh-Hant", "ja")
+    portrait = lang == "zh-Hant"
     w, h = (720, 1024) if portrait else (1280, 720)
     gap = (h - 200) // 5
     anchors = [[44, 48, 314, 66], [w-236, 52, 192, 58]]
@@ -29,7 +26,7 @@ def generate(folder, lang):
     (folder / "profile.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
     heading = ImageFont.truetype(str(FONTS / face), 42)
     label = ImageFont.truetype(str(FONTS / face), 31)
-    small = ImageFont.truetype(str(FONTS / "segoeuib.ttf"), 22)
+    small = ImageFont.truetype(str(FONTS / face), 23)
     number = ImageFont.truetype(str(FONTS / "segoeuib.ttf"), 35)
     for training in (True, False):
         # Render two distinct scenes, including different progress bars and button order.
@@ -37,7 +34,8 @@ def generate(folder, lang):
         d = ImageDraw.Draw(im)
         d.text((52, 80), title, font=heading, fill="white", anchor="lm")
         d.rounded_rectangle((w-233, 55, w-47, 106), 24, outline="#78e1c7", width=2)
-        d.text((w-140, 79), "DEMO  /  " + lang, font=small, fill="#89e8cb", anchor="mm")
+        badge = "繁體中文範例" if portrait else "简体中文示例"
+        d.text((w-140, 79), badge, font=small, fill="#89e8cb", anchor="mm")
         for i, (x, y, bw, bh) in enumerate(buttons):
             j = [2, 3, 1, 0, 4][i] if training else i
             d.rounded_rectangle((44, y-13, w-44, y+bh+13), 18, fill="#223955")
@@ -51,7 +49,8 @@ def generate(folder, lang):
             d.text((x+bw//2, y+32), labels[j], font=label, fill="#102439", anchor="mm")
             if training and j < len(STATES):
                 im.crop((x, y, x+bw, y+bh)).save(folder / (STATES[j]+".png"))
-        d.text((52, h-43), "MAAXXL    /    SYNTHETIC SAMPLE", font=small, fill="#adc0d9", anchor="lm")
+        note = "合成畫面 · 僅供測試" if portrait else "合成画面 · 仅供测试"
+        d.text((52, h-43), note, font=small, fill="#adc0d9", anchor="lm")
         if training:
             for n, (x,y,a,b) in enumerate(anchors, 1):
                 im.crop((x,y,x+a,y+b)).save(folder / f"anchor{n}.png")
@@ -62,6 +61,9 @@ def generate(folder, lang):
 
 
 if __name__ == "__main__":
+    root = Path("dist/demo")
+    if root.exists() and any(p.name not in LANGUAGES for p in root.iterdir()):
+        raise SystemExit("dist/demo 含有其他内容。请先移到本机备份目录，再生成中文示例。")
     for code in LANGUAGES:
-        generate(Path("dist/demo") / code, code)
-    print("Generated five synthetic packs in dist/demo")
+        generate(root / code, code)
+    print("已生成简体中文和繁体中文合成示例，保存在 dist/demo。")
