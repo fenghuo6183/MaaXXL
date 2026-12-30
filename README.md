@@ -1,4 +1,39 @@
-# XXL 猛漢町日常助手 · Windows 实现指南
+# MaaXXL · 本机模拟器截图预览
+
+这是《XXL 猛漢町》日常助手的第一阶段。当前 Windows 程序用 Rust 编写，可以列出本机模拟器、检查 Android 版本、预览一张截图。程序不会替你登录、点击或领取奖励。截图仅在内存中显示，可能含有当前屏幕上的个人信息。
+
+## 第一次使用
+
+1. 启动目标模拟器，等到安卓桌面出现。第一次可以停在桌面，不用进入游戏。
+2. 双击 `dist\MaaXXL.exe`。核对自动填入的 **ADB 路径**。为空或不对时，点 **浏览…**，选择你信任的本机 `adb.exe`。
+3. 点 **刷新**。列表为空时，在模拟器中查看本机 ADB 端口，只填端口数字，再点 **连接端口**。不要填写 IP 或网址，无需开放远程访问。
+4. 用鼠标或方向键明确选中目标行，核对序列号和端口。点 **诊断**，确认状态为 `device`，Android API 至少为 29。离线或未授权时，请按状态栏提示处理后刷新。
+5. 点 **截图**。验收时同时看底部的设备号、像素尺寸和右侧画面，三者都应与目标实例一致。画面不会自动更新，再点一次可重新获取。
+
+**原始尺寸** 按 1∶1 居中显示，超出窗口的部分会被裁切。点 **适应窗口** 可看全图。**清空** 会移除画面并丢弃未完成的结果。刷新、修改 ADB 路径、连接端口、诊断或切换设备也会移除旧图。支持 Tab、方向键和 F5 刷新。
+
+## 从源码构建
+
+已有可执行文件时可以跳过。本机工作区已备好离线工具链。在仓库根目录的 PowerShell 中运行以下命令，环境变量只影响本次进程。
+
+```powershell
+$env:PATH="$PWD\local\rust\bin;$env:PATH"
+$env:CARGO_HOME="$PWD\local\cargo"
+$env:CARGO_TARGET_DIR="$PWD\target"
+cargo fmt --all -- --check
+cargo clippy --offline --locked --all-targets -- -D warnings
+cargo test --offline --locked
+cargo build --release --offline --locked
+if ($LASTEXITCODE -ne 0) { throw '构建失败' }
+New-Item -ItemType Directory -Path dist -Force | Out-Null
+Copy-Item -LiteralPath target\release\maa-xxl.exe -Destination dist\MaaXXL.exe
+```
+
+本机的 `local`、`dist` 和 `target` 均不入库。全新检出时请使用已安装的 Rust 和 Cargo，省略本机环境变量，首次获取锁定依赖时省略 `--offline`。
+
+## 后续开发设想（尚未实现）
+
+下文保留最初的技术方案和可选命令行示例。其中手动保存 PNG 的示例独立于桌面程序。实际验收范围以上面的只读预览为准。
 
 目标是在 Windows 上选择一个安卓模拟器实例，识别《XXL WOOFIA》的登录奖励和已完成的日常任务，领取后核对结果。当前仓库提供实现方案和可复制的诊断示例，尚未接入游戏。第一项验收是从指定实例获取截图，准确区分「可领」「已领」「无法判断」，全程不点击。
 
