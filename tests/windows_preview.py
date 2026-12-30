@@ -19,8 +19,9 @@ EXE = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / "dist" / "Maa
 DEMO = EXE.parent / "demo"
 SAMPLES = {"zh-Hans": ("简体中文", "日常任务"), "zh-Hant": ("繁体中文", "登录奖励")}
 OPEN_PNG, LOAD_PROFILE, UNLOAD, HANS, PROFILE, RESULT, RESULT_TITLE, HANT = range(116, 124)
-SOURCE, ROWS = 124, 125
+SOURCE, ROWS, ROW_HINT = 124, 125, 126
 CYAN, DARK = (0, 229, 255), (20, 38, 62)
+LARGE_BUTTON = (800, 380, 300, 200)
 LB_GETCURSEL, LB_GETTEXT, LB_GETTEXTLEN, LB_GETCOUNT = range(0x188, 0x18c)
 LB_GETITEMRECT = 0x198
 VK_UP, VK_DOWN, VK_ESCAPE, VK_TAB = 0x26, 0x28, 0x1b, 0x09
@@ -641,7 +642,86 @@ def check_switching(scratch):
     passed("unsupported language preserves preview and removes prior verdict")
 
 
-def offline(png=None, profile=None, error=None, *, demo_scratch=None, template_error=False):
+def oversized_sample(scratch):
+    """Enlarge a synthetic button and scene without changing the distributed pack."""
+    pack = scratch / "oversized"
+    shutil.copytree(DEMO / "zh-Hans", pack)
+    config = pack / "profile.json"
+    data = json.loads(config.read_text(encoding="utf-8"))
+    data["buttons"] = [LARGE_BUTTON]
+    config.write_text(json.dumps(data), encoding="utf-8")
+    for state in ("claimable", "claimed", "incomplete", "paid"):
+        path = pack / f"{state}.png"
+        with Image.open(path) as image:
+            button = image.resize(LARGE_BUTTON[2:], Image.Resampling.NEAREST)
+        button.save(path)
+    png = pack / "large.png"
+    with Image.open(pack / "sample.png") as sample, Image.open(pack / "claimable.png") as button:
+        sample.paste(button, LARGE_BUTTON[:2])
+        sample.resize((3840, 2160), Image.Resampling.NEAREST).save(png)
+    return png, config
+
+
+def check_oversized(png):
+    assert send(ROWS, LB_GETCOUNT) == 1 and "第 1 行 · 可领" in read(RESULT), read(RESULT)
+    report, source, hint = read(RESULT), read(SOURCE), read(ROW_HINT)
+    with Image.open(png) as image:
+        original = image.convert("RGB")
+    assert U.SetWindowPos(window, 0, 0, 0, 814, 558, 0x16)
+    fitted = grab().convert("RGB")
+    click(ZOOM)
+    assert read(ZOOM) == "适应窗口"
+    centered = grab().convert("RGB")
+    assert centered.width < 900 and centered.height < 600 and not count(centered, CYAN)
+    row_key(0x24, 0)  # Home
+    # Change one axis at a time without reselecting. Only cropped edges are dashed.
+    for size in [(814, 558), (814, 920), (1420, 920), (1420, 558), (814, 558)]:
+        assert U.SetWindowPos(window, 0, 0, 0, *size, 0x16)
+        assert send(ROWS, LB_GETCURSEL) == 0 and U.IsWindowVisible(handle(ROW_HINT))
+        frame = grab().convert("RGB")
+        w, h = frame.size
+        x, y, right, bottom = highlight_interior(frame)
+        # Center the 3× target, reserving 4 px per side for the two strokes.
+        bx, by, bw, bh = (v * 3 for v in LARGE_BUTTON)
+        dx, dy = (w - bw + 1) // 2, (h - bh + 1) // 2
+        left, top = bx - dx, by - dy
+        expected = (max(4, dx), max(4, dy), min(w - 4, dx + bw), min(h - 4, dy + bh))
+        assert (x, y, right, bottom) == expected, (frame.size, expected)
+        pixels = original.crop((left + x, top + y, left + right, top + bottom))
+        assert frame.crop(expected).tobytes() == pixels.tobytes(), "1:1 content changed"
+        clip_x, clip_y = w < bw + 8, h < bh + 8
+        for box, dashed in [
+            ((x - 2, y, x, bottom), clip_x), ((right, y, right + 2, bottom), clip_x),
+            ((x, y - 2, right, y), clip_y), ((x, bottom, right, bottom + 2), clip_y),
+        ]:
+            edge = frame.crop(box)
+            cyan, dark = count(edge, CYAN), count(edge, DARK)
+            assert cyan + dark == edge.width * edge.height and cyan > 0, box
+            assert (dark > 0) == dashed, (box, dashed)
+        if clip_x or clip_y:
+            assert "虚线" in read(ROW_HINT) and "适应窗口" in read(ROW_HINT)
+        else:
+            assert read(ROW_HINT) == hint
+    ImageGrab.grab(window=window).save(ART / "oversized-selection.png")
+    assert U.RedrawWindow(handle(PREVIEW), None, None, 0x101)
+    assert grab().convert("RGB").tobytes() == frame.tobytes()
+    row_key(VK_ESCAPE, -1)
+    assert read(ROW_HINT) == hint and grab().convert("RGB").tobytes() == centered.tobytes()
+    click_first_row()
+    # LB_GETCURSEL can change before the mouse notification finishes painting.
+    wait(lambda: grab().convert("RGB").tobytes() == frame.tobytes(), "mouse matches Home at 1:1")
+    click(ZOOM)
+    assert send(ROWS, LB_GETCURSEL) == 0 and read(ROW_HINT) == hint
+    x, y, right, bottom = highlight_interior(grab().convert("RGB"))
+    assert x > 4 and y > 4 and right < fitted.width - 4 and bottom < fitted.height - 4
+    row_key(VK_ESCAPE, -1)
+    assert grab().convert("RGB").tobytes() == fitted.tobytes()
+    assert (read(RESULT), read(SOURCE)) == (report, source)
+    passed("oversized 1:1 selection, dashed clipped edges, resize, repaint, Escape and fit")
+
+
+def offline(png=None, profile=None, error=None, *, demo_scratch=None, template_error=False,
+            check_preview=None):
     global proc, window
     args = [str(EXE), "--demo" if demo_scratch else "--offline"]
     if png:
@@ -680,6 +760,8 @@ def offline(png=None, profile=None, error=None, *, demo_scratch=None, template_e
             assert "可领" not in read(RESULT)
         elif demo_scratch:
             check_switching(demo_scratch)
+        elif check_preview:
+            check_preview(png)
         elif blank:
             assert not enabled(UNLOAD) and "等待画面" in read(RESULT)
             click(HANT)
@@ -721,6 +803,7 @@ with tempfile.TemporaryDirectory(prefix="Mock SDK ", dir=ART) as tmp:
     require_x64(adb)
     passed("Windows x64 app and isolated fixture (AMD64 / PE32+)")
     fixture_env = {**os.environ, "ANDROID_SDK_ROOT": str(sdk)}
+    offline(*oversized_sample(sdk), check_preview=check_oversized)
     offline(demo_scratch=sdk)
     offline()
     proc = subprocess.Popen([str(EXE)], env=fixture_env)
