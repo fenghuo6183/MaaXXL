@@ -1,4 +1,4 @@
-//! One explicitly selected, local template pack for a single language and page.
+//! One explicitly selected, local template pack for a Chinese script and page.
 //! No action nodes, screenshot persistence or device access.
 use crate::adb::{decode, Frame, MAX_IMAGE_BYTES};
 use serde::Deserialize;
@@ -28,15 +28,14 @@ struct Layout {
 
 impl Layout {
     fn validate(&self) -> Result<(), String> {
+        if !matches!(self.language.as_str(), "zh-Hans" | "zh-Hant") {
+            return Err("模板仅支持简体中文（zh-Hans）和繁体中文（zh-Hant）。".into());
+        }
         if self.version != 1
             || !matches!(self.source.as_str(), "local" | "synthetic")
-            || !matches!(
-                self.language.as_str(),
-                "zh-Hans" | "zh-Hant" | "en" | "ja" | "ko"
-            )
             || !matches!(self.page.as_str(), "daily" | "login")
         {
-            return Err("不支持的模板版本、来源、语言或页面。".into());
+            return Err("不支持的模板版本、来源或页面。".into());
         }
         let [w, h] = self.canvas;
         if w > 16384 || h > 16384 || !(1..=12).contains(&self.buttons.len()) {
@@ -160,7 +159,12 @@ impl Profile {
         } else {
             "本机模板"
         };
-        format!("{} · {} · {}", kind, self.layout.language, self.page())
+        let language = if self.layout.language == "zh-Hans" {
+            "简体中文"
+        } else {
+            "繁体中文"
+        };
+        format!("{kind} · {language} · {}", self.page())
     }
 
     pub fn inspect(&self, image: &Frame) -> String {
