@@ -1,6 +1,7 @@
 //! Win32 UI. Only the window thread owns controls and preview pixels.
 //! Workers receive a copy of the selected device and return data over a channel.
 use maa_xxl::adb::{find_adb, Adb, Device, Frame, Program, Version, MIN_API};
+use maa_xxl::ports::{self, Discovery};
 use std::{
     cell::{Cell, RefCell},
     mem, ptr,
@@ -49,7 +50,7 @@ enum Request {
     Capture(Device),
 }
 enum Response {
-    Devices(Vec<Device>, bool),
+    Devices(Discovery, bool),
     Version(Device, Version),
     Image(Device, Frame),
 }
@@ -58,8 +59,8 @@ type Outcome = Result<Response, String>;
 impl Request {
     fn run(self, adb: Adb<Program>) -> Outcome {
         match self {
-            Self::Refresh => Ok(Response::Devices(adb.devices()?, false)),
-            Self::Connect(port) => Ok(Response::Devices(adb.connect(&port)?, true)),
+            Self::Refresh => Ok(Response::Devices(ports::refresh(&adb)?, false)),
+            Self::Connect(port) => Ok(Response::Devices(ports::connect(&adb, &port)?, true)),
             Self::Diagnose(device) => {
                 let version = adb.diagnose(&device)?;
                 Ok(Response::Version(device, version))
@@ -144,6 +145,9 @@ pub fn run() -> Result<(), String> {
         app.layout();
         ShowWindow(hwnd, SW_SHOW);
         UpdateWindow(hwnd);
+        if ports::is_mumu(std::path::Path::new(&app.text(PATH))) {
+            app.start(Request::Refresh);
+        }
         let mut msg = mem::zeroed::<MSG>();
         let result = loop {
             match GetMessageW(&mut msg, ptr::null_mut(), 0, 0) {
@@ -441,7 +445,7 @@ impl App {
 
     unsafe fn enable_actions(&self) {
         let idle = self.pending.borrow().is_none();
-        for id in [CONNECT, REFRESH] {
+        for id in [CONNECT, REFRESH, PORT] {
             EnableWindow(self.control(id), idle as i32);
         }
         let selected = self.selected();
@@ -467,6 +471,7 @@ impl App {
     unsafe fn command(&self, id: usize, event: u32) {
         match (id, event) {
             (PATH, EN_CHANGE) => {
+                self.set(PORT, "");
                 self.reset_devices();
                 self.set(STATUS, "ADB 路径已更改。请确认路径后重新刷新。");
             }
@@ -474,6 +479,12 @@ impl App {
                 self.discard.set(true);
                 self.set_image(None);
                 if let Some(d) = self.selected() {
+                    self.set(
+                        PORT,
+                        &ports::local_port(&d.serial)
+                            .map(|p| p.to_string())
+                            .unwrap_or_default(),
+                    );
                     let hint = match d.state.as_str() {
                         "device" => "可以诊断或截图。",
                         "unauthorized" => "设备未授权，请在模拟器里确认调试授权后刷新。",
@@ -520,6 +531,9 @@ impl App {
     unsafe fn start(&self, request: Request) {
         if self.pending.borrow().is_some() {
             return;
+        }
+        if matches!(request, Request::Refresh) {
+            self.set(PORT, "");
         }
         if matches!(request, Request::Refresh | Request::Connect(_)) {
             self.reset_devices();
@@ -593,11 +607,23 @@ impl App {
         self.enable_actions();
     }
 
-    unsafe fn populate(&self, list: Vec<Device>, connected: bool) {
+    unsafe fn populate(&self, result: Discovery, connected: bool) {
+        let suggestion = result.suggestion();
+        if !connected {
+            self.set(PORT, &suggestion.map(|p| p.to_string()).unwrap_or_default());
+        }
+        let Discovery {
+            devices: list,
+            names,
+            failed,
+        } = result;
         for device in &list {
+            let name = ports::local_port(&device.serial)
+                .and_then(|p| names.get(&p))
+                .unwrap_or(&device.model);
             let label = wide(&format!(
                 "{}   [{}]   {}",
-                device.serial, device.state, device.model
+                device.serial, device.state, name
             ));
             if SendMessageW(
                 self.control(DEVICES),
@@ -613,7 +639,9 @@ impl App {
         }
         let count = list.len();
         self.devices.replace(list);
-        if count == 0 {
+        if failed > 0 {
+            self.set(STATUS,&format!("已刷新，发现 {count} 台设备。{failed} 个 MuMu 端口未能连接，请检查本机 ADB 开关后刷新。"));
+        } else if count == 0 {
             self.set(STATUS,"未发现本机设备。请启动实例，检查本机 ADB 开关，或填入模拟器显示的端口再点“连接端口”。");
         } else {
             let action = if connected {
@@ -621,9 +649,14 @@ impl App {
             } else {
                 "已刷新"
             };
+            let hint = if !connected && suggestion.is_some() {
+                "端口已自动匹配。请选择设备后诊断或截图。"
+            } else {
+                "请选择目标实例，端口将随选择更新。"
+            };
             self.set(
                 STATUS,
-                &format!("{action}，发现 {count} 台本机设备。请用鼠标或方向键选择目标实例。"),
+                &format!("{action}，发现 {count} 台本机设备。{hint}"),
             );
         }
     }
