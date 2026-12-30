@@ -59,6 +59,9 @@ const SOURCE: usize = 124;
 const ROWS: usize = 125;
 const ROW_HINT: usize = 126;
 const REPORT_TITLE: usize = 127;
+const ROW_HELP: &str = "选行定位   ↑ ↓ 切换   Esc 取消";
+const CLIPPED_HELP: &str = "虚线处已裁切 · 点“适应窗口”看全图";
+const OUTLINE_PAD: i32 = 4;
 // Static control styles (not exported by WindowsAndMessaging).
 const SS_NOPREFIX: u32 = 0x0080;
 const SS_ENDELLIPSIS: u32 = 0x4000;
@@ -286,7 +289,10 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
     }
     if let Some(app) = (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const App).as_ref() {
         match msg {
-            WM_SIZE => app.layout(),
+            WM_SIZE => {
+                app.layout();
+                app.update_row_hint();
+            }
             WM_COMMAND => app.command(wp & 0xffff, (wp >> 16) as u32),
             WM_TIMER if wp == TIMER => app.poll(),
             _ => return DefWindowProcW(hwnd, msg, wp, lp),
@@ -342,6 +348,14 @@ unsafe extern "system" fn preview_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
     0
 }
 
+fn clipped_axes(view: &RECT, fit: bool, [_, _, w, h]: [u32; 4]) -> (bool, bool) {
+    // Fit mode always reserves a 12 px margin. At 1:1 both strokes need room.
+    (
+        !fit && w as i32 + 2 * OUTLINE_PAD > view.right,
+        !fit && h as i32 + 2 * OUTLINE_PAD > view.bottom,
+    )
+}
+
 unsafe fn paint_frame(hdc: HDC, rect: &RECT, frame: &Frame, fit: bool, selected: Option<[u32; 4]>) {
     let scale = if fit {
         ((rect.right - 24).max(1) as f64 / frame.width as f64)
@@ -355,26 +369,29 @@ unsafe fn paint_frame(hdc: HDC, rect: &RECT, frame: &Frame, fit: bool, selected:
     let mut left = (rect.right - width) / 2;
     let mut top = (rect.bottom - height) / 2;
     // Use the rounded destination size passed to StretchDIBits on each axis.
-    // Round the two edges outwards so the outline never hides button pixels.
+    // Round the true edges outwards before accounting for viewport clipping.
     let outline = selected.map(|[x, y, w, h]| {
         let project = |start: u32, len: u32, src: u32, dest: i32, view: i32, offset: &mut i32| {
             let start = start as u64;
             let a = (start * dest as u64 / src as u64) as i32;
             let b = ((start + len as u64) * dest as u64).div_ceil(src as u64) as i32;
-            if !fit && dest + 8 > view {
+            if !fit && dest + 2 * OUTLINE_PAD > view {
                 // Keep the target in view while avoiding unnecessary blank margins.
-                *offset = ((view - a - b) / 2).clamp(view - dest - 4, 4);
+                *offset = ((view - a - b) / 2).clamp(view - dest - OUTLINE_PAD, OUTLINE_PAD);
             }
             (*offset + a, *offset + b)
         };
         let (left, right) = project(x, w, frame.width, width, rect.right, &mut left);
         let (top, bottom) = project(y, h, frame.height, height, rect.bottom, &mut top);
-        RECT {
-            left,
-            top,
-            right,
-            bottom,
-        }
+        let (clip_x, clip_y) = clipped_axes(rect, fit, [x, y, w, h]);
+        // Only the outline moves to the visible edge. Keep the bitmap at 1:1.
+        let bounds = RECT {
+            left: left.max(OUTLINE_PAD),
+            top: top.max(OUTLINE_PAD),
+            right: right.min(rect.right - OUTLINE_PAD),
+            bottom: bottom.min(rect.bottom - OUTLINE_PAD),
+        };
+        (bounds, clip_x, clip_y)
     });
     let info = BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
@@ -407,17 +424,54 @@ unsafe fn paint_frame(hdc: HDC, rect: &RECT, frame: &Frame, fit: bool, selected:
         DIB_RGB_COLORS,
         SRCCOPY,
     );
-    if let Some(mut bounds) = outline {
-        // COLORREF uses BGR byte order. Both strokes sit outside the source area.
-        for color in [0x00FFE500, 0x003E2614] {
-            let brush = CreateSolidBrush(color);
-            for _ in 0..2 {
-                InflateRect(&mut bounds, 1, 1);
-                FrameRect(hdc, &bounds, brush);
-            }
-            DeleteObject(brush);
+    if let Some((bounds, clip_x, clip_y)) = outline {
+        paint_outline(hdc, bounds, clip_x, clip_y);
+    }
+}
+
+unsafe fn paint_outline(hdc: HDC, bounds: RECT, clip_x: bool, clip_y: bool) {
+    // COLORREF uses BGR byte order. Keep a solid dark backing on busy images.
+    let cyan = CreateSolidBrush(0x00FFE500);
+    let dark = CreateSolidBrush(0x003E2614);
+    let mut outer = bounds;
+    for brush in [cyan, dark] {
+        for _ in 0..2 {
+            InflateRect(&mut outer, 1, 1);
+            FrameRect(hdc, &outer, brush);
         }
     }
+    // Break only the artificial edges, leaving actual button boundaries solid.
+    const DASH: i32 = 8;
+    const GAP: i32 = 6;
+    let gaps = |start: i32, end: i32| {
+        let inset = ((end - start - GAP) / 2).clamp(0, DASH);
+        (start + inset..end)
+            .step_by((DASH + GAP) as usize)
+            .map(move |pos| (pos, GAP.min(end - pos)))
+    };
+    let gap = |left, top, width, height| {
+        let r = RECT {
+            left,
+            top,
+            right: left + width,
+            bottom: top + height,
+        };
+        FillRect(hdc, &r, dark);
+    };
+    if clip_x {
+        for (y, len) in gaps(bounds.top, bounds.bottom) {
+            gap(bounds.left - 2, y, 2, len);
+            gap(bounds.right, y, 2, len);
+        }
+    }
+    if clip_y {
+        for (x, len) in gaps(bounds.left, bounds.right) {
+            gap(x, bounds.top - 2, len, 2);
+            gap(x, bounds.bottom, len, 2);
+        }
+    }
+    DeleteObject(cyan);
+    DeleteObject(dark);
 }
 
 impl App {
@@ -451,7 +505,7 @@ impl App {
             (EXAMPLE_HANT, w!("BUTTON"), "繁中示例", button),
             (PROFILE, w!("STATIC"), "未加载模板", 0),
             (RESULT_TITLE, w!("STATIC"), "识别结果", 0),
-            (ROW_HINT, w!("STATIC"), "选行定位   ↑ ↓ 切换   Esc 取消", 0),
+            (ROW_HINT, w!("STATIC"), ROW_HELP, 0),
             (ROWS, w!("LISTBOX"), "", list),
             (REPORT_TITLE, w!("STATIC"), "完整报告 · 可选中文本复制", 0),
             (
@@ -651,7 +705,20 @@ impl App {
         self.rows.borrow().get(index as usize).map(|row| row.rect)
     }
 
+    unsafe fn update_row_hint(&self) {
+        let mut view = mem::zeroed::<RECT>();
+        GetClientRect(self.control(PREVIEW), &mut view);
+        let clipped = self
+            .selected_rect()
+            .is_some_and(|row| clipped_axes(&view, self.fit.get(), row) != (false, false));
+        let hint = if clipped { CLIPPED_HELP } else { ROW_HELP };
+        if self.text(ROW_HINT) != hint {
+            self.set(ROW_HINT, hint);
+        }
+    }
+
     unsafe fn redraw_preview(&self) {
+        self.update_row_hint();
         let preview = self.control(PREVIEW);
         InvalidateRect(preview, ptr::null(), 0);
         UpdateWindow(preview);
