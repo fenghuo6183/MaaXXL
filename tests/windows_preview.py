@@ -17,6 +17,7 @@ EXE = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / "dist" / "Maa
 DEMO = EXE.parent / "demo"
 SAMPLES = {"zh-Hans": ("简体中文", "日常任务"), "zh-Hant": ("繁体中文", "登录奖励")}
 OPEN_PNG, LOAD_PROFILE, UNLOAD, HANS, PROFILE, RESULT, RESULT_TITLE, HANT = range(116, 124)
+SOURCE = 124
 ART = ROOT / "local" / "preview-check" / "rust-native"
 ART.mkdir(exist_ok=True, parents=True)
 U = C.windll.user32
@@ -194,6 +195,8 @@ def test(adb):
     adb.with_name("sample.png").write_bytes((DEMO / "zh-Hans/sample.png").read_bytes())
     click(SHOT)
     status("已加载只读截图")
+    source = read(SOURCE)
+    assert "设备截图" in source and "1280×720" in source and read(PORT) in source
     assert "设备截图需本机模板" in read(RESULT) and "可领" not in read(RESULT)
     click(UNLOAD)
     passed("synthetic profile cannot classify a device screenshot")
@@ -204,12 +207,14 @@ def test(adb):
     config.write_text(config.read_text(encoding="utf-8").replace('"synthetic"', '"local"'), encoding="utf-8")
     choose(LOAD_PROFILE, config)
     status("已加载模板")
+    assert read(SOURCE) == source
     assert "设备截图" in read(RESULT_TITLE) and "可领" in read(RESULT) and "付费" in read(RESULT)
     click(SHOT)
     status("已加载只读截图")
     assert "可领" in read(RESULT)
     choose(OPEN_PNG, pack / "wrong-page.png")
     status("离线 PNG")
+    assert "离线 PNG" in read(SOURCE) and "wrong-page.png" in read(SOURCE)
     assert "页面标记" in read(RESULT) and "可领" not in read(RESULT) and "离线 PNG" in read(RESULT_TITLE)
     choose(OPEN_PNG, pack / "sample.png")
     wait(lambda: "可领" in read(RESULT), "valid sample")
@@ -307,6 +312,7 @@ def test(adb):
     status("未授权")
     assert not enabled(REFRESH), "UI must respond while capture is running"
     wait(lambda: enabled(REFRESH), "late result returned")
+    assert "尚未载入" in read(SOURCE)
     assert not enabled(SHOT) and "未授权" in read(STATUS) and count(grab(), color) == 0
     passed("a late frame cannot replace a new selection")
 
@@ -357,7 +363,7 @@ def check_switching(scratch):
     passed("unsupported language preserves preview and removes prior verdict")
 
 
-def offline(png=None, profile=None, error=None, *, demo_scratch=None):
+def offline(png=None, profile=None, error=None, *, demo_scratch=None, template_error=False):
     global proc, window
     args = [str(EXE), "--demo" if demo_scratch else "--offline"]
     if png:
@@ -373,7 +379,23 @@ def offline(png=None, profile=None, error=None, *, demo_scratch=None):
         assert not read(PATH) and send(LIST, 0x18b) == 0
         blank = not demo_scratch and not png
         status(error or ("离线模式" if blank else "离线 PNG"))
-        assert enabled(ZOOM) == (not blank and error is None)
+        assert enabled(ZOOM) == (not blank and (error is None or template_error))
+        if template_error:
+            assert "720×1024" in read(SOURCE) and "sample.png" in read(SOURCE)
+            assert "离线 PNG" in read(SOURCE) and "已保留图片" in read(STATUS)
+            assert not enabled(UNLOAD) and "请加载模板" in read(RESULT)
+            source = read(SOURCE)
+            choose(LOAD_PROFILE, DEMO / "zh-Hant/profile.json")
+            status("已加载模板")
+            check_rows("zh-Hant")
+            assert source == read(SOURCE)
+            click(UNLOAD)
+            assert source == read(SOURCE) and "可领" not in read(RESULT)
+            click(CLEAR)
+            assert "尚未载入" in read(SOURCE) and not enabled(ZOOM)
+            passed("missing template keeps the preview, source and size through recovery")
+        elif error or blank:
+            assert "尚未载入" in read(SOURCE)
         if error:
             assert "可领" not in read(RESULT)
         elif demo_scratch:
@@ -433,6 +455,6 @@ with tempfile.TemporaryDirectory(prefix="Mock SDK ", dir=ART) as tmp:
     bad = sdk / "broken.png"
     bad.write_bytes(b"broken")
     offline(bad, error="错误")
-    offline(DEMO / "zh-Hant/sample.png", sdk / "missing.json", error="错误")
+    offline(DEMO / "zh-Hant/sample.png", sdk / "missing.json", error="错误", template_error=True)
     passed("no profile, corrupt file and missing profile")
 (ART / "suite.json").write_text(json.dumps(dict(tests=len(checks), skipped=0, failures=0, errors=0)))
