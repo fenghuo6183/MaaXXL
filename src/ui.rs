@@ -52,6 +52,10 @@ const PROFILE: usize = 120;
 const RESULT: usize = 121;
 const RESULT_TITLE: usize = 122;
 const EXAMPLE_HANT: usize = 123;
+const SOURCE: usize = 124;
+// Static control styles (not exported by WindowsAndMessaging).
+const SS_NOPREFIX: u32 = 0x0080;
+const SS_ENDELLIPSIS: u32 = 0x4000;
 const TIMER: usize = 1;
 
 enum Request {
@@ -63,7 +67,7 @@ enum Request {
     Capture(Device),
 }
 enum Response {
-    Offline(Frame, Option<Box<Profile>>),
+    Offline(Frame, String, Option<Result<Box<Profile>, String>>),
     Loaded(Box<Profile>),
     Devices(Discovery, bool),
     Version(Device, Version),
@@ -74,12 +78,17 @@ type Outcome = Result<Response, String>;
 impl Request {
     fn run(self, adb: Adb<Program>) -> Outcome {
         match self {
-            Self::Open(path, profile) => Ok(Response::Offline(
-                open_png(&path)?,
-                profile
-                    .map(|p| Profile::load(&p).map(Box::new))
-                    .transpose()?,
-            )),
+            Self::Open(path, profile) => {
+                // A template failure must not discard a valid preview.
+                let image = open_png(&path)?;
+                let name = path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned();
+                let loaded = profile.map(|p| Profile::load(&p).map(Box::new));
+                Ok(Response::Offline(image, name, loaded))
+            }
             Self::Load(path) => Ok(Response::Loaded(Box::new(Profile::load(&path)?))),
             Self::Refresh => Ok(Response::Devices(ports::refresh(&adb)?, false)),
             Self::Connect(port) => Ok(Response::Devices(ports::connect(&adb, &port)?, true)),
@@ -393,6 +402,12 @@ impl App {
                 "等待画面",
                 (ES_READONLY | ES_MULTILINE | ES_AUTOVSCROLL) as u32 | WS_VSCROLL | WS_TABSTOP,
             ),
+            (
+                SOURCE,
+                w!("STATIC"),
+                "尚未载入画面",
+                SS_NOPREFIX | SS_ENDELLIPSIS,
+            ),
             (PREVIEW, w!("MaaXXLPreview"), "", 0),
             (STATUS, w!("EDIT"), "", (ES_READONLY | ES_MULTILINE) as u32),
         ];
@@ -462,7 +477,7 @@ impl App {
         ] {
             place(id, w - 520 + x, 13, width, 32);
         }
-        place(STATUS, 20, h - 58, w - 40, 47);
+        place(STATUS, 20, h - 46, w - 40, 42);
         if self.offline {
             let left = left.min(320);
             place(RESULT_TITLE, 20, 66, left, 26);
@@ -470,7 +485,8 @@ impl App {
             place(RESULT, 20, 132, left, h - 252);
             place(ZOOM, 20, h - 104, 100, 32);
             place(CLEAR, 128, h - 104, 80, 32);
-            place(PREVIEW, left + 36, 62, w - left - 56, h - 134);
+            place(SOURCE, left + 36, 66, w - left - 56, 25);
+            place(PREVIEW, left + 36, 97, w - left - 56, h - 169);
             return;
         }
         place(PATH_LABEL, 20, 62, 84, 25);
@@ -488,13 +504,14 @@ impl App {
         ] {
             place(id, x, 98, width, 32);
         }
-        let top = 147;
+        let top = 139;
         let middle = top + ((h - top - 70) / 3).clamp(72, 170);
         place(DEVICES, 20, top, left, middle - top);
         place(RESULT_TITLE, 20, middle + 14, left, 26);
         place(PROFILE, 20, middle + 43, left, 25);
-        place(RESULT, 20, middle + 74, left, h - middle - 144);
-        place(PREVIEW, left + 36, top, w - left - 56, h - top - 72);
+        place(RESULT, 20, middle + 74, left, h - middle - 126);
+        place(SOURCE, left + 36, top, w - left - 56, 25);
+        place(PREVIEW, left + 36, top + 28, w - left - 56, h - top - 80);
     }
 
     unsafe fn set(&self, id: usize, text: &str) {
@@ -583,6 +600,10 @@ impl App {
     }
 
     unsafe fn set_image(&self, image: Option<Frame>) {
+        if image.is_none() {
+            self.from_device.set(false);
+            self.set(SOURCE, "尚未载入画面");
+        }
         self.image.replace(image);
         self.recognize();
         InvalidateRect(self.control(PREVIEW), ptr::null(), 0);
@@ -759,19 +780,21 @@ impl App {
                     self.recognize();
                     self.set(STATUS, "已加载模板。更换画面时将重新识别。");
                 }
-                Ok(Response::Offline(frame, profile)) => {
-                    if profile.is_some() {
-                        self.profile.replace(profile);
-                    }
+                Ok(Response::Offline(frame, name, profile)) => {
+                    let size = format!("{}×{}", frame.width, frame.height);
+                    let message = match profile.transpose() {
+                        Ok(loaded) => {
+                            if loaded.is_some() {
+                                self.profile.replace(loaded);
+                            }
+                            format!("离线 PNG  ·  {size}  ·  只读分析，未操作设备。")
+                        }
+                        Err(error) => format!("模板错误：{error} 已保留图片，请重新加载模板。"),
+                    };
                     self.from_device.set(false);
-                    self.set(
-                        STATUS,
-                        &format!(
-                            "离线 PNG  ·  {}×{}  ·  只读分析，未操作设备。",
-                            frame.width, frame.height
-                        ),
-                    );
+                    self.set(SOURCE, &format!("离线 PNG  ·  {size}  ·  {name}"));
                     self.set_image(Some(frame));
+                    self.set(STATUS, &message);
                 }
                 Ok(Response::Devices(list, connected)) => self.populate(list, connected),
                 Ok(Response::Version(d, v)) if self.selected().as_ref() == Some(&d) => {
@@ -790,6 +813,13 @@ impl App {
                 }
                 Ok(Response::Image(d, frame)) if self.selected().as_ref() == Some(&d) => {
                     self.from_device.set(true);
+                    self.set(
+                        SOURCE,
+                        &format!(
+                            "设备截图  ·  {}×{}  ·  {}",
+                            frame.width, frame.height, d.serial
+                        ),
+                    );
                     let text = format!(
                         "{}  ·  已加载只读截图 {}×{}。",
                         d.serial, frame.width, frame.height
