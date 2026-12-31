@@ -94,8 +94,13 @@ pub(crate) fn execute(mut cmd: Command, limit: Duration) -> Result<Vec<u8>, Stri
         .spawn()
         .map_err(|_| "无法启动 ADB，请检查路径和执行权限。")?;
     // Drain both pipes while the process is running, including large screencaps.
-    let stdout = output_pipe(child.stdout.take().unwrap(), MAX_IMAGE_BYTES as u64);
-    let stderr = output_pipe(child.stderr.take().unwrap(), 64 * 1024);
+    let (Some(stdout_pipe), Some(stderr_pipe)) = (child.stdout.take(), child.stderr.take()) else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err("无法读取 ADB 输出。".into());
+    };
+    let stdout = output_pipe(stdout_pipe, MAX_IMAGE_BYTES as u64);
+    let stderr = output_pipe(stderr_pipe, 64 * 1024);
     let start = Instant::now();
     let status = loop {
         match child.try_wait() {

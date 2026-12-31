@@ -7,6 +7,10 @@
 /probe_story/
 /.merge-tmp/
 /参考/
+/work/
+/离线版/
+/XXL素材库/
+/游戏本体/
 /templates/
 .env
 .env.*

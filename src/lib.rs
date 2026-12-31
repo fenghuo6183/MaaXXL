@@ -10,6 +10,7 @@ pub mod sausage;
 pub mod sortie;
 pub mod story;
 mod story_ocr;
+pub mod summon;
 pub mod work;
 
 #[cfg(test)]

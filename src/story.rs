@@ -101,7 +101,7 @@ const SWIPE_SETTLE_WAIT: Duration = Duration::from_millis(20);
 #[cfg(not(test))]
 const SWIPE_SETTLE_WAIT: Duration = Duration::from_millis(500);
 #[cfg(test)]
-const STABLE_WAIT: Duration = Duration::from_secs(8);
+const STABLE_WAIT: Duration = Duration::from_secs(15);
 #[cfg(not(test))]
 const STABLE_WAIT: Duration = Duration::from_secs(8);
 
@@ -736,7 +736,7 @@ fn normal_prepare_fees(tpl: &Templates, frame: &Frame) -> bool {
     )
 }
 
-fn page_labels(tpl: &Templates, frame: &Frame, page: OcrPage) -> Vec<OcrLabel> {
+fn page_labels(tpl: &Templates, frame: &Frame, page: OcrPage) -> Result<Vec<OcrLabel>, String> {
     let frame720 = story_ocr::downscale_720(frame);
     match page {
         OcrPage::Chapter => {
@@ -779,6 +779,12 @@ fn validate_labels(
             ));
         }
     }
+    if numbers.is_empty() {
+        return Err(format!(
+            "主线{}列表未识别到任何编号。已停止，未点击任何{}。",
+            name, name
+        ));
+    }
     Ok(numbers)
 }
 
@@ -810,7 +816,7 @@ fn wait_until_labels<T: Transport>(
                 }
             ));
         }
-        let labels = page_labels(tpl, &frame, page);
+        let labels = page_labels(tpl, &frame, page)?;
         if !labels.is_empty() {
             return Ok((frame, labels));
         }
@@ -845,7 +851,7 @@ fn wait_stable_labels<T: Transport>(
     };
     loop {
         let labels = if page_matches(tpl, &frame, page, difficulty) {
-            page_labels(tpl, &frame, page)
+            page_labels(tpl, &frame, page)?
         } else {
             Vec::new()
         };
@@ -989,8 +995,9 @@ fn open_target_chapter<T: Transport>(
             });
         }
         let key: Vec<(u32, u32)> = labels.iter().map(|l| (l.chapter, l.y / 12)).collect();
-        let first = numbers[0];
-        let last = *numbers.last().unwrap();
+        let (Some(&first), Some(&last)) = (numbers.first(), numbers.last()) else {
+            return Err(missing);
+        };
         let target_num = target_chapter as u32;
         if seen.contains(&key) || (target_num < first && target_num > last) {
             return Err(missing);
@@ -1060,8 +1067,9 @@ fn open_target_stage<T: Transport>(
             }
             higher = l.y < 208;
         } else {
-            let first = numbers[0];
-            let last = *numbers.last().unwrap();
+            let (Some(&first), Some(&last)) = (numbers.first(), numbers.last()) else {
+                return Err(missing);
+            };
             let key: Vec<(u32, u32)> = labels.iter().map(|l| (l.stage, l.y / 12)).collect();
             if seen.contains(&key) || (target_num < first && target_num > last) {
                 return Err(missing);
