@@ -72,7 +72,7 @@ class PreviewTest {
                     string coords = cmd.Substring(tapPrefix.Length);
                     if (coords == "540 1000") File.WriteAllText(tapped, coords);
                     else if (coords == "540 1765") File.WriteAllText(titleTapped, coords);
-                    else if (coords == "449 1819") File.WriteAllText(popupTicked, coords);
+                    else if (coords == "450 1820") File.WriteAllText(popupTicked, coords);
                     else if (coords == "63 1811") File.WriteAllText(popupClosed, coords);
                     else File.WriteAllText(unknownTap, coords);
                     break;

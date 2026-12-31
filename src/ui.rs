@@ -4,6 +4,7 @@
 compile_error!("MaaXXL requires a Windows x64 target.");
 
 use maa_xxl::adb::{find_adb, Adb, Device, Program, Version, MIN_API};
+use maa_xxl::credentials::{self, Credentials};
 use maa_xxl::login::{self, LoginOutcome};
 use maa_xxl::ports::{self, Discovery};
 use maa_xxl::sortie::{self, SortieMode, SortieOutcome, SortieSettings};
@@ -88,10 +89,15 @@ const SETTINGS_TITLE: usize = 148;
 const SETTINGS_HELP_TITLE: usize = 150;
 const SETTINGS_HELP: usize = 151;
 const DETAIL_BODY: usize = 152;
-const SORTIE_MODE_STORY: usize = 154;
-const SORTIE_MODE_ACTIVITY: usize = 155;
-const SORTIE_MODE_CHALLENGE: usize = 156;
-const SORTIE_ACTION: usize = 157;
+const ACCOUNT: usize = 154;
+const PASSWORD: usize = 155;
+const SAVE: usize = 156;
+const ACCOUNT_LABEL: usize = 157;
+const PASSWORD_LABEL: usize = 158;
+const SORTIE_MODE_STORY: usize = 160;
+const SORTIE_MODE_ACTIVITY: usize = 161;
+const SORTIE_MODE_CHALLENGE: usize = 162;
+const SORTIE_ACTION: usize = 163;
 const TASK_CONTROLS: [usize; 8] = [
     CHECK_LOGIN,
     CHECK_GUILD,
@@ -151,7 +157,7 @@ const WARN: u32 = rgb(180, 83, 9);
 const WARN_DOT: u32 = rgb(217, 119, 6);
 const WARN_SOFT: u32 = rgb(254, 243, 226);
 
-const LOGIN_DESC: &str = "打开 XXL，等待开场动画结束；如出现版本更新确认，只点击确认更新，然后点击标题画面 TAP TO START 进入游戏大厅并停在大厅；若弹出「主页推荐」公告（底部有「今日不再显示」），未勾选时先点复选框，再点左下角返回按钮关闭弹窗；若出现平台会员登录表单、滑块验证或已登入提示，直接报错并暂停。";
+const LOGIN_DESC: &str = "打开 XXL，等待开场动画结束；如出现版本更新确认，只点击确认更新，然后点击标题画面 TAP TO START 进入游戏大厅并停在大厅；若弹出「主页推荐」公告（底部有「今日不再显示」），未勾选时先点复选框，再点左下角返回按钮关闭弹窗；若填写并保存了账号密码，遇到平台会员登录表单或滑块验证时会自动用账号密码登录；未填写账号密码或出现已登入提示时直接报错并暂停。";
 const DONE_LABEL_TEXT: &str = "停在此画面：游戏大厅";
 
 const fn rgb(r: u32, g: u32, b: u32) -> u32 {
@@ -418,6 +424,11 @@ struct Geometry {
     footer_y: i32,
     login: B4,
     done_caption_y: i32,
+    account_label: B4,
+    account_box: B4,
+    password_label: B4,
+    password_box: B4,
+    save: B4,
 }
 
 impl Geometry {
@@ -500,7 +511,43 @@ impl Geometry {
             w: 76,
             h: 36,
         };
-        let port_row_y = buttons_y - 8 - 36;
+        let cred_row_y = buttons_y - 8 - 34;
+        let cred_x = middle.x + 22;
+        let cred_width = middle.w - 44;
+        let cred_edits = (cred_width - 2 * 32 - 2 * 4 - 2 * 8 - 52).max(120);
+        let account_w = ((cred_edits * 55) / 100).max(40);
+        let password_w = (cred_edits - account_w).max(40);
+        let account_label = B4 {
+            x: cred_x,
+            y: cred_row_y + 8,
+            w: 32,
+            h: 20,
+        };
+        let account_box = B4 {
+            x: account_label.right() + 4,
+            y: cred_row_y,
+            w: account_w,
+            h: 34,
+        };
+        let password_label = B4 {
+            x: account_box.right() + 8,
+            y: cred_row_y + 8,
+            w: 32,
+            h: 20,
+        };
+        let password_box = B4 {
+            x: password_label.right() + 4,
+            y: cred_row_y,
+            w: password_w,
+            h: 34,
+        };
+        let save = B4 {
+            x: password_box.right() + 8,
+            y: cred_row_y,
+            w: 52,
+            h: 34,
+        };
+        let port_row_y = cred_row_y - 8 - 36;
         let port_label_y = port_row_y - 20;
         let port_box = B4 {
             x: middle.x + 22,
@@ -524,7 +571,7 @@ impl Geometry {
         };
         let dev_label_y = top + 98;
         let dev_box_y = top + 120;
-        let dev_box_h = (path_label_y - 10 - dev_box_y).max(52);
+        let dev_box_h = (path_label_y - 10 - dev_box_y).max(24);
         let dev_box = B4 {
             x: middle.x + 22,
             y: dev_box_y,
@@ -644,6 +691,11 @@ impl Geometry {
             footer_y,
             login,
             done_caption_y,
+            account_label,
+            account_box,
+            password_label,
+            password_box,
+            save,
         }
     }
 }
@@ -703,6 +755,7 @@ enum Request {
     Run {
         device: Device,
         login: bool,
+        credentials: Option<Credentials>,
         sortie: Option<SortieSettings>,
     },
 }
@@ -729,10 +782,15 @@ impl Request {
             Self::Run {
                 device,
                 login: do_login,
+                credentials,
                 sortie: sortie_settings,
             } => {
                 let login_outcome = if do_login {
-                    Some(login::login(&adb, &device)?)
+                    Some(login::login_with_credentials(
+                        &adb,
+                        &device,
+                        credentials.as_ref(),
+                    )?)
                 } else {
                     None
                 };
@@ -854,6 +912,15 @@ pub fn run() -> Result<(), String> {
         ShowWindow(hwnd, SW_SHOW);
         UpdateWindow(hwnd);
         app.append_log("MaaXXL 已启动。");
+        match credentials::load_default() {
+            Ok(Some(saved)) => {
+                app.set(ACCOUNT, &saved.account);
+                app.set(PASSWORD, &saved.password);
+                app.append_log("已载入保存的登录账号。");
+            }
+            Ok(None) => {}
+            Err(error) => app.append_log(&format!("读取已保存账号密码失败：{error}")),
+        }
         let path = app.text(PATH);
         if path.trim().is_empty() {
             app.append_log("未找到本机 MuMu ADB，请在“设置”中选择 adb.exe 后刷新。");
@@ -999,7 +1066,7 @@ impl App {
 
     unsafe fn apply_fonts(&self) {
         let f = self.fonts.get();
-        for id in 100usize..160 {
+        for id in 100usize..170 {
             let child = self.control(id);
             if child.is_null() {
                 continue;
@@ -1013,7 +1080,9 @@ impl App {
                 LOG => f.log,
                 DEV_EMPTY => f.small,
                 DONE_LABEL => f.label_bold,
-                PATH_LABEL | PORT_LABEL | DEV_LABEL => f.label_bold,
+                PATH_LABEL | PORT_LABEL | DEV_LABEL | ACCOUNT_LABEL | PASSWORD_LABEL => {
+                    f.label_bold
+                }
                 _ => f.regular,
             };
             SendMessageW(child, WM_SETFONT, handle as usize, 1);
@@ -1026,13 +1095,15 @@ impl App {
         if !list.is_null() {
             SendMessageW(list, LB_SETITEMHEIGHT, 0, (42.0 * s).round() as isize);
         }
-        for id in [PATH, PORT, LOG, DETAIL_BODY] {
+        for id in [PATH, PORT, LOG, DETAIL_BODY, ACCOUNT, PASSWORD] {
             let hwnd = self.control(id);
             if hwnd.is_null() {
                 continue;
             }
             let margin = if id == PATH {
                 10.0
+            } else if id == ACCOUNT || id == PASSWORD {
+                8.0
             } else if id == PORT {
                 2.0
             } else if id == LOG {
@@ -1086,6 +1157,11 @@ impl App {
         let items = [
             (PATH, w!("EDIT"), "", edit),
             (PORT, w!("EDIT"), "", edit),
+            (ACCOUNT, w!("EDIT"), "", edit),
+            (PASSWORD, w!("EDIT"), "", edit | ES_PASSWORD as u32),
+            (SAVE, w!("BUTTON"), "保存", button),
+            (ACCOUNT_LABEL, w!("STATIC"), "账号", 0),
+            (PASSWORD_LABEL, w!("STATIC"), "密码", 0),
             (CONNECT, w!("BUTTON"), "连接端口", button),
             (REFRESH, w!("BUTTON"), "刷新", button),
             (DIAGNOSE, w!("BUTTON"), "诊断", button),
@@ -1120,7 +1196,7 @@ impl App {
             (
                 SETTINGS_HELP,
                 w!("STATIC"),
-                "1. 在 MuMu 中开启本机 ADB 调试。\r\n2. 保持 ADB 路径为 MuMu 自带的 adb.exe。\r\n3. 端口默认留空，自动匹配正在运行的实例；多开时可手动填写后点击“连接端口”。\r\n4. 回到“日常”页，确认已勾选“登录”（需要出击时同时勾选“出击”），选择设备后点击底部“运行任务”。\r\n5. 执行过程与结果会记录在右侧“运行日志”中，可随时清空。\r\n6. 登录遇到平台会员登录表单、滑块验证或已登入提示时会报错并暂停，不会自动登录；请先在模拟器中手动处理后重试。",
+                "1. 在 MuMu 中开启本机 ADB 调试。\r\n2. 保持 ADB 路径为 MuMu 自带的 adb.exe。\r\n3. 端口默认留空，自动匹配正在运行的实例；多开时可手动填写后点击“连接端口”。\r\n4. 回到“日常”页，确认已勾选“登录”（需要出击时同时勾选“出击”），选择设备后点击底部“运行任务”。\r\n5. 执行过程与结果会记录在右侧“运行日志”中，可随时清空。\r\n6. 在“日常”页的“登录”任务下可填写平台账号与密码并点击“保存”（使用 Windows DPAPI 加密保存在本机，仅当前用户可解密）；遇到平台会员登录表单或滑块验证时会自动用保存的账号密码登录（拖动滑块需模拟器已开启 root）；出现已登入提示时仍会暂停。\r\n7. 出击模块目前仅支持“活动”模式：在大厅进入出击 → 活动 → 出发，速通「出包-4」后补充能量至满。",
                 SS_NOPREFIX,
             ),
             (DETAIL_BODY, w!("EDIT"), "", memo),
@@ -1175,7 +1251,7 @@ impl App {
     }
 
     unsafe fn apply_visibility(&self) {
-        let mut visible = [false; 160];
+        let mut visible = [false; 170];
         visible[HEADER] = true;
         visible[TAB_DAILY] = true;
         visible[TAB_SETTINGS] = true;
@@ -1194,8 +1270,21 @@ impl App {
             visible[PANEL_DESC] = true;
             if self.focus_task.get() == 0 {
                 for id in [
-                    DEV_LABEL, PATH_LABEL, PATH, BROWSE, PORT_LABEL, PORT, CONNECT, REFRESH,
-                    DIAGNOSE, DONE_LABEL,
+                    DEV_LABEL,
+                    PATH_LABEL,
+                    PATH,
+                    BROWSE,
+                    PORT_LABEL,
+                    PORT,
+                    CONNECT,
+                    REFRESH,
+                    DIAGNOSE,
+                    DONE_LABEL,
+                    ACCOUNT_LABEL,
+                    ACCOUNT,
+                    PASSWORD_LABEL,
+                    PASSWORD,
+                    SAVE,
                 ] {
                     visible[id] = true;
                 }
@@ -1398,6 +1487,11 @@ impl App {
             );
             self.place(PATH, g.path_box.inset(10, 4));
             self.place(BROWSE, g.browse);
+            self.place(ACCOUNT_LABEL, g.account_label);
+            self.place(ACCOUNT, g.account_box.inset(6, 2));
+            self.place(PASSWORD_LABEL, g.password_label);
+            self.place(PASSWORD, g.password_box.inset(6, 2));
+            self.place(SAVE, g.save);
             self.place(
                 PORT_LABEL,
                 B4 {
@@ -1566,13 +1660,14 @@ impl App {
                 LOG | DETAIL_BODY => (LOG_BG, INK_2),
                 HEADER | TASKS_TITLE | PANEL_TITLE | SETTINGS_TITLE | SETTINGS_HELP_TITLE
                 | REPORT_TITLE => (CARD, INK),
-                PATH_LABEL | PORT_LABEL | DEV_LABEL | PANEL_DESC | SETTINGS_HELP => (CARD, INK_2),
+                PATH_LABEL | PORT_LABEL | DEV_LABEL | ACCOUNT_LABEL | PASSWORD_LABEL
+                | PANEL_DESC | SETTINGS_HELP => (CARD, INK_2),
                 _ => (CARD, MUTED),
             };
             (fg, bg, true)
         } else if msg == WM_CTLCOLOREDIT {
             match id {
-                PATH | PORT => (INK, CARD, false),
+                PATH | PORT | ACCOUNT | PASSWORD => (INK, CARD, false),
                 LOG | DETAIL_BODY => (INK_2, LOG_BG, false),
                 _ => (INK, CARD, false),
             }
@@ -1785,6 +1880,20 @@ impl App {
                 gp_round_rect(
                     gp,
                     rect_of(g.port_box),
+                    9.0,
+                    Some((CARD, 255)),
+                    Some((FIELD_BORDER, 255, 1.0)),
+                );
+                gp_round_rect(
+                    gp,
+                    rect_of(g.account_box),
+                    9.0,
+                    Some((CARD, 255)),
+                    Some((FIELD_BORDER, 255, 1.0)),
+                );
+                gp_round_rect(
+                    gp,
+                    rect_of(g.password_box),
                     9.0,
                     Some((CARD, 255)),
                     Some((FIELD_BORDER, 255, 1.0)),
@@ -2029,7 +2138,7 @@ impl App {
         let label = self.text(id);
         let primary = id == LOGIN || id == SORTIE_ACTION;
         let mode_selected = mode_from_control(id) == Some(self.sortie_mode.get());
-        let soft = matches!(id, ALL | CONNECT) || mode_selected;
+        let soft = matches!(id, ALL | CONNECT | SAVE) || mode_selected;
         let ghost = matches!(id, CLEAR);
         let (bg, border, fg) = if primary && !enabled {
             (ACCENT_SOFT, Some(ACCENT_LINE), rgb(150, 202, 178))
@@ -2363,7 +2472,7 @@ impl App {
         for id in CHECK_TASKS {
             EnableWindow(self.control(id), 1);
         }
-        for id in [CHECK_LOGIN, ALL, NONE, CONNECT, REFRESH, PORT] {
+        for id in [CHECK_LOGIN, ALL, NONE, CONNECT, REFRESH, PORT, SAVE] {
             EnableWindow(self.control(id), idle as i32);
         }
         let selected = self.selected();
@@ -2389,6 +2498,7 @@ impl App {
         );
         for id in [
             LOGIN,
+            SAVE,
             CONNECT,
             REFRESH,
             DIAGNOSE,
@@ -2523,6 +2633,7 @@ impl App {
                             self.start(Request::Run {
                                 device: d,
                                 login: false,
+                                credentials: None,
                                 sortie: Some(SortieSettings { mode }),
                             });
                         } else {
@@ -2575,10 +2686,27 @@ impl App {
                         let do_login = check_state(CHECK_LOGIN);
                         let mode = self.sortie_mode.get();
                         let do_sortie = check_state(CHECK_SORTIE) && mode.available();
+                        let credentials = if do_login {
+                            let account = self.text(ACCOUNT).trim().to_string();
+                            let password = self.text(PASSWORD);
+                            if account.is_empty() && password.is_empty() {
+                                None
+                            } else {
+                                let creds = Credentials { account, password };
+                                if let Err(error) = creds.validate() {
+                                    self.append_log(&format!("失败：{error}"));
+                                    return;
+                                }
+                                Some(creds)
+                            }
+                        } else {
+                            None
+                        };
                         if do_login || do_sortie {
                             self.start(Request::Run {
                                 device: d,
                                 login: do_login,
+                                credentials,
                                 sortie: if do_sortie {
                                     Some(SortieSettings { mode })
                                 } else {
@@ -2587,6 +2715,20 @@ impl App {
                             });
                         }
                     }
+                }
+            }
+            (SAVE, 0) => {
+                let creds = Credentials {
+                    account: self.text(ACCOUNT).trim().to_string(),
+                    password: self.text(PASSWORD),
+                };
+                match creds.validate() {
+                    Ok(()) => match credentials::save_default(&creds) {
+                        Ok(_) => self
+                            .append_log("账号密码已保存（Windows DPAPI 保护，仅当前用户可解密）。"),
+                        Err(error) => self.append_log(&format!("保存账号密码失败：{error}")),
+                    },
+                    Err(error) => self.append_log(&format!("失败：{error}")),
                 }
             }
             (CLEAR, 0) => {
@@ -2620,6 +2762,7 @@ impl App {
             Request::Run {
                 device,
                 login,
+                credentials,
                 sortie,
             } => {
                 let mut names = Vec::new();
@@ -2629,8 +2772,20 @@ impl App {
                 if sortie.is_some() {
                     names.push("出击（活动）");
                 }
+                let auto = if *login {
+                    format!(
+                        "，自动账号密码登录{}",
+                        if credentials.is_some() {
+                            "已开启"
+                        } else {
+                            "未配置"
+                        }
+                    )
+                } else {
+                    String::new()
+                };
                 format!(
-                    "运行任务“{}”：{}（最长等待 {max_secs} 秒）",
+                    "运行任务“{}”：{}（最长等待 {max_secs} 秒{auto}）",
                     names.join(" + "),
                     device.serial
                 )
@@ -2716,11 +2871,12 @@ impl App {
                             outcome.frame.width, outcome.frame.height
                         ));
                         self.append_log(&format!(
-                            "用时 {:.1} 秒，更新确认点击 {} 次，点击 TAP TO START {} 次，主页推荐弹窗点击 {} 次。",
+                            "用时 {:.1} 秒，更新确认点击 {} 次，点击 TAP TO START {} 次，主页推荐弹窗点击 {} 次，账号密码自动登录 {} 次。",
                             outcome.elapsed.as_secs_f64(),
                             outcome.update_taps,
                             outcome.title_taps,
-                            outcome.popup_taps
+                            outcome.popup_taps,
+                            outcome.native_logins
                         ));
                     }
                     match sortie {

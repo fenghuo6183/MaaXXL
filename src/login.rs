@@ -8,6 +8,7 @@
 //! logged in" dialog appears, the flow returns an error and stops without
 //! touching any login control.
 use crate::adb::{decode, Adb, Device, Frame, Transport, MIN_API};
+use crate::credentials::Credentials;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
@@ -22,9 +23,13 @@ const TAP_AREA: [u32; 4] = [345, 1748, 390, 74];
 /// Top-left corner that holds the `SKIP` button only while the opening
 /// animation or its transition is still on screen.
 const CLEAN_AREA: [u32; 4] = [30, 95, 160, 70];
-/// Point proven on a real device to hit the `TAP TO START` text (the text rows
-/// sit in the upper half of `TAP_AREA`).
-const TAP_POINT: (u32, u32) = (540, 1765);
+/// Hotspot inside the matched `TAP TO START` template, as a fraction of the
+/// template's width and height. The real click point is derived from wherever
+/// the template matches in the current frame, never from a fixed coordinate.
+const TAP_HOTSPOT: (f64, f64) = (0.5, 17.0 / 74.0);
+/// Search radius around the expected title area so a shifted cover still
+/// yields the actual click position.
+const TITLE_SHIFT: i32 = 16;
 /// Lower-left `市集` button on the settled lobby screen.
 const LOBBY_AREA: [u32; 4] = [118, 1458, 220, 100];
 /// RGB RMS ceiling: the same cover at a later moment scores ~14-18; the
@@ -36,13 +41,12 @@ const LOBBY_MAX_RMS: f64 = 25.0;
 /// `今日不再显示` text row at the bottom of the 主页推荐 popup (1080x1920
 /// canvas coordinates, measured from the popup screenshot of 2026-12-31).
 const POPUP_TEXT_AREA: [u32; 4] = [484, 1798, 184, 42];
-/// Checkbox left of `今日不再显示` inside the 主页推荐 popup.
+/// Checkbox left of `今日不再显示` inside the 主页推荐 popup. Clicking uses
+/// this area shifted by the matched popup position.
 const POPUP_BOX_AREA: [u32; 4] = [424, 1794, 52, 52];
-/// Point hitting the checkbox in the popup (the green tick sits in its centre).
-const POPUP_BOX_POINT: (u32, u32) = (449, 1819);
-/// Lower-left grey button of the popup (white wedge + bars icon); tapping it
-/// closes the popup and enters the lobby.
-const POPUP_CLOSE_POINT: (u32, u32) = (63, 1811);
+/// Lower-left grey close button of the popup, expressed as an offset from the
+/// centre of the matched `今日不再显示` text template.
+const POPUP_CLOSE_OFFSET: (f64, f64) = (-513.0, -8.0);
 /// The popup text template was cut from a 1080x1920 canvas; accept a few
 /// pixels of translation so re-encoded or slightly shifted frames still match.
 const POPUP_SHIFT: i32 = 16;
@@ -59,6 +63,13 @@ const POPUP_CLOSE_RETRY: Duration = Duration::from_millis(900);
 const POLL: Duration = Duration::from_millis(350);
 const TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_UPDATE_TAPS: u32 = 4;
+
+const CAPTCHA_X0: u32 = 140;
+const CAPTCHA_Y0: u32 = 320;
+const CAPTCHA_W: u32 = 800;
+const CAPTCHA_H: u32 = 458;
+const CAPTCHA_DRAG_COMPENSATION: f64 = 14.0;
+const CAPTCHA_ATTEMPTS: u32 = 3;
 
 /// Stopping reasons for native login surfaces. Each one pauses the flow with
 /// an explicit error; none of them clicks a login or verification control.
@@ -135,6 +146,27 @@ pub(crate) fn match_rms(
     }
 }
 
+/// Convert a point expressed in the 1080x1920 template canvas into the current
+/// frame's pixel space, so clicks follow whatever screenshot size the device
+/// produces instead of assuming a fixed resolution.
+fn canvas_to_frame_point(image: &Frame, x: f64, y: f64) -> (u32, u32) {
+    if image.width == 0 || image.height == 0 {
+        return (0, 0);
+    }
+    let px = (x * image.width as f64 / CANVAS.0 as f64).round();
+    let py = (y * image.height as f64 / CANVAS.1 as f64).round();
+    let max_x = image.width as f64 - 1.0;
+    let max_y = image.height as f64 - 1.0;
+    (px.clamp(0.0, max_x) as u32, py.clamp(0.0, max_y) as u32)
+}
+
+/// Locate the `TAP TO START` template within its small search area and return
+/// (RMS, shift-x, shift-y) so the click position comes from the matched artwork.
+fn title_tap_match(image: &Frame) -> Option<(f64, i32, i32)> {
+    let tpl = templates().ok()?;
+    match_rms_near(image, &tpl.tap, TAP_AREA, CANVAS, TITLE_SHIFT)
+}
+
 /// Both the title badge and `TAP TO START` must match. The tap text sometimes
 /// scores low during the opening animation, but the badge does not; requiring
 /// both avoids reporting ready while the animation is still playing.
@@ -142,9 +174,21 @@ pub fn title_ready(image: &Frame) -> bool {
     let Ok(tpl) = templates() else {
         return false;
     };
-    match_rms(image, &tpl.badge, BADGE_AREA, CANVAS) <= TITLE_MAX_RMS
-        && match_rms(image, &tpl.tap, TAP_AREA, CANVAS) <= TITLE_MAX_RMS
+    title_tap_match(image).is_some_and(|(rms, _, _)| rms <= TITLE_MAX_RMS)
+        && match_rms(image, &tpl.badge, BADGE_AREA, CANVAS) <= TITLE_MAX_RMS
         && match_rms(image, &tpl.clean, CLEAN_AREA, CANVAS) <= TITLE_MAX_RMS
+}
+
+/// Position of the `TAP TO START` hotspot derived from the template match and
+/// converted into the current frame's pixel coordinates.
+pub fn title_tap_point(image: &Frame) -> Option<(u32, u32)> {
+    let (rms, dx, dy) = title_tap_match(image)?;
+    if rms > TITLE_MAX_RMS {
+        return None;
+    }
+    let x = f64::from(TAP_AREA[0]) + f64::from(dx) + TAP_HOTSPOT.0 * f64::from(TAP_AREA[2]);
+    let y = f64::from(TAP_AREA[1]) + f64::from(dy) + TAP_HOTSPOT.1 * f64::from(TAP_AREA[3]);
+    Some(canvas_to_frame_point(image, x, y))
 }
 
 /// The settled lobby shows the `市集` button in the lower-left corner.
@@ -173,9 +217,10 @@ fn match_rms_near(
     area: [u32; 4],
     canvas: (u32, u32),
     radius: i32,
-) -> f64 {
+) -> Option<(f64, i32, i32)> {
     let mut best = f64::INFINITY;
     let mut at = (0_i32, 0_i32);
+    let mut found = false;
     let mut dy = -radius;
     while dy <= radius {
         let mut dx = -radius;
@@ -185,6 +230,7 @@ fn match_rms_near(
                 if rms < best {
                     best = rms;
                     at = (dx, dy);
+                    found = true;
                 }
             }
             dx += 2;
@@ -197,11 +243,31 @@ fn match_rms_near(
                 let rms = match_rms(image, template, shifted, canvas);
                 if rms < best {
                     best = rms;
+                    at = (at.0 + fx, at.1 + fy);
+                    found = true;
                 }
             }
         }
     }
-    best
+    found.then_some((best, at.0, at.1))
+}
+
+#[derive(Debug, Clone, Copy)]
+struct PopupMatch {
+    dx: i32,
+    dy: i32,
+}
+
+fn popup_view(image: &Frame) -> Option<PopupMatch> {
+    let tpl = templates().ok()?;
+    let (rms, dx, dy) = match_rms_near(
+        image,
+        &tpl.recommend_text,
+        POPUP_TEXT_AREA,
+        CANVAS,
+        POPUP_SHIFT,
+    )?;
+    (rms <= POPUP_MAX_RMS).then_some(PopupMatch { dx, dy })
 }
 
 /// Detect the 主页推荐 popup auto-shown after `TAP TO START` (the 乖孩子的礼物
@@ -209,27 +275,20 @@ fn match_rms_near(
 /// `今日不再显示` and deliberately excludes the checkbox so both ticked and
 /// unticked frames match.
 pub fn recommend_popup(image: &Frame) -> bool {
-    let Ok(tpl) = templates() else {
-        return false;
-    };
-    match_rms_near(
-        image,
-        &tpl.recommend_text,
-        POPUP_TEXT_AREA,
-        CANVAS,
-        POPUP_SHIFT,
-    ) <= POPUP_MAX_RMS
+    popup_view(image).is_some()
 }
 
 /// Whether the `今日不再显示` checkbox inside the popup currently shows the
 /// bright green tick. Green is unique to the tick in that area, so counting
 /// green pixels distinguishes "already ticked" from "unticked" without
 /// risking a blind tap that would untick it.
-pub fn popup_box_checked(image: &Frame) -> bool {
+fn popup_box_checked_at(image: &Frame, view: PopupMatch) -> bool {
     if image.width == 0 || image.height == 0 {
         return false;
     }
-    let [ax, ay, aw, ah] = POPUP_BOX_AREA;
+    let Some([ax, ay, aw, ah]) = shift_area(POPUP_BOX_AREA, view.dx, view.dy) else {
+        return false;
+    };
     let (img_w, img_h) = (image.width as f64, image.height as f64);
     let (can_w, can_h) = (CANVAS.0 as f64, CANVAS.1 as f64);
     let mut green = 0_u64;
@@ -252,6 +311,39 @@ pub fn popup_box_checked(image: &Frame) -> bool {
         }
     }
     false
+}
+
+pub fn popup_box_checked(image: &Frame) -> bool {
+    let Some(view) = popup_view(image) else {
+        return false;
+    };
+    popup_box_checked_at(image, view)
+}
+
+fn popup_checkbox_point_at(image: &Frame, view: PopupMatch) -> (u32, u32) {
+    let area = shift_area(POPUP_BOX_AREA, view.dx, view.dy).unwrap_or(POPUP_BOX_AREA);
+    let x = f64::from(area[0]) + f64::from(area[2]) / 2.0;
+    let y = f64::from(area[1]) + f64::from(area[3]) / 2.0;
+    canvas_to_frame_point(image, x, y)
+}
+
+fn popup_close_point_at(image: &Frame, view: PopupMatch) -> (u32, u32) {
+    let area = shift_area(POPUP_TEXT_AREA, view.dx, view.dy).unwrap_or(POPUP_TEXT_AREA);
+    let x = f64::from(area[0]) + f64::from(area[2]) / 2.0 + POPUP_CLOSE_OFFSET.0;
+    let y = f64::from(area[1]) + f64::from(area[3]) / 2.0 + POPUP_CLOSE_OFFSET.1;
+    canvas_to_frame_point(image, x, y)
+}
+
+/// Checkbox click position derived from the matched popup position and scaled
+/// to the current frame size.
+pub fn popup_checkbox_point(image: &Frame) -> Option<(u32, u32)> {
+    popup_view(image).map(|view| popup_checkbox_point_at(image, view))
+}
+
+/// Close-button click position derived from the matched popup position and
+/// scaled to the current frame size.
+pub fn popup_close_point(image: &Frame) -> Option<(u32, u32)> {
+    popup_view(image).map(|view| popup_close_point_at(image, view))
 }
 
 /// The frames are close enough to be considered an unchanged screen. Used only
@@ -286,6 +378,7 @@ struct UiNode {
     clickable: bool,
     class: String,
     bounds: Option<(u32, u32)>,
+    password: bool,
 }
 
 fn attr(tag: &str, name: &str) -> Option<String> {
@@ -330,6 +423,7 @@ fn ui_nodes(xml: &str) -> Vec<UiNode> {
             clickable: attr(tag, "clickable").is_some_and(|v| v == "true"),
             class: attr(tag, "class").unwrap_or_default(),
             bounds: attr(tag, "bounds").as_deref().and_then(parse_bounds),
+            password: attr(tag, "password").is_some_and(|v| v == "true"),
         });
     }
     nodes
@@ -414,11 +508,7 @@ fn is_already_logged_in_dialog(said: &str) -> bool {
 /// Inspect a UIAutomator dump for native login surfaces that must stop the
 /// flow with an error instead of being solved or confirmed automatically.
 pub fn blocking_login_prompt(xml: &str) -> Option<&'static str> {
-    let said = ui_nodes(xml)
-        .iter()
-        .map(node_text)
-        .collect::<Vec<_>>()
-        .join("\n");
+    let said = ui_said(xml);
     if is_platform_member_form(&said) {
         Some(PLATFORM_LOGIN_ERROR)
     } else if is_slider_captcha(&said) {
@@ -430,6 +520,479 @@ pub fn blocking_login_prompt(xml: &str) -> Option<&'static str> {
     }
 }
 
+fn ui_said(xml: &str) -> String {
+    ui_nodes(xml)
+        .iter()
+        .map(node_text)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+const MEMBER_LOGIN_TOKENS: [&str; 6] = [
+    "平台会员登录",
+    "平台會員登錄",
+    "平台会员登入",
+    "平台會員登入",
+    "平台账号登录",
+    "平台帳號登錄",
+];
+
+fn member_login_point(xml: &str) -> Option<(u32, u32)> {
+    ui_nodes(xml)
+        .iter()
+        .find(|node| {
+            let said = node_text(node);
+            contains_any(&said, &MEMBER_LOGIN_TOKENS) && node.bounds.is_some()
+        })
+        .and_then(|node| node.bounds)
+}
+
+fn refresh_point(xml: &str) -> Option<(u32, u32)> {
+    ui_nodes(xml)
+        .iter()
+        .find(|node| node_text(node).contains("刷新") && node.bounds.is_some())
+        .and_then(|node| node.bounds)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct LoginFormLayout {
+    account: (u32, u32),
+    password: (u32, u32),
+    submit: (u32, u32),
+}
+
+fn form_layout(xml: &str) -> Option<LoginFormLayout> {
+    let nodes = ui_nodes(xml);
+    let is_edit = |node: &&UiNode| node.class.contains("EditText") && node.bounds.is_some();
+    let account = nodes
+        .iter()
+        .find(|node| is_edit(node) && !node.password)?
+        .bounds?;
+    let password = nodes
+        .iter()
+        .find(|node| is_edit(node) && node.password)?
+        .bounds?;
+    let submit = nodes
+        .iter()
+        .find(|node| matches!(node.text.trim(), "登录" | "登入" | "登錄") && node.bounds.is_some())?
+        .bounds?;
+    Some(LoginFormLayout {
+        account,
+        password,
+        submit,
+    })
+}
+
+fn form_error_message(xml: &str) -> Option<String> {
+    const TOKENS: [&str; 15] = [
+        "登录信息错误",
+        "账号或密码错误",
+        "密码错误",
+        "网络错误",
+        "服务器不可用",
+        "断线",
+        "系统维护中",
+        "错误次数过多",
+        "账号已被锁定",
+        "密码尚未填写",
+        "账号尚未填写",
+        "密码需输入",
+        "请输入账号",
+        "登录失败",
+        "登录错误",
+    ];
+    for node in ui_nodes(xml) {
+        let text = node.text.trim();
+        if text.is_empty() || text == "请输入密码" {
+            continue;
+        }
+        if TOKENS.iter().any(|token| text.contains(token)) {
+            return Some(text.chars().take(80).collect());
+        }
+    }
+    None
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct CaptchaSolution {
+    piece: (f64, f64),
+    hole: (f64, f64),
+}
+
+struct CaptchaTemplates {
+    width: u32,
+    height: u32,
+    boundary: Vec<(u32, u32)>,
+    boundary_half: Vec<(u32, u32)>,
+}
+
+fn captcha_templates() -> Result<&'static CaptchaTemplates, String> {
+    static TEMPLATES: OnceLock<Result<CaptchaTemplates, String>> = OnceLock::new();
+    TEMPLATES
+        .get_or_init(|| {
+            let mask = decode(include_bytes!("../assets/login/captcha_mask.png"))
+                .map_err(|e| format!("拼图轮廓模板损坏：{e}"))?;
+            let (width, height) = (mask.width, mask.height);
+            if width == 0 || height == 0 {
+                return Err("拼图轮廓模板为空。".into());
+            }
+            let on = |x: u32, y: u32| -> bool {
+                let i = ((y * width + x) * 4) as usize;
+                mask.bgra[i + 2] > 127
+            };
+            let mut boundary = Vec::new();
+            for y in 0..height {
+                for x in 0..width {
+                    if !on(x, y) {
+                        continue;
+                    }
+                    let mut inner = x > 0 && y > 0 && x + 1 < width && y + 1 < height;
+                    if inner {
+                        'neighbors: for dy in [y - 1, y, y + 1] {
+                            for dx in [x - 1, x, x + 1] {
+                                if !on(dx, dy) {
+                                    inner = false;
+                                    break 'neighbors;
+                                }
+                            }
+                        }
+                    }
+                    if !inner {
+                        boundary.push((x, y));
+                    }
+                }
+            }
+            if boundary.is_empty() {
+                return Err("拼图轮廓模板无效。".into());
+            }
+            let boundary_half = boundary.iter().step_by(2).copied().collect::<Vec<_>>();
+            Ok(CaptchaTemplates {
+                width,
+                height,
+                boundary,
+                boundary_half,
+            })
+        })
+        .as_ref()
+        .map_err(Clone::clone)
+}
+
+fn captcha_pixel(frame: &Frame, x: u32, y: u32) -> (u8, u8, u8) {
+    let i = ((y * frame.width + x) * 4) as usize;
+    (frame.bgra[i + 2], frame.bgra[i + 1], frame.bgra[i])
+}
+
+/// Locate the white-outlined puzzle piece and the gradient-filled hole in the
+/// native slider captcha screenshot. Coordinates are frame-pixel centers and
+/// work for any frame size by normalising to the 1080x1920 template canvas.
+fn detect_captcha(frame: &Frame) -> Result<CaptchaSolution, String> {
+    if frame.width == 0 || frame.height == 0 {
+        return Err("当前画面为空，无法识别滑块拼图。".into());
+    }
+    if frame.width == CANVAS.0 && frame.height == CANVAS.1 {
+        return detect_captcha_canvas(frame);
+    }
+    let (nw, nh) = (CANVAS.0 as usize, CANVAS.1 as usize);
+    let mut normalized = Frame {
+        width: CANVAS.0,
+        height: CANVAS.1,
+        bgra: vec![0; nw * nh * 4],
+    };
+    for y in 0..nh {
+        let sy = ((y * frame.height as usize) / nh).min(frame.height as usize - 1);
+        for x in 0..nw {
+            let sx = ((x * frame.width as usize) / nw).min(frame.width as usize - 1);
+            let src = (sy * frame.width as usize + sx) * 4;
+            let dst = (y * nw + x) * 4;
+            normalized.bgra[dst..dst + 4].copy_from_slice(&frame.bgra[src..src + 4]);
+        }
+    }
+    let solved = detect_captcha_canvas(&normalized)?;
+    let sx = frame.width as f64 / CANVAS.0 as f64;
+    let sy = frame.height as f64 / CANVAS.1 as f64;
+    Ok(CaptchaSolution {
+        piece: (solved.piece.0 * sx, solved.piece.1 * sy),
+        hole: (solved.hole.0 * sx, solved.hole.1 * sy),
+    })
+}
+
+fn detect_captcha_canvas(frame: &Frame) -> Result<CaptchaSolution, String> {
+    let tpl = captcha_templates()?;
+    let (mw, mh) = (tpl.width as usize, tpl.height as usize);
+    let (w, h) = (CAPTCHA_W as usize, CAPTCHA_H as usize);
+    if w < mw || h < mh {
+        return Err("拼图识别区域无效。".into());
+    }
+    let rows = h - mh + 1;
+    let cols = w - mw + 1;
+    let mut white = vec![0_u8; w * h];
+    let mut rgb = vec![0_u8; w * h * 3];
+    for cy in 0..h {
+        for cx in 0..w {
+            let (r, g, b) = captcha_pixel(frame, CAPTCHA_X0 + cx as u32, CAPTCHA_Y0 + cy as u32);
+            let i = cy * w + cx;
+            rgb[i * 3] = r;
+            rgb[i * 3 + 1] = g;
+            rgb[i * 3 + 2] = b;
+            let max = r.max(g).max(b);
+            let min = r.min(g).min(b);
+            if min > 205 && max - min < 45 {
+                white[i] = 1;
+            }
+        }
+    }
+    let mut acc = vec![0_u32; rows * cols];
+    for &(bx, by) in &tpl.boundary {
+        let bx = bx as usize;
+        let by = by as usize;
+        for ty in 0..rows {
+            let src = &white[(ty + by) * w + bx..(ty + by) * w + bx + cols];
+            let dst = &mut acc[ty * cols..(ty + 1) * cols];
+            for (d, s) in dst.iter_mut().zip(src) {
+                *d += u32::from(*s);
+            }
+        }
+    }
+    let (mut best, mut best_ty, mut best_tx) = (0_u32, 0_usize, 0_usize);
+    for ty in 0..rows {
+        for tx in 0..cols {
+            let score = acc[ty * cols + tx];
+            if score > best {
+                best = score;
+                best_ty = ty;
+                best_tx = tx;
+            }
+        }
+    }
+    let piece_score = f64::from(best) / tpl.boundary.len() as f64;
+    if piece_score < 0.30 {
+        return Err("无法识别滑块拼图块位置。".into());
+    }
+    let piece = (
+        best_tx as f64 + f64::from(CAPTCHA_X0) + mw as f64 / 2.0,
+        best_ty as f64 + f64::from(CAPTCHA_Y0) + mh as f64 / 2.0,
+    );
+
+    let mut gradient = vec![0_u8; w * h];
+    let channel = |i: usize, k: usize| rgb[i * 3 + k];
+    let diff = |a: usize, b: usize| -> u8 {
+        (0..3)
+            .map(|k| channel(a, k).abs_diff(channel(b, k)))
+            .max()
+            .unwrap_or(0)
+    };
+    for cy in 0..h {
+        for cx in 0..w.saturating_sub(1) {
+            let i = cy * w + cx;
+            let d = diff(i, i + 1);
+            gradient[i] = gradient[i].max(d);
+            gradient[i + 1] = gradient[i + 1].max(d);
+        }
+    }
+    for cy in 0..h.saturating_sub(1) {
+        for cx in 0..w {
+            let i = cy * w + cx;
+            let d = diff(i, i + w);
+            gradient[i] = gradient[i].max(d);
+            gradient[i + w] = gradient[i + w].max(d);
+        }
+    }
+    let mut acc = vec![0_u32; rows * cols];
+    for &(bx, by) in &tpl.boundary_half {
+        let bx = bx as usize;
+        let by = by as usize;
+        for ty in 0..rows {
+            let src = &gradient[(ty + by) * w + bx..(ty + by) * w + bx + cols];
+            let dst = &mut acc[ty * cols..(ty + 1) * cols];
+            for (d, s) in dst.iter_mut().zip(src) {
+                *d += u32::from(*s);
+            }
+        }
+    }
+    let (mut best, mut best_ty, mut best_tx) = (0_u32, 0_usize, 0_usize);
+    for ty in 0..rows {
+        let cy = ty as f64 + f64::from(CAPTCHA_Y0) + mh as f64 / 2.0;
+        for tx in 0..cols {
+            let cx = tx as f64 + f64::from(CAPTCHA_X0) + mw as f64 / 2.0;
+            let dx = cx - piece.0;
+            let dy = cy - piece.1;
+            if dx * dx + dy * dy < 100.0 * 100.0 {
+                continue;
+            }
+            let score = acc[ty * cols + tx];
+            if score > best {
+                best = score;
+                best_ty = ty;
+                best_tx = tx;
+            }
+        }
+    }
+    let hole_score = f64::from(best) / tpl.boundary_half.len() as f64;
+    if hole_score < 30.0 {
+        return Err("无法识别滑块缺口位置。".into());
+    }
+    let hole = (
+        best_tx as f64 + f64::from(CAPTCHA_X0) + mw as f64 / 2.0,
+        best_ty as f64 + f64::from(CAPTCHA_Y0) + mh as f64 / 2.0,
+    );
+    Ok(CaptchaSolution { piece, hole })
+}
+
+#[cfg(not(test))]
+fn wait_ms(ms: u64) {
+    std::thread::sleep(Duration::from_millis(ms));
+}
+
+#[cfg(test)]
+fn wait_ms(_ms: u64) {}
+
+fn drag_endpoints(solution: &CaptchaSolution, frame_size: (u32, u32)) -> ((i32, i32), (i32, i32)) {
+    let (frame_w, frame_h) = (frame_size.0.max(1), frame_size.1.max(1));
+    let compensation = CAPTCHA_DRAG_COMPENSATION * f64::from(frame_w) / f64::from(CANVAS.0);
+    let dx = solution.hole.0 - solution.piece.0;
+    let dy = solution.hole.1 - solution.piece.1;
+    let len = (dx * dx + dy * dy).sqrt();
+    let (ex, ey) = if len > f64::EPSILON {
+        (
+            solution.hole.0 + dx / len * compensation,
+            solution.hole.1 + dy / len * compensation,
+        )
+    } else {
+        solution.hole
+    };
+    let clamp = |x: f64, y: f64| -> (i32, i32) {
+        (
+            (x.round() as i32).clamp(0, frame_w as i32 - 1),
+            (y.round() as i32).clamp(0, frame_h as i32 - 1),
+        )
+    };
+    (clamp(solution.piece.0, solution.piece.1), clamp(ex, ey))
+}
+
+fn native_login<T: Transport>(
+    adb: &Adb<T>,
+    device: &Device,
+    credentials: &Credentials,
+    initial_xml: &str,
+) -> Result<(), String> {
+    credentials.validate()?;
+    let mut xml = initial_xml.to_owned();
+    if is_already_logged_in_dialog(&ui_said(&xml)) {
+        return Err(ALREADY_LOGGED_IN_ERROR.into());
+    }
+    let said = ui_said(&xml);
+    let surface = is_platform_member_form(&said) || is_slider_captcha(&said);
+    if surface && form_layout(&xml).is_none() && is_platform_member_form(&said) {
+        let Some(point) = member_login_point(&xml) else {
+            return Err("无法在登录页面识别「平台会员登录」按钮位置，请确认界面后重试。".into());
+        };
+        adb.tap(device, point.0, point.1)?;
+        let deadline = Instant::now() + Duration::from_secs(6);
+        loop {
+            wait_ms(400);
+            let next = adb.dump_ui(device)?;
+            let next_said = ui_said(&next);
+            if is_already_logged_in_dialog(&next_said) {
+                return Err(ALREADY_LOGGED_IN_ERROR.into());
+            }
+            if form_layout(&next).is_some() || is_slider_captcha(&next_said) {
+                xml = next;
+                break;
+            }
+            if Instant::now() >= deadline {
+                return Err("等待账号密码登录页超时。请确认网络正常后重试。".into());
+            }
+        }
+    }
+    let mut layout = form_layout(&xml);
+    if layout.is_none() {
+        let touch = adb.touch_device(device)?;
+        for _ in 0..CAPTCHA_ATTEMPTS {
+            let frame = adb.screenshot(device)?;
+            let Ok(solution) = detect_captcha(&frame) else {
+                wait_ms(500);
+                continue;
+            };
+            let (from, to) = drag_endpoints(&solution, (frame.width, frame.height));
+            adb.sendevent_swipe(device, &touch, from, to)?;
+            wait_ms(2200);
+            let next = adb.dump_ui(device)?;
+            let next_said = ui_said(&next);
+            if is_already_logged_in_dialog(&next_said) {
+                return Err(ALREADY_LOGGED_IN_ERROR.into());
+            }
+            if let Some(found) = form_layout(&next) {
+                layout = Some(found);
+                break;
+            }
+            if is_slider_captcha(&next_said) {
+                let Some(point) = refresh_point(&next) else {
+                    return Err("无法在验证码页面识别刷新按钮位置，请手动完成验证后重试。".into());
+                };
+                adb.tap(device, point.0, point.1)?;
+                wait_ms(1200);
+                continue;
+            }
+            return Err("滑块验证后未进入账号密码登录页，已停止。请稍后重试或手动登录。".into());
+        }
+    }
+    let Some(layout) = layout else {
+        return Err(
+            "滑块验证未通过，无法自动进入账号密码登录页。请稍后重试，或手动完成验证。".into(),
+        );
+    };
+    fill_native_form(adb, device, credentials, layout)
+}
+
+fn fill_native_form<T: Transport>(
+    adb: &Adb<T>,
+    device: &Device,
+    credentials: &Credentials,
+    layout: LoginFormLayout,
+) -> Result<(), String> {
+    adb.tap(device, layout.account.0, layout.account.1)?;
+    wait_ms(250);
+    adb.clear_text(device)?;
+    wait_ms(120);
+    adb.input_text(device, &credentials.account)?;
+    wait_ms(150);
+    adb.tap(device, layout.password.0, layout.password.1)?;
+    wait_ms(250);
+    adb.clear_text(device)?;
+    wait_ms(120);
+    adb.input_text(device, &credentials.password)?;
+    wait_ms(150);
+    adb.tap(device, layout.submit.0, layout.submit.1)?;
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        wait_ms(500);
+        let xml = match adb.dump_ui(device) {
+            Ok(xml) => xml,
+            Err(_) if Instant::now() < deadline => continue,
+            Err(error) => return Err(error),
+        };
+        let said = ui_said(&xml);
+        if is_already_logged_in_dialog(&said) {
+            return Err(ALREADY_LOGGED_IN_ERROR.into());
+        }
+        if let Some(message) = form_error_message(&xml) {
+            return Err(format!("账号密码登录失败：{message}"));
+        }
+        if form_layout(&xml).is_some() {
+            if Instant::now() >= deadline {
+                return Err(
+                    "账号密码登录未完成（仍停留在登录页面）。请检查账号密码与网络后重试。".into(),
+                );
+            }
+            continue;
+        }
+        if is_slider_captcha(&said) || is_platform_member_form(&said) {
+            return Err("账号密码自动登录后再次出现登录界面，已停止以避免循环。请检查账号密码或网络后重试。".into());
+        }
+        return Ok(());
+    }
+}
+
 #[derive(Debug)]
 pub struct LoginOutcome {
     pub frame: Frame,
@@ -437,6 +1000,7 @@ pub struct LoginOutcome {
     pub update_taps: u32,
     pub title_taps: u32,
     pub popup_taps: u32,
+    pub native_logins: u32,
 }
 
 /// Launch XXL, wait for the settled title cover, tap `TAP TO START` once and
@@ -445,18 +1009,32 @@ pub struct LoginOutcome {
 /// button may be sent; native login forms, captchas and "already logged in"
 /// dialogs stop the flow with an error.
 pub fn login<T: Transport>(adb: &Adb<T>, device: &Device) -> Result<LoginOutcome, String> {
+    login_with_credentials(adb, device, None)
+}
+
+/// Like `login`, but when saved `credentials` are supplied the native platform
+/// member form and slider captcha are completed automatically with them.
+pub fn login_with_credentials<T: Transport>(
+    adb: &Adb<T>,
+    device: &Device,
+    credentials: Option<&Credentials>,
+) -> Result<LoginOutcome, String> {
+    if let Some(credentials) = credentials {
+        credentials.validate()?;
+    }
     let version = adb.diagnose(device)?;
     if version.api < MIN_API {
         return Err("系统版本过低，请换用 Android 10（API 29）或更高版本。".into());
     }
     adb.launch(device, PACKAGE)?;
     let started = Instant::now();
-    let deadline = started + TIMEOUT;
+    let mut deadline = started + TIMEOUT;
     let mut update_taps = 0_u32;
     let mut title_taps = 0_u32;
     let mut popup_ticks = 0_u32;
     let mut popup_closes = 0_u32;
     let mut popup_taps = 0_u32;
+    let mut native_logins = 0_u32;
     let mut last_popup_tick: Option<Instant> = None;
     let mut last_popup_close: Option<Instant> = None;
     let mut last: Option<Frame> = None;
@@ -467,18 +1045,21 @@ pub fn login<T: Transport>(adb: &Adb<T>, device: &Device) -> Result<LoginOutcome
         let frame = adb.screenshot(device)?;
         if title_taps == 0 {
             if title_ready(&frame) {
-                adb.tap(device, TAP_POINT.0, TAP_POINT.1)?;
-                title_taps = 1;
-                last_tap = Some(Instant::now());
-                stable = 0;
-                last = None;
-                last_dump = None;
+                if let Some((x, y)) = title_tap_point(&frame) {
+                    adb.tap(device, x, y)?;
+                    title_taps = 1;
+                    last_tap = Some(Instant::now());
+                    stable = 0;
+                    last = None;
+                    last_dump = None;
+                }
             }
-        } else if recommend_popup(&frame) {
-            if popup_box_checked(&frame) {
+        } else if let Some(popup) = popup_view(&frame) {
+            if popup_box_checked_at(&frame, popup) {
                 let due = last_popup_close.is_none_or(|t| t.elapsed() >= POPUP_CLOSE_RETRY);
                 if popup_closes < MAX_POPUP_CLOSES && due {
-                    adb.tap(device, POPUP_CLOSE_POINT.0, POPUP_CLOSE_POINT.1)?;
+                    let (x, y) = popup_close_point_at(&frame, popup);
+                    adb.tap(device, x, y)?;
                     popup_closes += 1;
                     popup_taps += 1;
                     last_popup_close = Some(Instant::now());
@@ -489,7 +1070,8 @@ pub fn login<T: Transport>(adb: &Adb<T>, device: &Device) -> Result<LoginOutcome
             } else {
                 let due = last_popup_tick.is_none_or(|t| t.elapsed() >= POPUP_TICK_COOLDOWN);
                 if popup_ticks < MAX_POPUP_TICKS && due {
-                    adb.tap(device, POPUP_BOX_POINT.0, POPUP_BOX_POINT.1)?;
+                    let (x, y) = popup_checkbox_point_at(&frame, popup);
+                    adb.tap(device, x, y)?;
                     popup_ticks += 1;
                     popup_taps += 1;
                     last_popup_tick = Some(Instant::now());
@@ -505,6 +1087,7 @@ pub fn login<T: Transport>(adb: &Adb<T>, device: &Device) -> Result<LoginOutcome
                 update_taps,
                 title_taps,
                 popup_taps,
+                native_logins,
             });
         }
         let now = Instant::now();
@@ -512,6 +1095,11 @@ pub fn login<T: Transport>(adb: &Adb<T>, device: &Device) -> Result<LoginOutcome
             return Err(if title_taps == 0 {
                 format!(
                     "等待 XXL 标题画面超时（{} 秒）。请确认 XXL 已在前台、网络正常后重试。",
+                    TIMEOUT.as_secs()
+                )
+            } else if native_logins > 0 {
+                format!(
+                    "账号密码自动登录后等待进入 XXL 大厅超时（{} 秒）。请确认网络正常后重试。",
                     TIMEOUT.as_secs()
                 )
             } else if popup_taps > 0 {
@@ -538,6 +1126,28 @@ pub fn login<T: Transport>(adb: &Adb<T>, device: &Device) -> Result<LoginOutcome
         if stable >= 1 && tap_quiet && dump_due {
             last_dump = Some(Instant::now());
             if let Ok(xml) = adb.dump_ui(device) {
+                let said = ui_said(&xml);
+                if is_already_logged_in_dialog(&said) {
+                    return Err(ALREADY_LOGGED_IN_ERROR.into());
+                }
+                let login_surface = is_platform_member_form(&said)
+                    || is_slider_captcha(&said)
+                    || form_layout(&xml).is_some();
+                if login_surface {
+                    if let Some(credentials) = credentials {
+                        if native_logins >= 1 {
+                            return Err("账号密码自动登录后再次出现登录界面，已停止以避免循环。请检查账号密码或网络后重试。".into());
+                        }
+                        native_login(adb, device, credentials, &xml)?;
+                        native_logins += 1;
+                        last_tap = Some(Instant::now());
+                        stable = 0;
+                        last = None;
+                        last_dump = None;
+                        deadline = Instant::now() + TIMEOUT;
+                        continue;
+                    }
+                }
                 if let Some(reason) = blocking_login_prompt(&xml) {
                     return Err(reason.to_owned());
                 }
@@ -565,6 +1175,29 @@ pub fn login<T: Transport>(adb: &Adb<T>, device: &Device) -> Result<LoginOutcome
 mod tests {
     use super::*;
     use std::cell::RefCell;
+
+    /// Expected canonical click points derived from the bundled templates.
+    const TAP_POINT: (u32, u32) = (540, 1765);
+    const POPUP_BOX_POINT: (u32, u32) = (450, 1820);
+    const POPUP_CLOSE_POINT: (u32, u32) = (63, 1811);
+
+    fn resize_nearest(source: &Frame, width: u32, height: u32) -> Frame {
+        let mut out = Frame {
+            width,
+            height,
+            bgra: vec![0; (width * height * 4) as usize],
+        };
+        for y in 0..height {
+            let sy = (y as u64 * u64::from(source.height) / u64::from(height)) as u32;
+            for x in 0..width {
+                let sx = (x as u64 * u64::from(source.width) / u64::from(width)) as u32;
+                let src = ((sy * source.width + sx) * 4) as usize;
+                let dst = ((y * width + x) * 4) as usize;
+                out.bgra[dst..dst + 4].copy_from_slice(&source.bgra[src..src + 4]);
+            }
+        }
+        out
+    }
 
     fn frame(width: u32, height: u32) -> Frame {
         Frame {
@@ -953,6 +1586,51 @@ mod tests {
     }
 
     #[test]
+    fn template_matches_drive_click_points_and_follow_shifts_and_resolution() {
+        let title = title_frame();
+        assert_eq!(title_tap_point(&title), Some(TAP_POINT));
+        assert_eq!(popup_checkbox_point(&title), None);
+        assert_eq!(popup_close_point(&title), None);
+
+        let unchecked = popup_frame(false);
+        assert_eq!(popup_checkbox_point(&unchecked), Some(POPUP_BOX_POINT));
+        assert_eq!(popup_close_point(&unchecked), Some(POPUP_CLOSE_POINT));
+        let checked = popup_frame(true);
+        assert_eq!(popup_checkbox_point(&checked), Some(POPUP_BOX_POINT));
+        assert_eq!(popup_close_point(&checked), Some(POPUP_CLOSE_POINT));
+
+        // A shifted popup yields shifted checkbox and close points.
+        let mut shifted = opaque_frame(CANVAS.0, CANVAS.1);
+        let tpl = templates().unwrap();
+        paste(
+            &mut shifted,
+            &tpl.recommend_text,
+            POPUP_TEXT_AREA[0] + 5,
+            POPUP_TEXT_AREA[1] - 4,
+        );
+        let box_on = decode(include_bytes!("../assets/login/recommend_box_on.png")).unwrap();
+        paste(
+            &mut shifted,
+            &box_on,
+            POPUP_BOX_AREA[0] + 5,
+            POPUP_BOX_AREA[1] - 4,
+        );
+        assert_eq!(popup_checkbox_point(&shifted), Some((455, 1816)));
+        assert_eq!(popup_close_point(&shifted), Some((68, 1807)));
+        assert!(popup_box_checked(&shifted));
+
+        // Frame-size changes scale derived click points instead of using fixed pixels.
+        let small_title = resize_nearest(&title, 720, 1280);
+        assert!(title_ready(&small_title));
+        assert_eq!(title_tap_point(&small_title), Some((360, 1177)));
+        let small_popup = resize_nearest(&checked, 720, 1280);
+        assert!(recommend_popup(&small_popup));
+        assert!(popup_box_checked(&small_popup));
+        assert_eq!(popup_checkbox_point(&small_popup), Some((300, 1213)));
+        assert_eq!(popup_close_point(&small_popup), Some((42, 1207)));
+    }
+
+    #[test]
     fn bundled_recommend_popup_template_matches_popup_with_any_tick_state() {
         assert!(templates().is_ok());
         let checked = popup_frame(true);
@@ -1019,5 +1697,342 @@ mod tests {
         assert_eq!(scene.popup_ticks, 0);
         assert_eq!(scene.popup_closes, 1);
         assert!(scene.popup_checked);
+    }
+
+    fn captcha_frame(piece_top: (u32, u32), hole_top: (u32, u32)) -> Frame {
+        let mut shot = opaque_frame(CANVAS.0, CANVAS.1);
+        for px in shot.bgra.as_chunks_mut::<4>().0 {
+            px[0] = 150;
+            px[1] = 120;
+            px[2] = 90;
+            px[3] = 255;
+        }
+        let tpl = captcha_templates().unwrap();
+        let mask = decode(include_bytes!("../assets/login/captcha_mask.png")).unwrap();
+        let boundary: std::collections::HashSet<(u32, u32)> =
+            tpl.boundary.iter().copied().collect();
+        for y in 0..tpl.height {
+            for x in 0..tpl.width {
+                let i = ((y * mask.width + x) * 4) as usize;
+                if mask.bgra[i + 2] <= 127 {
+                    continue;
+                }
+                if boundary.contains(&(x, y)) {
+                    put(&mut shot, piece_top.0 + x, piece_top.1 + y, 240, 240, 240);
+                } else {
+                    put(&mut shot, piece_top.0 + x, piece_top.1 + y, 160, 135, 110);
+                }
+                put(&mut shot, hole_top.0 + x, hole_top.1 + y, 60, 120, 230);
+            }
+        }
+        shot
+    }
+
+    #[test]
+    fn detect_captcha_locates_synthetic_piece_and_hole() {
+        let shot = captcha_frame((240, 450), (660, 620));
+        let found = detect_captcha(&shot).unwrap();
+        assert!((found.piece.0 - 284.5).abs() < 0.01);
+        assert!((found.piece.1 - 495.0).abs() < 0.01);
+        assert!((found.hole.0 - 704.5).abs() < 0.01);
+        assert!((found.hole.1 - 665.0).abs() < 0.01);
+        let (from, to) = drag_endpoints(&found, CANVAS);
+        assert_eq!(from, (285, 495));
+        assert_eq!(to, (717, 670));
+        assert!(detect_captcha(&opaque_frame(CANVAS.0, CANVAS.1)).is_err());
+    }
+
+    #[test]
+    fn detect_captcha_accepts_scaled_frames_and_scales_endpoints() {
+        let full = captcha_frame((240, 450), (660, 620));
+        let scaled = resize_nearest(&full, 720, 1280);
+        let found = detect_captcha(&scaled).unwrap();
+        assert!((found.piece.0 - 189.67).abs() < 2.0, "{found:?}");
+        assert!((found.piece.1 - 330.0).abs() < 2.0, "{found:?}");
+        assert!((found.hole.0 - 469.67).abs() < 2.0, "{found:?}");
+        assert!((found.hole.1 - 443.33).abs() < 2.0, "{found:?}");
+        let (from, to) = drag_endpoints(&found, (720, 1280));
+        assert!((from.0 - 190).abs() <= 1, "{from:?}");
+        assert!((from.1 - 330).abs() <= 1, "{from:?}");
+        assert!((to.0 - 478).abs() <= 1, "{to:?}");
+        assert!((to.1 - 448).abs() <= 1, "{to:?}");
+        assert!(detect_captcha(&frame(540, 960)).is_err());
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum NativeStage {
+        Title,
+        Member,
+        Captcha,
+        Form,
+        FormError,
+        Already,
+        Lobby,
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Field {
+        None,
+        Account,
+        Password,
+    }
+
+    struct NativeScene {
+        stage: NativeStage,
+        focus: Field,
+        account: String,
+        password: String,
+        taps: Vec<(u32, u32)>,
+        clears: u32,
+        swipes: u32,
+        swipe_script: String,
+        typed_events: u32,
+        submitted: Option<(String, String)>,
+        expected: (String, String),
+    }
+
+    struct NativeFake(RefCell<NativeScene>);
+
+    const NATIVE_CAPTCHA_XML: &str = r#"<hierarchy rotation="0"><node text="拖动拼图至空缺内完成验证" class="android.widget.TextView" bounds="[138,253][943,290]" /><node text="刷新CF" class="android.widget.Button" clickable="true" bounds="[491,833][591,933]" /></hierarchy>"#;
+    const NATIVE_FORM_XML: &str = r#"<hierarchy rotation="0"><node text="user@example.com" class="android.widget.EditText" password="false" bounds="[236,265][845,349]" /><node text="请输入密码" class="android.widget.EditText" password="true" bounds="[236,394][761,431]" /><node text="* 密码尚未填写" class="android.widget.TextView" clickable="false" bounds="[236,447][845,461]" /><node text="记住我的账号" class="android.widget.CheckBox" clickable="true" bounds="[482,484][643,521]" /><node text="登录" class="android.widget.Button" clickable="true" bounds="[514,580][568,617]" /></hierarchy>"#;
+    const NATIVE_ERROR_XML: &str = r#"<hierarchy rotation="0"><node text="user@example.com" class="android.widget.EditText" password="false" bounds="[236,265][845,349]" /><node text="xxxxxxxx" class="android.widget.EditText" password="true" bounds="[236,394][761,431]" /><node text="登录信息错误" class="android.widget.TextView" clickable="false" bounds="[236,447][845,461]" /><node text="登录" class="android.widget.Button" clickable="true" bounds="[514,580][568,617]" /></hierarchy>"#;
+    const NATIVE_ALREADY_XML: &str = r#"<hierarchy rotation="0"><node text="已登入，如需更换账号请先登出。" class="android.widget.TextView" clickable="false" bounds="[100,800][980,900]" /><node text="确认" class="android.widget.Button" clickable="true" bounds="[440,1000][640,1080]" /></hierarchy>"#;
+
+    impl NativeFake {
+        fn new(stage: NativeStage, account: &str, password: &str) -> Self {
+            NativeFake(RefCell::new(NativeScene {
+                stage,
+                focus: Field::None,
+                account: String::new(),
+                password: String::new(),
+                taps: Vec::new(),
+                clears: 0,
+                swipes: 0,
+                swipe_script: String::new(),
+                typed_events: 0,
+                submitted: None,
+                expected: (account.to_string(), password.to_string()),
+            }))
+        }
+
+        fn form_xml(stage: NativeStage) -> &'static str {
+            match stage {
+                NativeStage::Member => FORM_XML,
+                NativeStage::Captcha => NATIVE_CAPTCHA_XML,
+                NativeStage::Form => NATIVE_FORM_XML,
+                NativeStage::Lobby => {
+                    r#"<hierarchy rotation="0"><node text="星墟" class="android.widget.TextView" bounds="[100,100][400,160]" /></hierarchy>"#
+                }
+                NativeStage::FormError => NATIVE_ERROR_XML,
+                NativeStage::Already => NATIVE_ALREADY_XML,
+                NativeStage::Title => r#"<hierarchy rotation="0"></hierarchy>"#,
+            }
+        }
+    }
+
+    impl Transport for NativeFake {
+        fn run(&self, args: &[&str]) -> Result<Vec<u8>, String> {
+            const SERIAL: &str = "127.0.0.1:16384";
+            if args == ["devices", "-l"] {
+                let list = format!(
+                    "List of devices attached\n{SERIAL} device model:Pixel transport_id:5\n"
+                );
+                return Ok(list.into_bytes());
+            }
+            if args.len() < 2 || args[1] != SERIAL {
+                return Err(format!("unexpected adb command: {}", args.join(" ")));
+            }
+            let rest = &args[2..];
+            match rest {
+                ["get-state"] => Ok(b"device".to_vec()),
+                ["shell", "getprop", "ro.build.version.sdk"] => Ok(b"35".to_vec()),
+                ["shell", "getprop", "ro.build.version.release"] => Ok(b"15".to_vec()),
+                ["shell", "monkey", "-p", "com.nightfun.xxlwoofia", "-c", "android.intent.category.LAUNCHER", "1"] => {
+                    Ok(b"Events injected: 1".to_vec())
+                }
+                ["exec-out", "screencap", "-p"] => {
+                    let stage = self.0.borrow().stage;
+                    let shot = match stage {
+                        NativeStage::Title => title_frame(),
+                        NativeStage::Captcha => captcha_frame((240, 450), (660, 620)),
+                        NativeStage::Lobby => lobby_frame(),
+                        _ => opaque_frame(CANVAS.0, CANVAS.1),
+                    };
+                    Ok(png_bytes(&shot))
+                }
+                ["shell", "uiautomator", "dump", "/data/local/tmp/maaxxl-ui.xml"] => {
+                    Ok(b"UI hierchary dumped to: /data/local/tmp/maaxxl-ui.xml".to_vec())
+                }
+                ["exec-out", "cat", "/data/local/tmp/maaxxl-ui.xml"] => {
+                    let stage = self.0.borrow().stage;
+                    Ok(Self::form_xml(stage).as_bytes().to_vec())
+                }
+                ["shell", "rm", "-f", "/data/local/tmp/maaxxl-ui.xml"] => Ok(Vec::new()),
+                ["shell", "getevent", "-pl"] => Ok(
+                    b"add device 1: /dev/input/event4\n  name: \"Xiaomi Touchscreen\"\n  events:\n    ABS_MT_POSITION_X\n    ABS_MT_POSITION_Y\nadd device 2: /dev/input/event1\n  events:\n    KEY_VOLUMEUP\n"
+                        .to_vec(),
+                ),
+                ["push", local, "/data/local/tmp/maaxxl-swipe.sh"] => {
+                    let script = std::fs::read_to_string(local).map_err(|e| format!("bad push: {e}"))?;
+                    self.0.borrow_mut().swipe_script = script;
+                    Ok(Vec::new())
+                }
+                ["shell", "sh", "/data/local/tmp/maaxxl-swipe.sh"] => {
+                    let mut scene = self.0.borrow_mut();
+                    scene.swipes += 1;
+                    if scene.stage == NativeStage::Captcha {
+                        scene.stage = NativeStage::Form;
+                    }
+                    Ok(Vec::new())
+                }
+                ["shell", "rm", "-f", "/data/local/tmp/maaxxl-swipe.sh"] => Ok(Vec::new()),
+                ["shell", "input", "keycombination", "113", "29"] => Ok(Vec::new()),
+                ["shell", "input", "keyevent", "67"] => {
+                    let mut scene = self.0.borrow_mut();
+                    scene.clears += 1;
+                    match scene.focus {
+                        Field::Account => scene.account.clear(),
+                        Field::Password => scene.password.clear(),
+                        Field::None => {}
+                    }
+                    Ok(Vec::new())
+                }
+                ["shell", command] if command.starts_with("input text '") && command.ends_with('\'') => {
+                    let inner = &command["input text '".len()..command.len() - 1];
+                    let decoded = inner.replace("'\\''", "'");
+                    if decoded.chars().count() != 1 {
+                        return Err(format!("bad single key payload: {command}"));
+                    }
+                    let ch = decoded.chars().next().unwrap();
+                    let mut scene = self.0.borrow_mut();
+                    scene.typed_events += 1;
+                    match scene.focus {
+                        Field::Account => scene.account.push(ch),
+                        Field::Password => scene.password.push(ch),
+                        Field::None => return Err("text typed before focusing a field".into()),
+                    }
+                    Ok(Vec::new())
+                }
+                ["shell", "input", "tap", x, y] => {
+                    let x: u32 = x.parse().map_err(|_| "bad tap x".to_owned())?;
+                    let y: u32 = y.parse().map_err(|_| "bad tap y".to_owned())?;
+                    let mut scene = self.0.borrow_mut();
+                    scene.taps.push((x, y));
+                    match scene.stage {
+                        NativeStage::Title if (x, y) == TAP_POINT => scene.stage = NativeStage::Member,
+                        NativeStage::Member if (x, y) == (540, 808) => {
+                            scene.stage = NativeStage::Captcha
+                        }
+                        NativeStage::Form => {
+                            if (x, y) == (540, 307) {
+                                scene.focus = Field::Account;
+                            } else if (x, y) == (498, 412) {
+                                scene.focus = Field::Password;
+                            } else if (x, y) == (541, 598) {
+                                let submitted = (scene.account.clone(), scene.password.clone());
+                                scene.submitted = Some(submitted.clone());
+                                scene.stage = if submitted == scene.expected {
+                                    NativeStage::Lobby
+                                } else {
+                                    NativeStage::FormError
+                                };
+                            }
+                        }
+                        _ => {}
+                    }
+                    Ok(Vec::new())
+                }
+                other => Err(format!("unexpected adb command: {other:?}")),
+            }
+        }
+    }
+
+    #[test]
+    fn login_with_credentials_solves_captcha_fills_form_and_reaches_lobby() {
+        let fake = NativeFake::new(NativeStage::Title, "player@example.com", "Abcd1234!'");
+        let adb = Adb(fake);
+        let credentials = Credentials {
+            account: "player@example.com".into(),
+            password: "Abcd1234!'".into(),
+        };
+        let outcome = login_with_credentials(&adb, &fake_device(), Some(&credentials)).unwrap();
+        assert_eq!(outcome.native_logins, 1);
+        assert_eq!(outcome.title_taps, 1);
+        let scene = adb.0 .0.borrow();
+        assert_eq!(scene.stage, NativeStage::Lobby);
+        assert_eq!(
+            scene.submitted.as_ref(),
+            Some(&("player@example.com".to_string(), "Abcd1234!'".to_string()))
+        );
+        assert_eq!(scene.swipes, 1);
+        assert_eq!(scene.clears, 2);
+        assert_eq!(
+            scene.taps,
+            vec![TAP_POINT, (540, 808), (540, 307), (498, 412), (541, 598)]
+        );
+        assert!(scene.swipe_script.contains(
+            "sendevent /dev/input/event4 3 53 285\nsendevent /dev/input/event4 3 54 495\n"
+        ));
+        assert!(scene.swipe_script.contains(
+            "sendevent /dev/input/event4 3 53 717\nsendevent /dev/input/event4 3 54 670\n"
+        ));
+        assert!(scene
+            .swipe_script
+            .contains("sendevent /dev/input/event4 3 57 -1\n"));
+    }
+
+    #[test]
+    fn login_with_credentials_reports_form_login_error() {
+        let fake = NativeFake::new(NativeStage::Title, "player@example.com", "Abcd1234!");
+        let adb = Adb(fake);
+        let credentials = Credentials {
+            account: "player@example.com".into(),
+            password: "Wrong9999!".into(),
+        };
+        let error = login_with_credentials(&adb, &fake_device(), Some(&credentials)).unwrap_err();
+        assert_eq!(error, "账号密码登录失败：登录信息错误");
+        let scene = adb.0 .0.borrow();
+        assert_eq!(scene.stage, NativeStage::FormError);
+        assert!(scene.submitted.is_some());
+    }
+
+    #[test]
+    fn login_with_credentials_stops_on_already_logged_in_dialog() {
+        let fake = NativeFake::new(NativeStage::Already, "player@example.com", "Abcd1234!");
+        let adb = Adb(fake);
+        let credentials = Credentials {
+            account: "player@example.com".into(),
+            password: "Abcd1234!".into(),
+        };
+        let error = login_with_credentials(&adb, &fake_device(), Some(&credentials)).unwrap_err();
+        assert_eq!(error, ALREADY_LOGGED_IN_ERROR);
+        let scene = adb.0 .0.borrow();
+        assert!(scene.taps.is_empty());
+        assert!(scene.submitted.is_none());
+    }
+
+    #[test]
+    fn login_without_credentials_still_stops_on_member_form() {
+        let fake = NativeFake::new(NativeStage::Title, "player@example.com", "Abcd1234!");
+        let adb = Adb(fake);
+        let error = login_with_credentials(&adb, &fake_device(), None).unwrap_err();
+        assert_eq!(error, PLATFORM_LOGIN_ERROR);
+        let scene = adb.0 .0.borrow();
+        assert_eq!(scene.stage, NativeStage::Member);
+        assert_eq!(scene.taps, vec![TAP_POINT]);
+    }
+
+    #[test]
+    fn login_with_invalid_credentials_rejects_before_touching_device() {
+        let fake = NativeFake::new(NativeStage::Title, "player@example.com", "Abcd1234!");
+        let adb = Adb(fake);
+        let credentials = Credentials {
+            account: "player@example.com".into(),
+            password: "short".into(),
+        };
+        let error = login_with_credentials(&adb, &fake_device(), Some(&credentials)).unwrap_err();
+        assert!(error.contains("8~20"));
+        let scene = adb.0 .0.borrow();
+        assert!(scene.taps.is_empty());
     }
 }

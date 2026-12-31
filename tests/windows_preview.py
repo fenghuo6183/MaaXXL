@@ -20,6 +20,11 @@ ART = ROOT / "local" / "preview-check" / "rust-native"
 ART.mkdir(exist_ok=True, parents=True)
 SUITE = ART / "suite.json"
 U = C.windll.user32
+# Match the Per-Monitor V2 awareness the app opts into; otherwise Windows
+# virtualizes HWND rectangles and child rows drift by a pixel.
+U.SetProcessDpiAwarenessContext.argtypes = [C.c_void_p]
+U.SetProcessDpiAwarenessContext.restype = W.BOOL
+assert U.SetProcessDpiAwarenessContext(C.c_void_p(-4))
 U.GetDlgItem.argtypes = [W.HWND, C.c_int]
 U.GetDlgItem.restype = W.HWND
 U.SendMessageW.argtypes = [W.HWND, W.UINT, W.WPARAM, W.LPARAM]
@@ -50,6 +55,8 @@ U.RedrawWindow.argtypes = [W.HWND, C.c_void_p, C.c_void_p, W.UINT]
 U.RedrawWindow.restype = W.BOOL
 U.UpdateWindow.argtypes = [W.HWND]
 U.UpdateWindow.restype = W.BOOL
+U.GetDpiForWindow.argtypes = [W.HWND]
+U.GetDpiForWindow.restype = W.UINT
 callback = C.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
 
 (PATH, PORT, CONNECT, REFRESH, DIAGNOSE, CLEAR, DEVICES, LOG, BROWSE, HEADER,
@@ -57,16 +64,19 @@ callback = C.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
  CHECK_LOGIN, CHECK_GUILD, CHECK_PET, CHECK_SORTIE, CHECK_WORK, CHECK_SUMMON,
  CHECK_QUEST, CHECK_MARKET, ALL, NONE, DONE_LABEL, TASKS_TITLE, TASK_NOTE,
  PANEL_TITLE, PANEL_DESC, DEV_LABEL, SETTINGS_TITLE, SETTINGS_BODY,
- SETTINGS_HELP_TITLE, SETTINGS_HELP, DETAIL_BODY, DEV_EMPTY,
- SORTIE_MODE_STORY, SORTIE_MODE_ACTIVITY, SORTIE_MODE_CHALLENGE, SORTIE_ACTION) = (
+ SETTINGS_HELP_TITLE, SETTINGS_HELP, DETAIL_BODY, DEV_EMPTY, ACCOUNT, PASSWORD, SAVE,
+ ACCOUNT_LABEL, PASSWORD_LABEL, SORTIE_MODE_STORY, SORTIE_MODE_ACTIVITY,
+ SORTIE_MODE_CHALLENGE, SORTIE_ACTION) = (
  100, 101, 102, 103, 104, 106, 108, 109, 111, 112, 113, 114, 115, 127, 128,
  129, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144,
- 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157)
+ 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158,
+ 160, 161, 162, 163)
 TASKS = [CHECK_LOGIN, CHECK_GUILD, CHECK_PET, CHECK_SORTIE, CHECK_WORK,
          CHECK_SUMMON, CHECK_QUEST, CHECK_MARKET]
 TASK_NAMES = ["登录", "公会", "培欲", "出击", "打工", "召唤", "任务", "市集"]
 OWNER_BUTTONS = [TAB_DAILY, TAB_SETTINGS, CONNECT, REFRESH, DIAGNOSE, CLEAR,
-                 BROWSE, LOGIN, ALL, NONE] + TASKS
+                 BROWSE, LOGIN, ALL, NONE, SAVE, SORTIE_MODE_STORY,
+                 SORTIE_MODE_ACTIVITY, SORTIE_MODE_CHALLENGE, SORTIE_ACTION] + TASKS
 REMOVED = [105, 107, 110, 113, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 144, 149]
 LB_GETCURSEL, LB_GETTEXT, LB_GETTEXTLEN, LB_GETCOUNT = range(0x188, 0x18c)
 BM_GETCHECK, BM_CLICK = 0xF0, 0xF5
@@ -176,6 +186,10 @@ def client_size():
     assert U.GetClientRect(window, C.byref(rc))
     return rc.right, rc.bottom
 
+def dpi_scale():
+    dpi = U.GetDpiForWindow(window)
+    return dpi / 96.0 if dpi else 1.0
+
 def all_child_ids():
     ids = []
     @callback
@@ -191,7 +205,7 @@ def all_child_ids():
 
 def check_visible_layout(label):
     cw, ch = client_size()
-    ids = [i for i in range(100, 160) if U.GetDlgItem(window, i) and visible(i)]
+    ids = [i for i in range(100, 170) if U.GetDlgItem(window, i) and visible(i)]
     rects = {i: client_rect(i) for i in ids}
     for i, (x1, y1, x2, y2) in rects.items():
         assert x1 >= 0 and y1 >= 0 and x2 <= cw + 1 and y2 <= ch + 1, (label, i, rects[i], cw, ch)
@@ -289,12 +303,18 @@ def base_popup(template_dir, checked):
     canvas.paste(box, (424, 1794))
     return canvas
 
-def test(adb):
+def test(adb, appdata):
     # Initial state: startup fill of the isolated ADB path, default daily tab.
     log_has("已载入 ADB：")
     assert Path(read(PATH)) == adb, read(PATH)
     wait(lambda: enabled(REFRESH), "startup idle")
     assert visible(LOGIN) and not enabled(LOGIN)
+    assert visible(ACCOUNT) and visible(PASSWORD) and visible(SAVE)
+    assert visible(ACCOUNT_LABEL) and visible(PASSWORD_LABEL)
+    assert read(ACCOUNT) == "" and read(PASSWORD) == ""
+    assert "已载入保存的登录账号。" not in read(LOG), "isolated LOCALAPPDATA must start without saved credentials"
+    assert ctrl_text(ACCOUNT_LABEL) == "账号" and ctrl_text(PASSWORD_LABEL) == "密码"
+    assert ctrl_text(SAVE) == "保存" and enabled(SAVE)
     assert ctrl_text(HEADER) == "MaaXXL"
     assert ctrl_text(TAB_DAILY) == "日常" and ctrl_text(TAB_SETTINGS) == "设置"
     assert ctrl_text(LOGIN) == "运行任务"
@@ -329,6 +349,9 @@ def test(adb):
     dev_style = style(DEVICES)
     assert dev_style & 0x1 and dev_style & 0x10 and dev_style & 0x40 and dev_style & 0x10000
     assert class_name(PATH) == "Edit" and class_name(PORT) == "Edit"
+    assert class_name(ACCOUNT) == "Edit" and class_name(PASSWORD) == "Edit"
+    assert style(PASSWORD) & 0x20, "password field must use ES_PASSWORD"
+    assert not (style(ACCOUNT) & 0x20), "account field must stay visible"
     for i, expected in [(SETTINGS_TITLE, "连接设置"), (SETTINGS_HELP_TITLE, "使用说明")]:
         assert ctrl_text(i) == expected
     passed("native control classes, owner-draw styles, tab stops and log memo semantics")
@@ -339,14 +362,18 @@ def test(adb):
         assert rects[a][2] <= rects[b][0], (rects[a], rects[b])
     assert rects[TASKS_TITLE][1] < rects[CHECK_LOGIN][1] and rects[TASKS_TITLE][2] <= rects[CHECK_LOGIN][2]
     assert max(rects[i][2] for i in [CHECK_LOGIN, ALL, NONE]) < min(rects[i][0] for i in [PANEL_TITLE, PANEL_DESC, PATH_LABEL, PORT_LABEL, DONE_LABEL])
-    assert max(rects[i][2] for i in [PANEL_TITLE, PANEL_DESC, DEVICES, PATH_LABEL, PATH, BROWSE, PORT_LABEL, PORT, CONNECT, REFRESH, DIAGNOSE, DONE_LABEL]) < rects[LOG][0]
-    assert rects[LOG][0] > rects[TAB_SETTINGS][0] and rects[LOG][3] > ch - 110
+    assert max(rects[i][2] for i in [PANEL_TITLE, PANEL_DESC, DEVICES, PATH_LABEL, PATH, BROWSE, PORT_LABEL, PORT, ACCOUNT_LABEL, ACCOUNT, PASSWORD_LABEL, PASSWORD, SAVE, CONNECT, REFRESH, DIAGNOSE, DONE_LABEL]) < rects[LOG][0]
+    assert rects[SAVE][3] <= rects[CONNECT][1], "credentials row sits above connection buttons"
+    assert rects[ACCOUNT_LABEL][1] >= rects[PORT][3] and rects[PASSWORD_LABEL][1] >= rects[PORT][3]
+    scale = dpi_scale()
+    assert rects[LOG][0] > rects[TAB_SETTINGS][0] and rects[LOG][3] > ch - round(110 * scale)
     ys = [rects[i][1] for i in TASKS]
-    assert ys == sorted(ys) and len(set(ys)) == 8 and ys[1] - ys[0] == ys[2] - ys[1]
+    gaps = [b - a for a, b in zip(ys, ys[1:])]
+    assert ys == sorted(ys) and len(set(ys)) == 8 and max(gaps) - min(gaps) <= 1, (ys, gaps, cw, ch)
     assert rects[HEADER][3] <= rects[TAB_DAILY][1], "tabs sit on their own row below the title"
     assert rects[LOGIN][1] >= rects[TAB_DAILY][3], "run task button sits in the bottom bar"
     assert rects[LOGIN][2] > rects[LOG][0] and rects[LOGIN][1] > rects[LOG][3], "run task button sits below the log card"
-    assert rects[LOGIN][3] > ch - 80 and rects[LOGIN][3] <= ch, "run task button lives in the footer bar"
+    assert rects[LOGIN][3] > ch - round(80 * scale) and rects[LOGIN][3] <= ch, "run task button lives in the footer bar"
     assert rects[TAB_DAILY][3] < rects[TASKS_TITLE][1] and rects[TAB_SETTINGS][3] < rects[TASKS_TITLE][1]
     assert visible(DEV_EMPTY) and ctrl_text(DEV_EMPTY) == "未发现设备，点击“刷新”重试" and not visible(DETAIL_BODY)
     shot = screenshot("ui-daily-empty.png")
@@ -365,6 +392,8 @@ def test(adb):
     assert "【待开发】“公会”尚未接入真实流程。" in detail and "1. 从大厅进入公会界面" in detail
     assert "不会向模拟器发送任何操作" in detail
     assert visible(LOGIN) and not enabled(LOGIN) and not visible(DEVICES) and not visible(PATH) and not visible(DEV_LABEL)
+    for i in [ACCOUNT_LABEL, ACCOUNT, PASSWORD_LABEL, PASSWORD, SAVE]:
+        assert not visible(i), (i, "credentials row hides for non-login tasks")
     assert send(CHECK_GUILD, BM_GETCHECK) == 0 and send(CHECK_LOGIN, BM_GETCHECK) == 1
     check_visible_layout("daily-guild")
     screenshot("ui-daily-guild.png")
@@ -421,6 +450,7 @@ def test(adb):
     assert visible(SETTINGS_TITLE) and visible(SETTINGS_HELP) and ctrl_text(SETTINGS_TITLE) == "连接设置"
     assert "回到“日常”页，确认已勾选“登录”" in ctrl_text(SETTINGS_HELP)
     for i in TASKS + [ALL, NONE, TASKS_TITLE, PANEL_TITLE, PANEL_DESC, DETAIL_BODY, DEV_LABEL, DEVICES,
+                      ACCOUNT_LABEL, ACCOUNT, PASSWORD_LABEL, PASSWORD, SAVE,
                       SORTIE_MODE_STORY, SORTIE_MODE_ACTIVITY, SORTIE_MODE_CHALLENGE, SORTIE_ACTION]:
         assert not visible(i), (i, "should be hidden on settings tab")
     assert visible(LOGIN) and not enabled(LOGIN), "run task stays visible but disabled on settings"
@@ -503,10 +533,11 @@ def test(adb):
     (clear / "slow").touch()
     click(LOGIN)
     wait(lambda: not enabled(REFRESH), "login running", 4)
+    assert "自动账号密码登录未配置" in read(LOG)
     assert not enabled(ALL) and not enabled(NONE) and not enabled(CONNECT) and not enabled(LOGIN)
     assert enabled(CHECK_GUILD) and enabled(CLEAR), "tasks and clear remain responsive while waiting"
     log_has("登录流程完成：已进入 XXL 游戏大厅（1080×1920）。", 15)
-    log_has("更新确认点击 0 次，点击 TAP TO START 1 次，主页推荐弹窗点击 0 次。")
+    log_has("更新确认点击 0 次，点击 TAP TO START 1 次，主页推荐弹窗点击 0 次，账号密码自动登录 0 次。")
     assert (clear / "title_tapped").read_text() == "540 1765"
     assert not (clear / "tapped").exists() and not (clear / "unknown_tap").exists()
     (clear / "slow").unlink(missing_ok=True)
@@ -521,7 +552,7 @@ def test(adb):
     for name in ["tapped", "title_tapped", "slow", "unknown_tap"]:
         (clear / name).unlink(missing_ok=True)
     click(LOGIN)
-    log_has("更新确认点击 1 次，点击 TAP TO START 1 次，主页推荐弹窗点击 0 次。", 15)
+    log_has("更新确认点击 1 次，点击 TAP TO START 1 次，主页推荐弹窗点击 0 次，账号密码自动登录 0 次。", 15)
     assert (clear / "tapped").read_text() == "540 1000", (clear / "tapped").read_text()
     assert (clear / "title_tapped").read_text() == "540 1765"
     assert "登录流程完成：已进入 XXL 游戏大厅（1080×1920）。" in read(LOG)
@@ -536,9 +567,9 @@ def test(adb):
     (clear / "popup").touch()
     click(LOGIN)
     log_has("登录流程完成：已进入 XXL 游戏大厅（1080×1920）。", 15)
-    log_has("主页推荐弹窗点击 2 次。", 15)
+    log_has("主页推荐弹窗点击 2 次，账号密码自动登录 0 次。", 15)
     assert (clear / "title_tapped").read_text() == "540 1765"
-    assert (clear / "popup_ticked").read_text() == "449 1819"
+    assert (clear / "popup_ticked").read_text() == "450 1820"
     assert (clear / "popup_closed").read_text() == "63 1811"
     assert not (clear / "unknown_tap").exists() and not (clear / "tapped").exists()
     wait(lambda: enabled(REFRESH) and enabled(LOGIN), "popup login idle")
@@ -553,7 +584,7 @@ def test(adb):
     (clear / "popup_prechecked").touch()
     click(LOGIN)
     log_has("登录流程完成：已进入 XXL 游戏大厅（1080×1920）。", 15)
-    log_has("主页推荐弹窗点击 1 次。", 15)
+    log_has("主页推荐弹窗点击 1 次，账号密码自动登录 0 次。", 15)
     assert not (clear / "popup_ticked").exists(), "checked checkbox must not be tapped"
     assert (clear / "popup_closed").read_text() == "63 1811"
     assert not (clear / "unknown_tap").exists()
@@ -576,6 +607,34 @@ def test(adb):
         (clear / name).unlink(missing_ok=True)
     wait(lambda: enabled(REFRESH) and enabled(LOGIN), "platform form login idle")
     passed("platform member login form errors and pauses without clicking login or verification")
+
+    # Credentials UI: validation messages, masked password and DPAPI save under isolated LOCALAPPDATA.
+    click(CLEAR)
+    wait(lambda: read(LOG) == "", "log cleared for credentials flow")
+    saved_file = appdata / "MaaXXL" / "credentials.dat"
+    click(SAVE)
+    log_has("失败：账号不能为空，且仅支持不含空格的半角字母、数字和符号。")
+    edit(ACCOUNT, "player@example.com")
+    edit(PASSWORD, "short")
+    click(SAVE)
+    log_has("失败：密码需为 8~20 位英数混合，可含符号，不含空格。")
+    assert not saved_file.exists(), "invalid credentials must not be written"
+    edit(PASSWORD, "Abcd1234!")
+    click(SAVE)
+    log_has("账号密码已保存（Windows DPAPI 保护，仅当前用户可解密）。")
+    wait(lambda: saved_file.exists(), "credentials file saved")
+    raw = saved_file.read_bytes()
+    assert len(raw) > 0 and b"player@example.com" not in raw and b"Abcd1234!" not in raw, "saved credentials must be encrypted"
+    assert read(ACCOUNT) == "player@example.com"
+    edit(PASSWORD, "short")
+    assert enabled(LOGIN)
+    click(LOGIN)
+    log_has("失败：密码需为 8~20 位英数混合，可含符号，不含空格。")
+    assert enabled(LOGIN), "invalid credentials are rejected before starting a task"
+    assert not (clear / "unknown_tap").exists(), "invalid credentials must not touch the device"
+    edit(ACCOUNT, "")
+    edit(PASSWORD, "")
+    passed("credentials row validates, masks password and saves DPAPI-encrypted file; invalid login stops early")
 
     # Connect port on Settings tab, invalid port, empty list.
     click(TAB_SETTINGS)
@@ -622,15 +681,16 @@ def test(adb):
 
     # Resize to minimum and wide; controls stay inside client and never overlap.
     try:
-        assert U.SetWindowPos(window, 0, 0, 0, 1080, 700, 0x16)
-        wait(lambda: client_size()[0] < 1070, "min resize", 3)
+        scale = dpi_scale()
+        assert U.SetWindowPos(window, 0, 0, 0, round(1080 * scale), round(700 * scale), 0x16)
+        wait(lambda: client_size()[0] < round(1070 * scale), "min resize", 3)
         time.sleep(0.2)
         rects, cw, ch = check_visible_layout("daily-min")
-        assert rects[LOGIN][1] < ch and rects[LOGIN][2] <= cw + 1 and rects[LOG][3] > ch - 110
+        assert rects[LOGIN][1] < ch and rects[LOGIN][2] <= cw + 1 and rects[LOG][3] > ch - round(110 * scale)
         assert rects[LOGIN][1] > rects[LOG][3], "run task button stays below the log card at minimum size"
         screenshot("ui-min.png")
-        assert U.SetWindowPos(window, 0, 0, 0, 1400, 900, 0x16)
-        wait(lambda: client_size()[0] > 1360, "wide resize", 3)
+        assert U.SetWindowPos(window, 0, 0, 0, round(1400 * scale), round(900 * scale), 0x16)
+        wait(lambda: client_size()[0] > round(1360 * scale), "wide resize", 3)
         time.sleep(0.2)
         check_visible_layout("daily-wide")
         screenshot("ui-wide.png")
@@ -668,12 +728,14 @@ def main():
         base_popup(ROOT / "assets" / "login", False).save(adb.with_name("popup_off.png"))
         Image.new("RGB", (1080, 1920), (8, 10, 14)).save(adb.with_name("waiting.png"))
         passed("Windows x64 app and compiled ADB fixture")
-        fixture_env = {**os.environ, "ANDROID_SDK_ROOT": str(sdk)}
+        appdata = sdk / "appdata"
+        appdata.mkdir()
+        fixture_env = {**os.environ, "ANDROID_SDK_ROOT": str(sdk), "LOCALAPPDATA": str(appdata)}
         proc = subprocess.Popen([str(EXE)], env=fixture_env)
         window = None
         try:
             window = wait(find, "main window")
-            test(adb)
+            test(adb, appdata)
         except Exception:
             try:
                 print("STATE LOG:\n" + read(LOG), flush=True)
