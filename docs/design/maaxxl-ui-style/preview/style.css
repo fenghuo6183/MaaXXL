@@ -44,11 +44,11 @@ svg { display: block; }
 .st.warn { background: #FBF0D9; color: #8A5300; }
 .st.neutral { background: #EEF2EF; color: #56645C; }
 
-/* Daily layout: tasks on top, task settings below, run log on the right */
-.leftcol { flex: 0 0 536px; min-width: 0; display: flex; flex-direction: column; gap: 16px; min-height: 0; }
+/* Daily layout (v1.2): main column holds tasks + settings; run log is a narrow 348 side rail */
+.leftcol { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 16px; min-height: 0; }
 .tasks-panel { flex: 0 0 auto; }
 .settings-panel { flex: 1; min-height: 0; }
-.daily-log { flex: 1; min-width: 0; }
+.daily-log { flex: 0 0 348px; min-width: 0; }
 .drag-toggle { display: none; }
 
 /* Task list */
@@ -129,15 +129,17 @@ svg { display: block; }
 .more { color: #0E6B4C; font-weight: 500; font-size: 12.5px; white-space: nowrap; cursor: pointer; }
 .glabel { display: flex; align-items: center; justify-content: space-between; font-size: 12.5px; font-weight: 500; color: #46554D; margin-bottom: 6px; }
 .glabel .hint { font-weight: 400; font-size: 12px; color: #637269; }
-.devlist { background: #F7F9F8; border: 1px solid #E7EDE9; border-radius: 12px; padding: 6px; display: flex; flex-direction: column; gap: 4px; }
-.dev { display: flex; align-items: center; gap: 10px; height: 42px; padding: 0 10px; border-radius: 9px; border: 1px solid transparent; }
+/* Device cards: 3 across in the wide main column (2 across at 1040 min width) */
+.devlist { background: #F7F9F8; border: 1px solid #E7EDE9; border-radius: 12px; padding: 6px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.dev { display: grid; grid-template-columns: 7px minmax(0, 1fr) auto; grid-template-rows: auto auto; column-gap: 8px; align-items: center; height: 58px; padding: 0 10px; border-radius: 9px; border: 1px solid transparent; }
 .dev.sel { background: #FFFFFF; border-color: #BFDCCC; }
-.d-dot { width: 7px; height: 7px; flex: 0 0 7px; border-radius: 50%; background: #12A06B; }
+.d-dot { grid-row: 1 / 3; align-self: center; width: 7px; height: 7px; border-radius: 50%; background: #12A06B; }
 .d-dot.warn { background: #D08A16; }
 .d-dot.off { background: #B9C4BD; }
-.d-main { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
-.d-name { font-size: 13.5px; font-weight: 500; color: #17201B; font-feature-settings: "tnum"; letter-spacing: 0.005em; }
-.d-sub { font-size: 11.5px; color: #637269; }
+.d-main { display: contents; }
+.d-name { grid-column: 2; grid-row: 1; align-self: end; font-size: 13px; font-weight: 500; color: #17201B; font-feature-settings: "tnum"; letter-spacing: 0.005em; white-space: nowrap; }
+.d-sub { grid-column: 2 / 4; grid-row: 2; align-self: start; font-size: 11.5px; color: #637269; white-space: nowrap; }
+.dev .st { grid-column: 3; grid-row: 1; height: 19px; padding: 0 6px; font-size: 10.5px; }
 .igroup { display: flex; flex-direction: column; min-width: 0; }
 .flabel { display: block; font-size: 12.5px; font-weight: 500; color: #46554D; margin-bottom: 6px; }
 .fieldrow { display: flex; gap: 8px; align-items: center; }
