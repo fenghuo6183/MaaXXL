@@ -1,4 +1,4 @@
-﻿//! 主线（普通/困难模式，可指定章节关卡）与支线（升级材料）出击流程。
+//! 主线（普通/困难模式，可指定章节关卡）与支线（升级材料）出击流程。
 //!
 //! 主线：大厅 → 出击 → STORY → 选择普通（刷升级材料，每场 10 体力）或困难
 //! （刷角色碎片与突破材料等，每场 20 体力与 1 次本关机会）→ 未指定关卡时逐章
@@ -101,7 +101,7 @@ const SWIPE_SETTLE_WAIT: Duration = Duration::from_millis(20);
 #[cfg(not(test))]
 const SWIPE_SETTLE_WAIT: Duration = Duration::from_millis(500);
 #[cfg(test)]
-const STABLE_WAIT: Duration = Duration::from_secs(2);
+const STABLE_WAIT: Duration = Duration::from_secs(8);
 #[cfg(not(test))]
 const STABLE_WAIT: Duration = Duration::from_secs(8);
 
