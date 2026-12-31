@@ -27,10 +27,11 @@ use windows_sys::{
                 GdipClosePathFigure, GdipCreateFromHDC, GdipCreatePath, GdipCreatePen1,
                 GdipCreateSolidFill, GdipDeleteBrush, GdipDeleteGraphics, GdipDeletePath,
                 GdipDeletePen, GdipDrawArc, GdipDrawPath, GdipFillEllipse, GdipFillPath,
-                GdipSetCompositingQuality, GdipSetPenEndCap, GdipSetPenLineJoin,
-                GdipSetPenStartCap, GdipSetPixelOffsetMode, GdipSetSmoothingMode, GdiplusShutdown,
-                GdiplusStartup, GdiplusStartupInput, LineCapRound, LineJoinRound,
-                PixelOffsetModeHighQuality, SmoothingModeAntiAlias, UnitPixel,
+                GdipScaleWorldTransform, GdipSetCompositingQuality, GdipSetPageUnit,
+                GdipSetPenEndCap, GdipSetPenLineJoin, GdipSetPenStartCap, GdipSetPixelOffsetMode,
+                GdipSetSmoothingMode, GdiplusShutdown, GdiplusStartup, GdiplusStartupInput,
+                LineCapRound, LineJoinRound, MatrixOrderPrepend, PixelOffsetModeHighQuality,
+                SmoothingModeAntiAlias, UnitPixel,
             },
         },
         System::{LibraryLoader::GetModuleHandleW, SystemInformation::GetLocalTime},
@@ -40,6 +41,10 @@ use windows_sys::{
                 OFN_PATHMUSTEXIST, OPENFILENAMEW,
             },
             Controls::{DRAWITEMSTRUCT, MEASUREITEMSTRUCT},
+            HiDpi::{
+                GetDpiForSystem, GetDpiForWindow, SetProcessDpiAwareness,
+                SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+            },
             Input::KeyboardAndMouse::{EnableWindow, GetKeyState, SetFocus, VK_SHIFT, VK_TAB},
             WindowsAndMessaging::*,
         },
@@ -118,24 +123,24 @@ const EC_RIGHTMARGIN: u32 = 0x0002;
 const ODT_LISTBOX_RAW: u32 = 2;
 const ODS_SELECTED_RAW: u32 = 0x0001;
 const ODS_DISABLED_RAW: u32 = 0x0004;
+const WM_DPICHANGED_RAW: u32 = 0x02E0;
 
-const BG: u32 = rgb(244, 246, 248);
+const BG: u32 = rgb(245, 246, 249);
 const CARD: u32 = rgb(255, 255, 255);
-const INK: u32 = rgb(29, 33, 41);
-const INK_2: u32 = rgb(78, 89, 105);
-const MUTED: u32 = rgb(134, 144, 156);
-const FAINT: u32 = rgb(174, 182, 192);
-const ACCENT: u32 = rgb(9, 164, 94);
-const ACCENT_DARK: u32 = rgb(7, 126, 73);
-const ACCENT_DEEP: u32 = rgb(5, 120, 68);
-const ACCENT_SOFT: u32 = rgb(233, 248, 241);
+const INK: u32 = rgb(27, 31, 39);
+const INK_2: u32 = rgb(75, 85, 101);
+const MUTED: u32 = rgb(138, 148, 161);
+const FAINT: u32 = rgb(188, 195, 204);
+const ACCENT: u32 = rgb(9, 162, 94);
+const ACCENT_DARK: u32 = rgb(7, 124, 72);
+const ACCENT_DEEP: u32 = rgb(6, 113, 66);
+const ACCENT_SOFT: u32 = rgb(232, 247, 240);
 const ACCENT_SOFT2: u32 = rgb(243, 251, 247);
-const ACCENT_LINE: u32 = rgb(182, 230, 206);
-const BORDER: u32 = rgb(230, 233, 238);
-const BORDER_SOFT: u32 = rgb(238, 240, 244);
-const FIELD_BORDER: u32 = rgb(216, 222, 230);
-const LOG_BG: u32 = rgb(247, 248, 250);
-const PILL_BG: u32 = rgb(243, 245, 247);
+const ACCENT_LINE: u32 = rgb(180, 229, 205);
+const BORDER: u32 = rgb(231, 235, 241);
+const FIELD_BORDER: u32 = rgb(216, 222, 231);
+const LOG_BG: u32 = rgb(248, 249, 251);
+const PILL_BG: u32 = rgb(242, 244, 247);
 const DISABLED_TEXT: u32 = rgb(176, 184, 194);
 const WARN: u32 = rgb(180, 83, 9);
 const WARN_DOT: u32 = rgb(217, 119, 6);
@@ -251,6 +256,45 @@ std::thread_local! {
     static CHECK_STATE: RefCell<HashMap<usize, bool>> = RefCell::new(HashMap::new());
     static OLD_PROCS: RefCell<HashMap<isize, isize>> = RefCell::new(HashMap::new());
     static BRUSH_CACHE: RefCell<HashMap<u32, isize>> = RefCell::new(HashMap::new());
+    static UI_SCALE: Cell<f32> = const { Cell::new(1.0) };
+}
+
+fn ui_scale() -> f32 {
+    UI_SCALE.with(|s| s.get())
+}
+
+fn set_ui_scale(scale: f32) {
+    UI_SCALE.with(|s| s.set(scale.max(0.5)));
+}
+
+fn sp(v: i32) -> i32 {
+    (v as f32 * ui_scale()).round() as i32
+}
+
+fn rect_scaled(rect: RECT) -> RECT {
+    let s = ui_scale();
+    if (s - 1.0).abs() < 0.001 {
+        return rect;
+    }
+    RECT {
+        left: (rect.left as f32 * s).round() as i32,
+        top: (rect.top as f32 * s).round() as i32,
+        right: (rect.right as f32 * s).round() as i32,
+        bottom: (rect.bottom as f32 * s).round() as i32,
+    }
+}
+
+fn rect_logical(rect: RECT) -> RECT {
+    let s = ui_scale();
+    if (s - 1.0).abs() < 0.001 {
+        return rect;
+    }
+    RECT {
+        left: (rect.left as f32 / s).round() as i32,
+        top: (rect.top as f32 / s).round() as i32,
+        right: (rect.right as f32 / s).round() as i32,
+        bottom: (rect.bottom as f32 / s).round() as i32,
+    }
 }
 
 fn check_state(id: usize) -> bool {
@@ -570,18 +614,18 @@ struct Fonts {
 }
 
 impl Fonts {
-    unsafe fn new() -> Self {
+    unsafe fn new(scale: f32) -> Self {
         Self {
-            regular: font(14, FW_NORMAL),
-            medium: font(14, FW_MEDIUM),
-            semibold: font(14, FW_SEMIBOLD),
-            small: font(12, FW_NORMAL),
-            small_bold: font(12, FW_SEMIBOLD),
-            label: font(13, FW_NORMAL),
-            label_bold: font(13, FW_SEMIBOLD),
-            section: font(16, FW_SEMIBOLD),
-            title: font(21, FW_SEMIBOLD),
-            log: font(12, FW_NORMAL),
+            regular: font(14, FW_NORMAL, scale),
+            medium: font(14, FW_MEDIUM, scale),
+            semibold: font(14, FW_SEMIBOLD, scale),
+            small: font(12, FW_NORMAL, scale),
+            small_bold: font(12, FW_SEMIBOLD, scale),
+            label: font(13, FW_NORMAL, scale),
+            label_bold: font(13, FW_SEMIBOLD, scale),
+            section: font(16, FW_SEMIBOLD, scale),
+            title: font(21, FW_SEMIBOLD, scale),
+            log: font(13, FW_NORMAL, scale),
         }
     }
 
@@ -635,7 +679,8 @@ impl Request {
 
 struct App {
     hwnd: HWND,
-    fonts: Fonts,
+    fonts: Cell<Fonts>,
+    scale: Cell<f32>,
     tab: Cell<u8>,
     focus_task: Cell<usize>,
     devices: RefCell<Vec<Device>>,
@@ -650,6 +695,11 @@ pub fn run() -> Result<(), String> {
     // SAFETY: The class name lives for the process lifetime. The address of app
     // stays valid from GWLP_USERDATA assignment until WM_NCDESTROY clears it.
     unsafe {
+        // Opt into Per-Monitor V2 DPI awareness before any window or metric is
+        // created, otherwise Windows bitmap-scales the whole UI on 125%/150% displays.
+        if SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) == 0 {
+            let _ = SetProcessDpiAwareness(2);
+        }
         let instance = GetModuleHandleW(ptr::null());
         if instance.is_null() {
             return Err("无法获取 Windows 应用实例。".into());
@@ -673,6 +723,12 @@ pub fn run() -> Result<(), String> {
             GdiplusShutdown(gdiplus_token);
             return Err("无法注册窗口。".into());
         }
+        let system_dpi = GetDpiForSystem().max(96) as f32;
+        let system_scale = system_dpi / 96.0;
+        let screen_w = GetSystemMetrics(SM_CXSCREEN);
+        let screen_h = GetSystemMetrics(SM_CYSCREEN);
+        let win_w = ((1200.0 * system_scale) as i32).min(screen_w - (36.0 * system_scale) as i32);
+        let win_h = ((800.0 * system_scale) as i32).min(screen_h - (90.0 * system_scale) as i32);
         let hwnd = CreateWindowExW(
             0,
             main.lpszClassName,
@@ -680,8 +736,8 @@ pub fn run() -> Result<(), String> {
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
-            1200.min(GetSystemMetrics(SM_CXSCREEN) - 36),
-            800.min(GetSystemMetrics(SM_CYSCREEN) - 90),
+            win_w.max(400),
+            win_h.max(300),
             ptr::null_mut(),
             ptr::null_mut(),
             instance,
@@ -691,9 +747,13 @@ pub fn run() -> Result<(), String> {
             GdiplusShutdown(gdiplus_token);
             return Err("无法创建 MaaXXL 窗口。".into());
         }
+        let dpi = GetDpiForWindow(hwnd).max(96) as f32;
+        let scale = dpi / 96.0;
+        set_ui_scale(scale);
         let app = App {
             hwnd,
-            fonts: Fonts::new(),
+            fonts: Cell::new(Fonts::new(scale)),
+            scale: Cell::new(scale),
             tab: Cell::new(0),
             focus_task: Cell::new(0),
             devices: RefCell::default(),
@@ -705,7 +765,7 @@ pub fn run() -> Result<(), String> {
         };
         if let Err(e) = app.create_controls() {
             DestroyWindow(hwnd);
-            app.fonts.delete();
+            app.fonts.get().delete();
             GdiplusShutdown(gdiplus_token);
             return Err(e);
         }
@@ -758,15 +818,15 @@ pub fn run() -> Result<(), String> {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         };
-        app.fonts.delete();
+        app.fonts.get().delete();
         GdiplusShutdown(gdiplus_token);
         result
     }
 }
 
-unsafe fn font(size: i32, weight: u32) -> HFONT {
+unsafe fn font(size: i32, weight: u32, scale: f32) -> HFONT {
     CreateFontW(
-        -size,
+        -((size as f32 * scale).round() as i32),
         0,
         0,
         0,
@@ -786,8 +846,15 @@ unsafe fn font(size: i32, weight: u32) -> HFONT {
 unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if msg == WM_GETMINMAXINFO {
         let min = &mut (*(lp as *mut MINMAXINFO)).ptMinTrackSize;
-        min.x = 1080;
-        min.y = 700;
+        let dpi = if hwnd.is_null() {
+            GetDpiForSystem()
+        } else {
+            GetDpiForWindow(hwnd)
+        }
+        .max(96) as f32;
+        let scale = dpi / 96.0;
+        min.x = (1080.0 * scale).round() as i32;
+        min.y = (700.0 * scale).round() as i32;
         return 0;
     }
     if msg == WM_NCDESTROY {
@@ -830,6 +897,10 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 app.poll();
                 0
             }
+            WM_DPICHANGED_RAW => {
+                app.on_dpi_changed(wp, lp as *const RECT);
+                0
+            }
             _ => DefWindowProcW(hwnd, msg, wp, lp),
         }
     } else {
@@ -838,8 +909,89 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
 }
 
 impl App {
+    fn fonts(&self) -> Fonts {
+        self.fonts.get()
+    }
+
     unsafe fn control(&self, id: usize) -> HWND {
         GetDlgItem(self.hwnd, id as i32)
+    }
+
+    unsafe fn apply_fonts(&self) {
+        let f = self.fonts.get();
+        for id in 100usize..160 {
+            let child = self.control(id);
+            if child.is_null() {
+                continue;
+            }
+            let handle = match id {
+                HEADER => f.title,
+                TASKS_TITLE | PANEL_TITLE | SETTINGS_TITLE | SETTINGS_HELP_TITLE | REPORT_TITLE => {
+                    f.section
+                }
+                PANEL_DESC | SETTINGS_HELP | DETAIL_BODY => f.regular,
+                LOG => f.log,
+                DEV_EMPTY => f.small,
+                DONE_LABEL => f.label_bold,
+                PATH_LABEL | PORT_LABEL | DEV_LABEL => f.label_bold,
+                _ => f.regular,
+            };
+            SendMessageW(child, WM_SETFONT, handle as usize, 1);
+        }
+    }
+
+    unsafe fn apply_metrics(&self) {
+        let s = self.scale.get();
+        let list = self.control(DEVICES);
+        if !list.is_null() {
+            SendMessageW(list, LB_SETITEMHEIGHT, 0, (42.0 * s).round() as isize);
+        }
+        for id in [PATH, PORT, LOG, DETAIL_BODY] {
+            let hwnd = self.control(id);
+            if hwnd.is_null() {
+                continue;
+            }
+            let margin = if matches!(id, PATH | PORT) {
+                10.0
+            } else if id == LOG {
+                8.0
+            } else {
+                12.0
+            };
+            let m = (margin * s).round() as isize;
+            SendMessageW(
+                hwnd,
+                EM_SETMARGINS_RAW,
+                (EC_LEFTMARGIN | EC_RIGHTMARGIN) as usize,
+                (m << 16) | m,
+            );
+        }
+    }
+
+    unsafe fn on_dpi_changed(&self, wp: WPARAM, suggested: *const RECT) {
+        let dpi = (((wp >> 16) & 0xFFFF) as u32).max(96);
+        let scale = dpi as f32 / 96.0;
+        let old = self.fonts.replace(Fonts::new(scale));
+        self.scale.set(scale);
+        old.delete();
+        set_ui_scale(scale);
+        self.apply_fonts();
+        self.apply_metrics();
+        if let Some(rect) = suggested.as_ref() {
+            if rect.right > rect.left && rect.bottom > rect.top {
+                SetWindowPos(
+                    self.hwnd,
+                    ptr::null_mut(),
+                    rect.left,
+                    rect.top,
+                    rect.right - rect.left,
+                    rect.bottom - rect.top,
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+            }
+        }
+        self.layout();
+        InvalidateRect(self.hwnd, ptr::null(), 1);
     }
 
     unsafe fn create_controls(&self) -> Result<(), String> {
@@ -915,41 +1067,12 @@ impl App {
             if child.is_null() {
                 return Err("无法创建窗口控件。".into());
             }
-            let handle = match id {
-                HEADER => self.fonts.title,
-                TASKS_TITLE | PANEL_TITLE | SETTINGS_TITLE | SETTINGS_HELP_TITLE | REPORT_TITLE => {
-                    self.fonts.section
-                }
-                PANEL_DESC | SETTINGS_HELP | DETAIL_BODY => self.fonts.regular,
-                LOG => self.fonts.log,
-                DEV_EMPTY => self.fonts.small,
-                DONE_LABEL => self.fonts.label_bold,
-                PATH_LABEL | PORT_LABEL | DEV_LABEL => self.fonts.label_bold,
-                _ => self.fonts.regular,
-            };
-            SendMessageW(child, WM_SETFONT, handle as usize, 0);
             if class == w!("BUTTON") {
                 self.attach_widget(child, id);
             }
-            if id == DEVICES {
-                SendMessageW(child, LB_SETITEMHEIGHT, 0, 42);
-            }
-            if matches!(id, PATH | PORT | LOG | DETAIL_BODY) {
-                let margin = if matches!(id, PATH | PORT) {
-                    10
-                } else if id == LOG {
-                    8
-                } else {
-                    12
-                };
-                SendMessageW(
-                    child,
-                    EM_SETMARGINS_RAW,
-                    (EC_LEFTMARGIN | EC_RIGHTMARGIN) as usize,
-                    ((margin << 16) | margin) as isize,
-                );
-            }
         }
+        self.apply_fonts();
+        self.apply_metrics();
         SendMessageW(self.control(CHECK_LOGIN), BM_SETCHECK, BST_CHECKED, 0);
         if let Some(path) = find_adb() {
             self.set(PATH, &path.to_string_lossy());
@@ -1047,8 +1170,10 @@ impl App {
     unsafe fn layout(&self) {
         let mut rc = mem::zeroed::<RECT>();
         GetClientRect(self.hwnd, &mut rc);
-        let w = rc.right.max(1040);
-        let h = rc.bottom.max(640);
+        set_ui_scale(self.scale.get());
+        let s = self.scale.get();
+        let w = ((rc.right as f32 / s).round() as i32).max(1040);
+        let h = ((rc.bottom as f32 / s).round() as i32).max(640);
         self.apply_visibility();
         self.place_topbar(w);
         if self.tab.get() == 0 {
@@ -1060,7 +1185,14 @@ impl App {
     }
 
     unsafe fn place(&self, id: usize, b: B4) {
-        MoveWindow(self.control(id), b.x, b.y, b.w.max(1), b.h.max(1), 1);
+        MoveWindow(
+            self.control(id),
+            sp(b.x),
+            sp(b.y),
+            sp(b.w).max(1),
+            sp(b.h).max(1),
+            1,
+        );
     }
 
     unsafe fn place_topbar(&self, w: i32) {
@@ -1200,7 +1332,7 @@ impl App {
                 },
             );
         } else {
-            self.place(DETAIL_BODY, g.detail_box.inset(18, 14));
+            self.place(DETAIL_BODY, g.detail_box.inset(10, 10));
         }
         self.place(
             REPORT_TITLE,
@@ -1286,18 +1418,13 @@ impl App {
     unsafe fn control_color(&self, msg: u32, hdc: HDC, child: HWND) -> LRESULT {
         let id = GetDlgCtrlID(child) as usize;
         let (fg, bg, transparent) = if msg == WM_CTLCOLORSTATIC {
-            let bg = match id {
-                DONE_LABEL => ACCENT_SOFT,
-                _ => CARD,
-            };
-            let fg = match id {
+            let (bg, fg) = match id {
+                DONE_LABEL => (ACCENT_SOFT, ACCENT_DEEP),
+                LOG | DETAIL_BODY => (LOG_BG, INK_2),
                 HEADER | TASKS_TITLE | PANEL_TITLE | SETTINGS_TITLE | SETTINGS_HELP_TITLE
-                | REPORT_TITLE => INK,
-                PATH_LABEL | PORT_LABEL | DEV_LABEL => INK_2,
-                DONE_LABEL => ACCENT_DEEP,
-                PANEL_DESC | SETTINGS_HELP => INK_2,
-                DEV_EMPTY => MUTED,
-                _ => MUTED,
+                | REPORT_TITLE => (CARD, INK),
+                PATH_LABEL | PORT_LABEL | DEV_LABEL | PANEL_DESC | SETTINGS_HELP => (CARD, INK_2),
+                _ => (CARD, MUTED),
             };
             (fg, bg, true)
         } else if msg == WM_CTLCOLOREDIT {
@@ -1328,15 +1455,17 @@ impl App {
         }
         let item = &mut *item;
         if item.CtlType == ODT_LISTBOX_RAW && item.CtlID as usize == DEVICES {
-            item.itemHeight = 42;
+            item.itemHeight = (42.0 * self.scale.get()).round() as u32;
         }
     }
 
     unsafe fn paint_surface(&self, hdc: HDC) {
+        set_ui_scale(self.scale.get());
+        let s = self.scale.get();
         let mut rc = mem::zeroed::<RECT>();
         GetClientRect(self.hwnd, &mut rc);
-        let w = rc.right.max(1040);
-        let h = rc.bottom.max(640);
+        let w = ((rc.right as f32 / s).round() as i32).max(1040);
+        let h = ((rc.bottom as f32 / s).round() as i32).max(640);
         fill_rect_r(
             hdc,
             RECT {
@@ -1387,7 +1516,7 @@ impl App {
                 bottom: 42,
             },
             MUTED,
-            self.fonts.small,
+            self.fonts().small,
             DT_LEFT | DT_VCENTER | DT_SINGLELINE,
         );
         let geo = Geometry::new(w, h);
@@ -1448,7 +1577,7 @@ impl App {
                 bottom: chip.bottom,
             },
             fg,
-            self.fonts.small_bold,
+            self.fonts().small_bold,
             DT_LEFT | DT_VCENTER | DT_SINGLELINE,
         );
     }
@@ -1538,7 +1667,7 @@ impl App {
                 bottom: g.tasks_title_y + 26,
             },
             MUTED,
-            self.fonts.small_bold,
+            self.fonts().small_bold,
             DT_RIGHT | DT_VCENTER | DT_SINGLELINE,
         );
         let (fg, label) = if focus == 0 {
@@ -1551,7 +1680,7 @@ impl App {
             label,
             chip,
             fg,
-            self.fonts.small_bold,
+            self.fonts().small_bold,
             DT_CENTER | DT_VCENTER | DT_SINGLELINE,
         );
     }
@@ -1587,7 +1716,7 @@ impl App {
                 bottom: g.set_card.y + 68,
             },
             MUTED,
-            self.fonts.small,
+            self.fonts().small,
             DT_LEFT | DT_VCENTER | DT_SINGLELINE,
         );
     }
@@ -1596,7 +1725,10 @@ impl App {
         if item.is_null() {
             return;
         }
-        let ds = &*item;
+        set_ui_scale(self.scale.get());
+        let mut owned = ptr::read(item);
+        owned.rcItem = rect_logical(owned.rcItem);
+        let ds = &owned;
         if ds.hDC.is_null() {
             return;
         }
@@ -1628,9 +1760,9 @@ impl App {
             if !gp.is_null() {
                 let cx = (rect.left + rect.right) / 2;
                 let bar = RECT {
-                    left: cx - 12,
+                    left: (cx - 22).max(rect.left + 14),
                     top: rect.bottom - 6,
-                    right: cx + 12,
+                    right: (cx + 22).min(rect.right - 14),
                     bottom: rect.bottom - 3,
                 };
                 gp_round_rect(gp, bar, 1.5, Some((ACCENT, 255)), None);
@@ -1645,9 +1777,9 @@ impl App {
             MUTED
         };
         let face = if selected {
-            self.fonts.semibold
+            self.fonts().semibold
         } else {
-            self.fonts.regular
+            self.fonts().regular
         };
         draw_text(
             hdc,
@@ -1691,11 +1823,9 @@ impl App {
         fill_rect_r(hdc, rect, CARD);
         let cy = (rect.top + rect.bottom) / 2;
         let face = if primary {
-            self.fonts.semibold
-        } else if soft || id != NONE {
-            self.fonts.label_bold
+            self.fonts().semibold
         } else {
-            self.fonts.label
+            self.fonts().label_bold
         };
         let mut text_rect = RECT {
             left: rect.left + 4,
@@ -1738,33 +1868,13 @@ impl App {
         }
         let gp = gfx(hdc);
         if !gp.is_null() {
-            let radius = if rect.bottom - rect.top <= 32 {
-                9.0
-            } else {
-                8.0
-            };
             gp_round_rect(
                 gp,
                 rect,
-                radius,
+                9.0,
                 Some((bg, 255)),
                 border.map(|c| (c, 255, 1.0)),
             );
-            if primary && enabled {
-                // soft highlight along the top edge for a crisp modern primary button
-                gp_round_rect(
-                    gp,
-                    RECT {
-                        left: rect.left + 10,
-                        top: rect.top + 1,
-                        right: rect.right - 10,
-                        bottom: rect.top + 2,
-                    },
-                    0.5,
-                    Some((rgb(255, 255, 255), 40)),
-                    None,
-                );
-            }
             GdipDeleteGraphics(gp);
         }
         draw_text(hdc, &label, text_rect, fg, face, flags);
@@ -1776,48 +1886,46 @@ impl App {
         let enabled = (ds.itemState & ODS_DISABLED_RAW) == 0;
         let checked = id == CHECK_LOGIN && check_state(CHECK_LOGIN);
         let focused = task_index(id) == Some(self.focus_task.get());
+        let is_login = id == CHECK_LOGIN;
         let full = self.text(id);
         let (base, badge) = full.split_once(" · ").unwrap_or((full.as_str(), ""));
-        let badge_text = if id == CHECK_LOGIN {
-            "已接入"
-        } else {
-            badge
-        };
+        let badge_text = if is_login { "已接入" } else { badge };
+        let badge_face = self.fonts().small_bold;
         let bw = if badge_text.is_empty() {
             0
+        } else if is_login {
+            (text_width(hdc, badge_text, badge_face) + 18).clamp(46, 72)
         } else {
-            (text_width(hdc, badge_text, self.fonts.small_bold) + 18).clamp(46, 72)
+            text_width(hdc, badge_text, badge_face) + 4
         };
-        let bx = rect.right - 10 - bw;
+        let bx = rect.right - 12 - bw;
         let pill = RECT {
             left: bx,
             top: (rect.top + rect.bottom) / 2 - 11,
             right: bx + bw,
             bottom: (rect.top + rect.bottom) / 2 + 11,
         };
-        let text_right = if bw > 0 { bx - 4 } else { rect.right - 10 };
-        let (bg, border) = if focused {
-            (ACCENT_SOFT2, Some(ACCENT_LINE))
+        let text_right = if bw > 0 { bx - 6 } else { rect.right - 10 };
+        let fg = if !enabled {
+            MUTED
+        } else if focused {
+            INK
         } else {
-            (CARD, Some(BORDER_SOFT))
+            INK_2
         };
-        let fg = if !enabled { MUTED } else { INK };
         let cy = (rect.top + rect.bottom) / 2;
-        let (pill_bg, pill_fg) = if id == CHECK_LOGIN {
-            (ACCENT_SOFT, ACCENT_DARK)
-        } else {
-            (PILL_BG, if enabled { MUTED } else { DISABLED_TEXT })
-        };
         fill_rect_r(hdc, rect, CARD);
         let gp = gfx(hdc);
         if !gp.is_null() {
-            gp_round_rect(
-                gp,
-                rect,
-                10.0,
-                Some((bg, 255)),
-                border.map(|c| (c, 255, 1.0)),
-            );
+            if focused {
+                gp_round_rect(
+                    gp,
+                    rect,
+                    10.0,
+                    Some((ACCENT_SOFT2, 255)),
+                    Some((ACCENT_LINE, 255, 1.0)),
+                );
+            }
             let sx = rect.left + 12;
             let sy = cy - 9;
             let cb = RECT {
@@ -1833,15 +1941,15 @@ impl App {
                 let edge = if focused { ACCENT } else { FAINT };
                 gp_round_rect(gp, cb, 5.0, Some((CARD, 255)), Some((edge, 255, 1.3)));
             }
-            if bw > 0 {
-                gp_round_rect(gp, pill, 11.0, Some((pill_bg, 255)), None);
+            if is_login && bw > 0 {
+                gp_round_rect(gp, pill, 11.0, Some((ACCENT_SOFT, 255)), None);
             }
             GdipDeleteGraphics(gp);
         }
         let face = if focused || checked {
-            self.fonts.semibold
+            self.fonts().semibold
         } else {
-            self.fonts.medium
+            self.fonts().medium
         };
         draw_text(
             hdc,
@@ -1857,14 +1965,30 @@ impl App {
             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
         );
         if bw > 0 {
-            draw_text(
-                hdc,
-                badge_text,
-                pill,
-                pill_fg,
-                self.fonts.small_bold,
-                DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-            );
+            if is_login {
+                draw_text(
+                    hdc,
+                    badge_text,
+                    pill,
+                    ACCENT_DARK,
+                    badge_face,
+                    DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+                );
+            } else {
+                draw_text(
+                    hdc,
+                    badge_text,
+                    RECT {
+                        left: bx,
+                        top: rect.top,
+                        right: bx + bw,
+                        bottom: rect.bottom,
+                    },
+                    MUTED,
+                    badge_face,
+                    DT_RIGHT | DT_VCENTER | DT_SINGLELINE,
+                );
+            }
         }
     }
 
@@ -1914,7 +2038,7 @@ impl App {
         }
         let mut serial_right = rect.right - 10;
         if !state.is_empty() {
-            let sw = (text_width(hdc, state, self.fonts.small_bold) + 16).clamp(44, 120);
+            let sw = (text_width(hdc, state, self.fonts().small_bold) + 16).clamp(44, 120);
             let bx = rect.right - 10 - sw;
             let pill = RECT {
                 left: bx,
@@ -1937,7 +2061,7 @@ impl App {
                 state,
                 pill,
                 sf,
-                self.fonts.small_bold,
+                self.fonts().small_bold,
                 DT_CENTER | DT_VCENTER | DT_SINGLELINE,
             );
             serial_right = bx - 6;
@@ -1952,7 +2076,7 @@ impl App {
                 bottom: rect.top + 23,
             },
             INK,
-            self.fonts.semibold,
+            self.fonts().semibold,
             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
         );
         draw_text(
@@ -1965,7 +2089,7 @@ impl App {
                 bottom: rect.bottom - 3,
             },
             MUTED,
-            self.fonts.small,
+            self.fonts().small,
             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
         );
     }
@@ -2369,6 +2493,13 @@ unsafe fn gfx(hdc: HDC) -> *mut windows_sys::Win32::Graphics::GdiPlus::GpGraphic
     let _ = GdipSetSmoothingMode(g, SmoothingModeAntiAlias);
     let _ = GdipSetPixelOffsetMode(g, PixelOffsetModeHighQuality);
     let _ = GdipSetCompositingQuality(g, CompositingQualityHighQuality);
+    let s = ui_scale();
+    let _ = GdipSetPageUnit(g, UnitPixel);
+    if (s - 1.0).abs() > 0.001 {
+        // All drawing code speaks 96-DPI logical pixels; scale the world
+        // transform so GDI+ paths, pens and antialiasing render at native DPI.
+        let _ = GdipScaleWorldTransform(g, s, s, MatrixOrderPrepend);
+    }
     g
 }
 
@@ -2644,20 +2775,13 @@ unsafe fn gp_card(g: *mut windows_sys::Win32::Graphics::GdiPlus::GpGraphics, rec
     if g.is_null() {
         return;
     }
-    let shadow = RECT {
-        left: rect.left,
-        top: rect.top + 3,
-        right: rect.right,
-        bottom: rect.bottom + 3,
-    };
-    gp_round_rect(g, shadow, 15.0, Some((rgb(16, 24, 40), 14)), None);
-    gp_round_rect(g, rect, 14.0, Some((CARD, 255)), Some((BORDER, 255, 1.0)));
+    gp_round_rect(g, rect, 12.0, Some((CARD, 255)), Some((BORDER, 255, 1.0)));
 }
 
 unsafe fn fill_rect_r(hdc: HDC, rect: RECT, color: u32) {
     let brush = CreateSolidBrush(color);
     if !brush.is_null() {
-        let _ = FillRect(hdc, &rect, brush);
+        let _ = FillRect(hdc, &rect_scaled(rect), brush);
         DeleteObject(brush);
     }
 }
@@ -2666,6 +2790,7 @@ unsafe fn draw_text(hdc: HDC, text: &str, mut rect: RECT, color: u32, font: HFON
     if text.is_empty() {
         return;
     }
+    rect = rect_scaled(rect);
     let mut buf: Vec<u16> = text.encode_utf16().collect();
     buf.push(0);
     SetBkMode(hdc, TRANSPARENT as i32);
@@ -2702,7 +2827,8 @@ unsafe fn text_width(hdc: HDC, text: &str, font: HFONT) -> i32 {
         DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX,
     );
     SelectObject(hdc, old);
-    (rect.right - rect.left).max(0)
+    let s = ui_scale();
+    (((rect.right - rect.left).max(0) as f32) / s).round() as i32
 }
 
 unsafe fn list_item_text(hwnd: HWND, index: u32) -> String {
