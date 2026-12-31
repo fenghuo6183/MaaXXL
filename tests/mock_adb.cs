@@ -215,6 +215,7 @@ class PreviewTest {
                     }
                     if ((coords == "167 1485" || coords == "111 990") && !File.Exists(marketActive)) {
                         ClearMarket(here);
+                        RemoveFile(Path.Combine(here, "quest_returned"));
                         File.WriteAllText(Path.Combine(here, "market_mask0"), "0");
                         File.WriteAllText(Path.Combine(here, "market_mask1"), "0");
                         File.WriteAllText(marketActive, "");

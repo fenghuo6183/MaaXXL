@@ -15,7 +15,7 @@ use maa_xxl::sortie::{
 use maa_xxl::summon::{self, SummonOutcome, SummonStatus};
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     mem,
     path::PathBuf,
     ptr,
@@ -314,6 +314,25 @@ fn task_index(id: usize) -> Option<usize> {
         CHECK_MARKET => Some(7),
         _ => None,
     }
+}
+
+fn task_check_id(index: usize) -> Option<usize> {
+    match index {
+        0 => Some(CHECK_LOGIN),
+        3 => Some(CHECK_SORTIE),
+        5 => Some(CHECK_SUMMON),
+        6 => Some(CHECK_QUEST),
+        7 => Some(CHECK_MARKET),
+        _ => None,
+    }
+}
+
+fn has_runnable_checked(sortie_mode: SortieMode) -> bool {
+    check_state(CHECK_LOGIN)
+        || check_state(CHECK_QUEST)
+        || check_state(CHECK_MARKET)
+        || check_state(CHECK_SUMMON)
+        || (check_state(CHECK_SORTIE) && sortie_mode.available())
 }
 
 fn detail_text(task: &Task) -> String {
@@ -909,6 +928,17 @@ enum Response {
 type Outcome = Result<Response, String>;
 
 impl Request {
+    fn task_name(&self) -> Option<&'static str> {
+        match self {
+            Self::Login(..) => Some("登录"),
+            Self::Market(..) => Some("市集"),
+            Self::Sortie(..) => Some("出击"),
+            Self::Summon(..) => Some("召唤"),
+            Self::Quest(..) => Some("任务"),
+            _ => None,
+        }
+    }
+
     fn run(self, adb: Adb<Program>) -> Outcome {
         match self {
             Self::Refresh => Ok(Response::Devices(ports::refresh(&adb)?, false)),
@@ -955,6 +985,7 @@ struct App {
     sortie_difficulty: Cell<StoryDifficulty>,
     devices: RefCell<Vec<Device>>,
     pending: RefCell<Option<Receiver<Outcome>>>,
+    queue: RefCell<VecDeque<(Request, PathBuf)>>,
     discard: Cell<bool>,
     login_started: Cell<Option<Instant>>,
     login_shown_secs: Cell<u64>,
@@ -1031,6 +1062,7 @@ pub fn run() -> Result<(), String> {
             sortie_difficulty: Cell::new(StoryDifficulty::Normal),
             devices: RefCell::default(),
             pending: RefCell::default(),
+            queue: RefCell::default(),
             discard: Cell::new(false),
             login_started: Cell::new(None),
             login_shown_secs: Cell::new(0),
@@ -1347,7 +1379,7 @@ impl App {
             (
                 SETTINGS_HELP,
                 w!("STATIC"),
-                "1. 在 MuMu 中开启本机 ADB 调试。\r\n2. 保持 ADB 路径为 MuMu 自带的 adb.exe。\r\n3. 端口默认留空，自动匹配正在运行的实例；多开时可手动填写后点击“连接端口”。\r\n4. 回到“日常”页，选中要运行的任务（登录、出击、召唤、任务或市集）并确认其已勾选（市集付费项按需勾选；召唤只执行每日 1 次免费单抽；“任务”会自动先领取进度 20 体力宝箱（20 体力）再点击一次“一键领取”）；出击需在任务设置中选择模式（主线可选普通/困难并填写目标章节与关卡），选择设备后点击右上角“运行任务”。\r\n5. 执行过程与结果会记录在右侧“运行日志”中，可随时清空。\r\n6. 在“日常”页的“登录”任务下可填写平台账号与密码并点击“保存”（使用 Windows DPAPI 加密保存在本机，仅当前用户可解密）；遇到平台会员登录表单或滑块验证时会自动用保存的账号密码登录（拖动滑块需模拟器已开启 root）；出现已登入提示时仍会暂停。\r\n7. 出击模式：主线普通难度刷取升级材料、困难难度刷取角色碎片与突破材料等（均可指定章节与关卡，留空自动选最上方已解锁的三星关卡）；支线刷取观光工坊果冻工坊 LV1（升级材料）；活动速通「出包-4」；挑战中的其他入口仍在开发。",
+                "1. 在 MuMu 中开启本机 ADB 调试。\r\n2. 保持 ADB 路径为 MuMu 自带的 adb.exe。\r\n3. 端口默认留空，自动匹配正在运行的实例；多开时可手动填写后点击“连接端口”。\r\n4. 回到“日常”页，选中要运行的任务（登录、出击、召唤、任务或市集）并确认其已勾选（可同时勾选多项，点击“运行任务”后按 登录 → 任务 → 召唤 → 市集 → 出击 的顺序依次执行，任一任务失败即停止后续任务；市集付费项按需勾选；召唤只执行每日 1 次免费单抽；“任务”会自动先领取进度 20 体力宝箱（20 体力）再点击一次“一键领取”）；出击需在任务设置中选择模式（主线可选普通/困难并填写目标章节与关卡），选择设备后点击右上角“运行任务”。\r\n5. 执行过程与结果会记录在右侧“运行日志”中，可随时清空。\r\n6. 在“日常”页的“登录”任务下可填写平台账号与密码并点击“保存”（使用 Windows DPAPI 加密保存在本机，仅当前用户可解密）；遇到平台会员登录表单或滑块验证时会自动用保存的账号密码登录（拖动滑块需模拟器已开启 root）；出现已登入提示时仍会暂停。\r\n7. 出击模式：主线普通难度刷取升级材料、困难难度刷取角色碎片与突破材料等（均可指定章节与关卡，留空自动选最上方已解锁的三星关卡）；支线刷取观光工坊果冻工坊 LV1（升级材料）；活动速通「出包-4」；挑战中的其他入口仍在开发。",
                 SS_NOPREFIX,
             ),
             (DETAIL_BODY, w!("EDIT"), "", memo),
@@ -2834,11 +2866,7 @@ impl App {
         let focus = self.focus_task.get();
         let sortie_mode = self.sortie_mode.get();
         let on_daily = self.tab.get() == 0;
-        let runnable = (focus == 0 && check_state(CHECK_LOGIN))
-            || (focus == 6 && check_state(CHECK_QUEST))
-            || (focus == 7 && check_state(CHECK_MARKET))
-            || (focus == 3 && check_state(CHECK_SORTIE) && sortie_mode.available())
-            || (focus == 5 && check_state(CHECK_SUMMON));
+        let runnable = has_runnable_checked(sortie_mode);
         EnableWindow(
             self.control(LOGIN),
             (idle && ready && runnable && on_daily) as i32,
@@ -2973,6 +3001,8 @@ impl App {
                     };
                     let text = if checked {
                         format!("已勾选“{name}”。")
+                    } else if has_runnable_checked(self.sortie_mode.get()) {
+                        format!("已取消勾选“{name}”；其他已勾选任务仍会继续执行。")
                     } else {
                         format!("已取消勾选“{name}”；运行任务已禁用。")
                     };
@@ -3110,40 +3140,21 @@ impl App {
             (LOGIN, 0) => {
                 if let Some(d) = self.selected() {
                     if d.state == "device" {
-                        match self.focus_task.get() {
-                            0 => {
-                                let account = self.text(ACCOUNT).trim().to_string();
-                                let password = self.text(PASSWORD);
-                                let credentials = if account.is_empty() && password.is_empty() {
-                                    None
-                                } else {
-                                    let creds = Credentials { account, password };
-                                    if let Err(error) = creds.validate() {
-                                        self.append_log(&format!("失败：{error}"));
-                                        return;
-                                    }
-                                    Some(creds)
-                                };
-                                self.start(Request::Login(d, credentials));
+                        match self.build_checked_requests(&d) {
+                            Ok(requests) if requests.is_empty() => {
+                                self.append_log("请先勾选至少一个可运行的任务。");
                             }
-                            5 => self.start(Request::Summon(d)),
-                            7 => self.start(Request::Market(d, market_options_from_state())),
-                            6 => self.start(Request::Quest(d)),
-                            3 => {
-                                let mode = self.sortie_mode.get();
-                                if mode.available() {
-                                    match self.sortie_settings() {
-                                        Ok(settings) => self.start(Request::Sortie(d, settings)),
-                                        Err(error) => self.append_log(&format!("失败：{error}")),
-                                    }
+                            Ok(requests) => {
+                                let path = self.text(PATH);
+                                let path = path.trim().trim_matches('"').to_string();
+                                if path.is_empty() {
+                                    self.append_log("请先选择本机 adb.exe 的完整路径。");
+                                    self.enable_actions();
                                 } else {
-                                    self.append_log(&format!(
-                                        "失败：{}",
-                                        sortie::unsupported_reason(mode)
-                                    ));
+                                    self.start_batch(requests, path);
                                 }
                             }
-                            _ => {}
+                            Err(error) => self.append_log(&format!("失败：{error}")),
                         }
                     }
                 }
@@ -3171,7 +3182,86 @@ impl App {
         InvalidateRect(self.hwnd, ptr::null(), 0);
     }
 
+    unsafe fn build_checked_requests(&self, device: &Device) -> Result<Vec<Request>, String> {
+        let mut requests = Vec::new();
+        for index in [0usize, 6, 5, 7, 3] {
+            let Some(check) = task_check_id(index) else {
+                continue;
+            };
+            if !check_state(check) {
+                continue;
+            }
+            match index {
+                0 => {
+                    let account = self.text(ACCOUNT).trim().to_string();
+                    let password = self.text(PASSWORD);
+                    let credentials = if account.is_empty() && password.is_empty() {
+                        None
+                    } else {
+                        let creds = Credentials { account, password };
+                        creds.validate()?;
+                        Some(creds)
+                    };
+                    requests.push(Request::Login(device.clone(), credentials));
+                }
+                3 => {
+                    let mode = self.sortie_mode.get();
+                    if !mode.available() {
+                        return Err(sortie::unsupported_reason(mode));
+                    }
+                    requests.push(Request::Sortie(device.clone(), self.sortie_settings()?));
+                }
+                5 => requests.push(Request::Summon(device.clone())),
+                6 => requests.push(Request::Quest(device.clone())),
+                7 => requests.push(Request::Market(device.clone(), market_options_from_state())),
+                _ => {}
+            }
+        }
+        Ok(requests)
+    }
+
+    unsafe fn start_batch(&self, requests: Vec<Request>, path: String) {
+        if requests.is_empty() || self.pending.borrow().is_some() {
+            return;
+        }
+        if requests.len() > 1 {
+            let names = requests
+                .iter()
+                .filter_map(Request::task_name)
+                .collect::<Vec<_>>();
+            self.append_log(&format!(
+                "任务队列开始：共 {} 项，依次执行 {}；任一任务失败将停止后续任务。",
+                requests.len(),
+                names.join(" → ")
+            ));
+        }
+        let program = PathBuf::from(path);
+        let mut queue: VecDeque<(Request, PathBuf)> = requests
+            .into_iter()
+            .map(|request| (request, program.clone()))
+            .collect();
+        if let Some((first, first_program)) = queue.pop_front() {
+            *self.queue.borrow_mut() = queue;
+            self.launch(first, first_program);
+        }
+    }
+
     unsafe fn start(&self, request: Request) {
+        if self.pending.borrow().is_some() {
+            return;
+        }
+        self.queue.borrow_mut().clear();
+        let path = self.text(PATH);
+        let path = path.trim().trim_matches('"');
+        if path.is_empty() {
+            self.append_log("请先选择本机 adb.exe 的完整路径。");
+            self.enable_actions();
+            return;
+        }
+        self.launch(request, PathBuf::from(path));
+    }
+
+    unsafe fn launch(&self, request: Request, program: PathBuf) {
         if self.pending.borrow().is_some() {
             return;
         }
@@ -3253,23 +3343,18 @@ impl App {
                 d.serial
             ),
         };
+
         if matches!(request, Request::Refresh) {
             self.set(PORT, "");
         }
         if matches!(request, Request::Refresh | Request::Connect(_)) {
             self.reset_devices();
         }
-        let path = self.text(PATH);
-        let path = path.trim().trim_matches('"');
-        if path.is_empty() {
-            self.append_log("请先选择本机 adb.exe 的完整路径。");
-            self.enable_actions();
-            return;
-        }
         self.append_log(&start_msg);
-        let adb = Adb(Program(path.into()));
+        let adb = Adb(Program(program));
         let (send, receive) = mpsc::channel();
         if SetTimer(self.hwnd, TIMER, 40, None) == 0 {
+            self.queue.borrow_mut().clear();
             self.append_log("无法启动状态检查，请重试。");
             return;
         }
@@ -3304,6 +3389,7 @@ impl App {
             Some(Err(TryRecvError::Disconnected)) => Err("后台任务未完成，请重试。".into()),
             Some(Ok(value)) => value,
         };
+        let mut failed = outcome.is_err();
         KillTimer(self.hwnd, TIMER);
         self.pending.take();
         self.login_started.set(None);
@@ -3390,7 +3476,10 @@ impl App {
                                 outcome.gem_refills
                             ));
                         }
-                        Err(error) => self.append_log(&format!("失败：{error}")),
+                        Err(error) => {
+                            failed = true;
+                            self.append_log(&format!("失败：{error}"));
+                        }
                     }
                 }
                 Ok(Response::Quest(d, outcome)) if self.selected().as_ref() == Some(&d) => {
@@ -3423,7 +3512,10 @@ impl App {
                                 outcome.elapsed.as_secs_f64()
                             ));
                         }
-                        Err(error) => self.append_log(&format!("失败：{error}")),
+                        Err(error) => {
+                            failed = true;
+                            self.append_log(&format!("失败：{error}"));
+                        }
                     }
                 }
                 Ok(Response::Summon(d, outcome)) if self.selected().as_ref() == Some(&d) => {
@@ -3446,10 +3538,45 @@ impl App {
                 outcome.close_taps
                             ));
                         }
-                        Err(error) => self.append_log(&format!("失败：{error}")),
+                        Err(error) => {
+                            failed = true;
+                            self.append_log(&format!("失败：{error}"));
+                        }
                     }
                 }
-                _ => self.append_log("选择已变化，上一条结果已丢弃。"),
+                _ => {
+                    failed = true;
+                    self.append_log("选择已变化，上一条结果已丢弃。");
+                }
+            }
+        }
+        if self.discard.get() {
+            let remaining = {
+                let mut queue = self.queue.borrow_mut();
+                let remaining = queue.len();
+                queue.clear();
+                remaining
+            };
+            if remaining > 0 {
+                self.append_log(&format!("已取消队列中剩余的 {remaining} 项任务。"));
+            }
+        } else if failed {
+            let skipped = {
+                let mut queue = self.queue.borrow_mut();
+                let names = queue
+                    .iter()
+                    .filter_map(|(request, _)| request.task_name())
+                    .collect::<Vec<_>>();
+                queue.clear();
+                names
+            };
+            if !skipped.is_empty() {
+                self.append_log(&format!("任务队列已停止，未执行：{}。", skipped.join("、")));
+            }
+        } else {
+            let next = self.queue.borrow_mut().pop_front();
+            if let Some((request, program)) = next {
+                self.launch(request, program);
             }
         }
         self.discard.set(false);

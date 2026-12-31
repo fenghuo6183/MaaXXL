@@ -531,6 +531,8 @@ def quest_lobby_frame():
         avatar = src.convert("RGB")
     img.paste(avatar, (60, 60))
     img.paste(quest_template("lobby_quest.png"), (942, 535))
+    with Image.open(ROOT / "assets" / "login" / "lobby_market.png") as src:
+        img.paste(src.convert("RGB"), (118, 1458))
     return img
 
 def quest_daily_frame(chest, claimable_row):
@@ -755,6 +757,13 @@ def test(adb, appdata):
     shot = screenshot("ui-daily-ready.png")
     assert shot.width >= 900
     select_device(1)
+    click(NONE)
+    log_has("已清空任务勾选。")
+    click(CHECK_LOGIN)
+    log_has("已勾选“登录”。")
+    assert send(CHECK_LOGIN, BM_GETCHECK) == 1
+    for i in [CHECK_SORTIE, CHECK_SUMMON, CHECK_QUEST, CHECK_MARKET]:
+        assert send(i, BM_GETCHECK) == 0, i
     clear = adb.parent
     for name in ["update", "tapped", "title_tapped", "loginform", "unknown_tap",
                  "popup", "popup_prechecked", "popup_ticked", "popup_closed"]:
@@ -871,9 +880,9 @@ def test(adb, appdata):
     wait(lambda: read(LOG) == "", "log cleared for market options")
     click(CHECK_MARKET)
     assert read(PANEL_TITLE) == "任务设置 · 市集"
-    assert send(CHECK_MARKET, BM_GETCHECK) == 0
-    log_has("已取消勾选“市集”；运行任务已禁用。")
-    assert not enabled(LOGIN)
+    assert send(CHECK_MARKET, BM_GETCHECK) == 1
+    log_has("已勾选“市集”。")
+    assert enabled(LOGIN)
     assert "每日市集" in read(PANEL_DESC) and "FREE" in read(PANEL_DESC)
     detail = read(DETAIL_BODY)
     for needle in ["免费商品", "FREE", "默认全部不勾选", "每次购买只买 1 件", "钻石"]:
@@ -886,6 +895,10 @@ def test(adb, appdata):
         assert rects[i][0] >= rects[DETAIL_BODY][0] and rects[i][2] <= rects[DETAIL_BODY][2], (i, rects[i], rects[DETAIL_BODY])
         assert rects[i][1] >= rects[DETAIL_BODY][3], (i, rects[i], rects[DETAIL_BODY])
     screenshot("ui-daily-market.png")
+    click(CHECK_MARKET)
+    assert send(CHECK_MARKET, BM_GETCHECK) == 0
+    log_has("已取消勾选“市集”；其他已勾选任务仍会继续执行。")
+    assert enabled(LOGIN), "login remains runnable while market is unchecked"
     click(CHECK_MARKET)
     assert send(CHECK_MARKET, BM_GETCHECK) == 1
     log_has("已勾选“市集”。")
@@ -913,6 +926,12 @@ def test(adb, appdata):
     assert send(CHECK_MARKET, BM_GETCHECK) == 1 and enabled(LOGIN)
     check_visible_layout("daily-market-restored")
     passed("market options hide on the settings tab and return with the focused market panel")
+
+    # Queue runs every checked task, so deselect login before single-task market runs.
+    click(CHECK_LOGIN)
+    assert send(CHECK_LOGIN, BM_GETCHECK) == 0
+    log_has("已取消勾选“登录”；其他已勾选任务仍会继续执行。")
+    assert send(CHECK_MARKET, BM_GETCHECK) == 1 and enabled(LOGIN)
 
     market_files = ["market_active", "market_mode", "market_page", "market_mask0", "market_mask1",
                     "market_kind", "market_pending", "market_swipes", "market_taps", "market_swipes_log"]
@@ -982,12 +1001,10 @@ def test(adb, appdata):
     # 出击 task panel: four sortie modes, default activity, challenge disabled and story/side descriptions.
     click(CLEAR)
     wait(lambda: read(LOG) == "", "log cleared for sortie panel")
+    click(NONE)
+    log_has("已清空任务勾选。")
     click(CHECK_SORTIE)
     assert read(PANEL_TITLE) == "任务设置 · 出击"
-    assert send(CHECK_SORTIE, BM_GETCHECK) == 0
-    log_has("已取消勾选“出击”；运行任务已禁用。")
-    assert not enabled(LOGIN)
-    click(CHECK_SORTIE)
     assert send(CHECK_SORTIE, BM_GETCHECK) == 1
     log_has("已勾选“出击”。")
     assert enabled(LOGIN)
@@ -1062,9 +1079,9 @@ def test(adb, appdata):
     wait(lambda: read(LOG) == "", "log cleared for quest panel")
     click(CHECK_QUEST)
     assert read(PANEL_TITLE) == "任务设置 · 任务"
-    assert send(CHECK_QUEST, BM_GETCHECK) == 0
-    log_has("已取消勾选“任务”；运行任务已禁用。")
-    assert not enabled(LOGIN)
+    assert send(CHECK_QUEST, BM_GETCHECK) == 1
+    log_has("已勾选“任务”。")
+    assert enabled(LOGIN)
     desc = read(PANEL_DESC)
     for needle in ["进度 20 的绿色宝箱（20 体力）", "一键领取", "只领取进度 20 体力宝箱与“一键领取”"]:
         assert needle in desc, needle
@@ -1075,10 +1092,6 @@ def test(adb, appdata):
         assert not visible(i), (i, "credentials row hides for quest panel")
     check_visible_layout("daily-quest")
     screenshot("ui-daily-quest.png")
-    click(CHECK_QUEST)
-    assert send(CHECK_QUEST, BM_GETCHECK) == 1
-    log_has("已勾选“任务”。")
-    assert enabled(LOGIN)
     passed("quest panel: description, no options, layout, check toggle and run enablement")
 
     # 任务 run: enters from the lobby, claims the progress-20 chest first, then clicks one-key once.
@@ -1107,10 +1120,75 @@ def test(adb, appdata):
     screenshot("ui-quest-default.png")
     passed("quest run: claims progress-20 chest first, clicks one-key once, closes reward popups and returns to the lobby")
 
+    # 多任务队列：按 登录 → 任务 → 召唤 → 市集 → 出击 的顺序执行勾选任务。
+    click(NONE)
+    log_has("已清空任务勾选。")
+    for name in ["unknown_tap", "market_active", "market_mode", "market_page", "market_mask0", "market_mask1",
+                 "market_kind", "market_pending", "market_swipes", "market_taps", "market_swipes_log",
+                 "quest_active", "quest_state", "quest_popup", "quest_taps", "quest_returned"]:
+        (clear / name).unlink(missing_ok=True)
+    (clear / "title_tapped").touch()
+    (clear / "quest_active").touch()
+    click(CHECK_MARKET)
+    assert send(CHECK_MARKET, BM_GETCHECK) == 1
+    for i in MARKET_OPTIONS:
+        if send(i, BM_GETCHECK) == 1:
+            click(i)
+            assert send(i, BM_GETCHECK) == 0, i
+    click(CHECK_QUEST)
+    assert send(CHECK_QUEST, BM_GETCHECK) == 1
+    assert read(PANEL_TITLE) == "任务设置 · 任务"
+    click(CLEAR)
+    wait(lambda: read(LOG) == "", "log cleared for queue order run")
+    click(LOGIN)
+    log_has("任务队列开始：共 2 项，依次执行 任务 → 市集；任一任务失败将停止后续任务。")
+    log_has("任务流程完成：已领取进度 20 体力宝箱（20 体力）；一键领取已点击并识别到奖励弹层。", 30)
+    log_has("市集流程完成：领取免费商品 1 件，购买付费铃铛 0 件，跳过 0 项。", 40)
+    queue_log = read(LOG)
+    assert queue_log.index("任务流程完成") < queue_log.index("市集流程完成")
+    wait(lambda: enabled(LOGIN) and enabled(REFRESH), "queue order idle", 15)
+    assert (clear / "quest_taps").read_text().splitlines() == ["976 590", "353 495", "540 1824", "540 1816", "540 1824", "62 1818"]
+    assert (clear / "market_taps").read_text().splitlines() == ["126 782", "689 1214", "540 1824", "56 1818"], (clear / "market_taps").read_text()
+    assert (clear / "market_swipes_log").read_text().splitlines() == ["540 1500 540 960 400"] * 3
+    assert not (clear / "unknown_tap").exists()
+    assert "任务队列已停止" not in queue_log and "取消队列" not in queue_log
+    screenshot("ui-queue-order.png")
+    passed("multi-task queue runs checked quest then market in order regardless of focus")
+
+    # 队列失败即停：登录失败后不再执行后续市集。
+    click(NONE)
+    log_has("已清空任务勾选。")
+    for name in ["unknown_tap", "market_active", "market_mode", "market_page", "market_mask0", "market_mask1",
+                 "market_kind", "market_pending", "market_swipes", "market_taps", "market_swipes_log",
+                 "quest_active", "quest_state", "quest_popup", "quest_taps", "quest_returned",
+                 "tapped", "popup", "popup_prechecked", "popup_ticked", "popup_closed"]:
+        (clear / name).unlink(missing_ok=True)
+    (clear / "title_tapped").touch()
+    (clear / "loginform").touch()
+    click(CHECK_MARKET)
+    assert send(CHECK_MARKET, BM_GETCHECK) == 1
+    click(CHECK_LOGIN)
+    assert send(CHECK_LOGIN, BM_GETCHECK) == 1
+    assert read(PANEL_TITLE) == "任务设置 · 登录"
+    click(CLEAR)
+    wait(lambda: read(LOG) == "", "log cleared for queue failure run")
+    click(LOGIN)
+    log_has("任务队列开始：共 2 项，依次执行 登录 → 市集；任一任务失败将停止后续任务。")
+    log_has("失败：检测到「平台会员登录」表单：登录流程已报错并暂停，不会自动登录或通过验证。请先在模拟器中手动登录后重试。", 15)
+    log_has("任务队列已停止，未执行：市集。", 5)
+    wait(lambda: enabled(LOGIN) and enabled(REFRESH), "queue failure idle", 10)
+    failure_log = read(LOG)
+    assert "运行任务“市集”" not in failure_log and "市集流程完成" not in failure_log
+    for name in ["market_active", "market_taps", "market_swipes_log", "unknown_tap"]:
+        assert not (clear / name).exists(), name
+    (clear / "loginform").unlink()
+    passed("multi-task queue stops immediately after a failure and skips remaining checked tasks")
+
     # Restore the initial login focus before the remaining shared panel checks.
     for i in MARKET_OPTIONS:
-        click(i)
-        assert send(i, BM_GETCHECK) == 0, i
+        if send(i, BM_GETCHECK) == 1:
+            click(i)
+            assert send(i, BM_GETCHECK) == 0, i
     click(NONE)
     log_has("已清空任务勾选。")
     assert send(CHECK_LOGIN, BM_GETCHECK) == 0 and send(CHECK_MARKET, BM_GETCHECK) == 0
