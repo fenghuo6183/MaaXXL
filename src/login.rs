@@ -109,7 +109,12 @@ fn templates() -> Result<&'static Templates, String> {
 
 /// Compare a template crop (sampled onto its canvas area) with the matching
 /// relative area of the candidate frame. Returns RGB root-mean-square error.
-fn match_rms(image: &Frame, template: &Frame, area: [u32; 4], canvas: (u32, u32)) -> f64 {
+pub(crate) fn match_rms(
+    image: &Frame,
+    template: &Frame,
+    area: [u32; 4],
+    canvas: (u32, u32),
+) -> f64 {
     let [ax, ay, aw, ah] = area;
     if template.width != aw || template.height != ah || image.width == 0 || image.height == 0 {
         return f64::INFINITY;
