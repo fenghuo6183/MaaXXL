@@ -5,9 +5,9 @@
 <title>MaaXXL — 松岚 Pine Mist — 风格板</title>
 <style>
 * { box-sizing: border-box; margin: 0; padding: 0; }
-html, body { width: 1200px; height: 1360px; overflow: hidden; }
+html, body { width: 1200px; height: 1720px; overflow: hidden; }
 body { font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif; background: #F2F5F2; color: #131C17; font-size: 13px; line-height: 1.6; -webkit-font-smoothing: antialiased; }
-.board { width: 1200px; height: 1360px; padding: 30px 36px 24px; display: flex; flex-direction: column; gap: 14px; }
+.board { width: 1200px; height: 1720px; padding: 30px 36px 24px; display: flex; flex-direction: column; gap: 14px; }
 .top { display: flex; align-items: flex-end; justify-content: space-between; }
 .brandline { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
 .mark { width: 26px; height: 26px; border-radius: 8px; background: #0E6B4C; display: grid; place-items: center; }
@@ -90,6 +90,24 @@ h1 span { color: #0E6B4C; font-weight: 500; margin-left: 10px; font-size: 19px; 
 .note { font-size: 11.5px; color: #637269; line-height: 1.7; }
 .foot { display: flex; justify-content: space-between; align-items: center; font-size: 10.5px; color: #5E6D65; margin-top: auto; }
 .foot b { color: #46554D; font-weight: 500; }
+.sb-tabs { display: flex; align-items: center; gap: 2px; }
+.sb-tab { position: relative; height: 34px; padding: 0 12px; display: inline-flex; align-items: center; border-radius: 8px; font-size: 13.5px; font-weight: 500; color: #5E6D65; }
+.sb-tab.on { color: #131C17; font-weight: 600; }
+.sb-tab.on::after { content: ""; position: absolute; left: 12px; right: 12px; bottom: 2px; height: 2.5px; border-radius: 2px; background: #0E6B4C; }
+.sb-task { position: relative; height: 42px; display: flex; align-items: center; gap: 9px; padding: 0 5px 0 11px; border-radius: 9px; border: 1px solid transparent; font-size: 13px; font-weight: 500; color: #17201B; }
+.sb-task.on { background: #EAF4EF; border-color: #C7E0D4; }
+.sb-task.on::after { content: ""; position: absolute; left: 4px; top: 9px; bottom: 9px; width: 3px; border-radius: 2px; background: #0E6B4C; }
+.sb-task .acts { margin-left: auto; display: flex; align-items: center; gap: 4px; }
+.sb-task .cb { flex: 0 0 18px; width: 18px; height: 18px; border-radius: 6px; }
+.sb-task .ico { width: 18px; height: 18px; color: #5E6E66; }
+.sb-task.on .ico { color: #0E6B4C; }
+.sb-ico { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; color: #5E6E66; }
+.sb-ico.on { color: #0E6B4C; background: #E4F1EA; }
+.sb-drag { height: 28px; padding: 0 8px; border-radius: 8px; border: 1px solid #D7DFD9; background: #FFFFFF; color: #46554D; font-size: 11.5px; font-weight: 500; display: inline-flex; align-items: center; gap: 4px; }
+.sb-drag.on { border-color: transparent; background: #E8F3EE; color: #0E6B4C; }
+.sb-dash { border: none; border-top: 1px dashed #C9D5CE; margin: 6px 2px; }
+.sb-add { height: 30px; border-radius: 9px; border: 1px dashed #B9CFC4; color: #0E6B4C; font-size: 12.5px; font-weight: 500; display: flex; align-items: center; justify-content: center; gap: 6px; }
+.sb-mitem { height: 34px; border-radius: 8px; border: 1px solid #E7EDE9; display: flex; align-items: center; justify-content: space-between; padding: 0 9px; font-size: 12.5px; color: #5E6D65; margin-top: 6px; }
 </style>
 </head>
 <body>
@@ -100,7 +118,7 @@ h1 span { color: #0E6B4C; font-weight: 500; margin-left: 10px; font-size: 19px; 
       <h1>松岚<span>Pine Mist</span></h1>
       <div class="note" style="margin-top:6px; font-size:12px; color:#52625A;">瓷雾底、松墨绿与一条安静的仪表刻度：冷静、可信、精确的桌面操作台。</div>
     </div>
-    <div class="top-meta">MaaXXL 视觉语言规范 v1.0<br>2026-12-31 · 逻辑坐标 1200×800 · 最小 1040×640<br>Win32 / GDI+ / Per-Monitor V2 DPI</div>
+    <div class="top-meta">MaaXXL 视觉语言规范 v1.1<br>2027-01-01 · 逻辑坐标 1200×800 · 最小 1040×640<br>Win32 / GDI+ / Per-Monitor V2 DPI</div>
   </div>
 
   <div class="card">
@@ -136,14 +154,14 @@ h1 span { color: #0E6B4C; font-weight: 500; margin-left: 10px; font-size: 19px; 
     <div class="card" style="flex: 0.88; min-width: 0;">
       <h2>空间与圆角<em>4 点栅格；阴影统一为无，层级靠留白、细线与浅色块</em></h2>
       <div class="spacing-line"><span class="sl">4</span><div class="sb" style="width:4px"></div><span class="sl">8</span><div class="sb" style="width:8px"></div><span class="sl">12</span><div class="sb" style="width:12px"></div><span class="sl">16</span><div class="sb" style="width:16px"></div><span class="sl">20</span><div class="sb" style="width:20px"></div><span class="sl">24</span><div class="sb" style="width:24px"></div></div>
-      <div class="note">页边 16 · 栏距 16 · 面板内边距 20 · 面板标题区 16/12 · 控件间距 8–10 · 控件高 36 · 主按钮 42 · 任务行 50 · 设备行 42</div>
+      <div class="note">页边 16 · 栏距 16 · 面板内边距 20 · 面板标题区 16/12 · 控件间距 8–10 · 控件高 36 · 主按钮 42 · 任务行 42 · 设备行 42 · 标签页 34</div>
       <div class="hr"></div>
       <div class="note" style="margin-bottom:6px; color:#46554D; font-weight:500;">圆角</div>
       <div class="radii">
         <div class="rad" style="border-radius:16px"><b>16</b><span>面板</span></div>
         <div class="rad" style="border-radius:12px"><b>12</b><span>内嵌区</span></div>
-        <div class="rad" style="border-radius:10px"><b>10</b><span>任务行/主按钮</span></div>
-        <div class="rad" style="border-radius:9px"><b>9</b><span>输入/按钮</span></div>
+        <div class="rad" style="border-radius:10px"><b>10</b><span>主按钮/完成后块</span></div>
+        <div class="rad" style="border-radius:9px"><b>9</b><span>输入/按钮/任务行</span></div>
         <div class="rad" style="border-radius:6px"><b>6</b><span>复选/状态签</span></div>
       </div>
       <div class="hr"></div>
@@ -169,12 +187,12 @@ h1 span { color: #0E6B4C; font-weight: 500; margin-left: 10px; font-size: 19px; 
           <div class="input focus">127.0.0.1:15556</div>
         </div>
         <div>
-          <span class="flabel">任务行（选中 / 禁用）</span>
-          <div class="demo-task" style="margin-bottom: 8px;"><span class="cb on" style="width:18px;height:18px;border-radius:6px;background:#0E6B4C;border:1.5px solid #0E6B4C;display:grid;place-items:center;"><svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="#FFFFFF" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2.2 6.3 4.9 9l4.9-5.6"/></svg></span><span>登录</span><span class="st">已接入</span></div>
-          <div style="display:flex; align-items:center; gap:9px; height:40px; padding:0 9px; border-radius:9px; color:#5E6D65;"><span class="cb off"></span><span style="font-size:13px;">公会</span><span style="margin-left:auto; font-size:11px; color:#5E6D65;">待开发</span></div>
+          <span class="flabel">顶部标签（高 34，独立于 60px 顶栏）</span>
+          <div class="sb-tabs" style="margin-bottom: 10px;"><span class="sb-tab on">日常</span><span class="sb-tab">设置</span></div>
+          <div class="note">标签高 34px、圆角 8px、字号 13.5px；激活态 600 字重 + 底部 2.5px 松墨指示条，不再通栏拉伸到与标题同高。</div>
         </div>
       </div>
-      <div class="caption">主按钮 42px 高、10px 圆角、内边距 24/19；常规按钮 36px 高、9px 圆角；小号按钮 28–32px。禁用主按钮退为 #E7EFEA 底与 #9FB2A8 字，不保留实心绿。按下主按钮 #094A34。</div>
+      <div class="caption">主按钮 42px 高、10px 圆角、内边距 24/19；常规按钮 36px 高、9px 圆角；小号按钮 28–32px。禁用主按钮退为 #E7EFEA 底与 #9FB2A8 字，不保留实心绿。按下主按钮 #094A34。任务行 42px 高、9px 圆角，行间 1px 虚线 #C9D5CE。</div>
     </div>
     <div class="card" style="flex: 0.75; min-width: 0;">
       <h2>复选与状态<em>自绘复选框 18×18 / 6px 圆角；状态签 6px 圆角浅底</em></h2>
@@ -197,12 +215,39 @@ h1 span { color: #0E6B4C; font-weight: 500; margin-left: 10px; font-size: 19px; 
   </div>
 
   <div class="card">
-    <h2>设计签名<em>两处可辨认的细节，其余保持安静守纪</em></h2>
+    <h2>任务行：齿轮、拖动与添加<em>行尾不再出现「已接入 / 待开发」文字；状态只保留在设置卡头部与添加菜单</em></h2>
+    <div style="display:grid; grid-template-columns: 1.1fr 1.1fr 0.8fr; gap: 20px;">
+      <div>
+        <span class="flabel">普通态 · 行尾 = 齿轮 + 「拖动」按钮</span>
+        <div class="sb-task on"><span class="cb on" style="background:#0E6B4C;border:1.5px solid #0E6B4C;"><svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="#FFFFFF" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2.2 6.3 4.9 9l4.9-5.6"/></svg></span><span class="ico"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4h4a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 15 16h-4"/><path d="M3 10h9.5M9.5 6.5 13 10l-3.5 3.5"/></svg></span><span>登录</span><span class="acts"><span class="sb-ico"><svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="5.4"/><circle cx="10" cy="10" r="2.2"/><path d="M10 2.4v2.2M10 15.4v2.2M2.4 10h2.2M15.4 10h2.2M4.63 4.63l1.56 1.56M13.81 13.81l1.56 1.56M15.37 4.63l-1.56 1.56M6.19 13.81l-1.56 1.56"/></svg></span><span class="sb-drag"><svg viewBox="0 0 20 20" width="12" height="12" fill="currentColor"><circle cx="7.6" cy="5" r="1.25"/><circle cx="12.4" cy="5" r="1.25"/><circle cx="7.6" cy="10" r="1.25"/><circle cx="12.4" cy="10" r="1.25"/><circle cx="7.6" cy="15" r="1.25"/><circle cx="12.4" cy="15" r="1.25"/></svg>拖动</span></span></div>
+        <div class="sb-dash"></div>
+        <div class="sb-task"><span class="cb" style="background:#FFFFFF;"></span><span class="ico"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="5.5"/><path d="M10 2v5M10 13v5M2 10h5M13 10h5"/></svg></span><span>出击</span><span class="acts"><span class="sb-ico"><svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="5.4"/><circle cx="10" cy="10" r="2.2"/><path d="M10 2.4v2.2M10 15.4v2.2M2.4 10h2.2M15.4 10h2.2M4.63 4.63l1.56 1.56M13.81 13.81l1.56 1.56M15.37 4.63l-1.56 1.56M6.19 13.81l-1.56 1.56"/></svg></span><span class="sb-drag"><svg viewBox="0 0 20 20" width="12" height="12" fill="currentColor"><circle cx="7.6" cy="5" r="1.25"/><circle cx="12.4" cy="5" r="1.25"/><circle cx="7.6" cy="10" r="1.25"/><circle cx="12.4" cy="10" r="1.25"/><circle cx="7.6" cy="15" r="1.25"/><circle cx="12.4" cy="15" r="1.25"/></svg>拖动</span></span></div>
+        <div class="note" style="margin-top:8px;">齿轮 28×28（打开该任务的设置，并在下方显示设置卡）；「拖动」为 28px 高描边小按钮，含六点拖动图标；行间 1px 虚线 #C9D5CE。</div>
+      </div>
+      <div>
+        <span class="flabel">拖动排序态 · 点「拖动」之后</span>
+        <div class="sb-task on"><span class="cb on" style="background:#0E6B4C;border:1.5px solid #0E6B4C;"><svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="#FFFFFF" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2.2 6.3 4.9 9l4.9-5.6"/></svg></span><span class="ico"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4h4a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 15 16h-4"/><path d="M3 10h9.5M9.5 6.5 13 10l-3.5 3.5"/></svg></span><span>登录</span><span class="acts"><span class="sb-ico on"><svg viewBox="0 0 20 20" width="17" height="17" fill="currentColor"><circle cx="7.6" cy="5" r="1.25"/><circle cx="12.4" cy="5" r="1.25"/><circle cx="7.6" cy="10" r="1.25"/><circle cx="12.4" cy="10" r="1.25"/><circle cx="7.6" cy="15" r="1.25"/><circle cx="12.4" cy="15" r="1.25"/></svg></span><span class="sb-drag on"><svg viewBox="0 0 20 20" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 10.3 3.6 3.6 7.4-7.6"/></svg>完成</span></span></div>
+        <div class="sb-dash" style="border-top: 2px solid #0E6B4C; opacity: .55; margin: 8px 0;"></div>
+        <div class="sb-task"><span class="cb" style="background:#FFFFFF;"></span><span class="ico"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="5.5"/><path d="M10 2v5M10 13v5M2 10h5M13 10h5"/></svg></span><span>出击</span><span class="acts"><span class="sb-ico on"><svg viewBox="0 0 20 20" width="17" height="17" fill="currentColor"><circle cx="7.6" cy="5" r="1.25"/><circle cx="12.4" cy="5" r="1.25"/><circle cx="7.6" cy="10" r="1.25"/><circle cx="12.4" cy="10" r="1.25"/><circle cx="7.6" cy="15" r="1.25"/><circle cx="12.4" cy="15" r="1.25"/></svg></span><span class="sb-drag on"><svg viewBox="0 0 20 20" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 10.3 3.6 3.6 7.4-7.6"/></svg>完成</span></span></div>
+        <div class="note" style="margin-top:8px;">点「拖动」进入排序态：齿轮变为六点拖动柄（浅松雾方底），「拖动」变为「完成」；拖动时在落点显示 2px 松墨插入线，松手落位，再点「完成」退出。</div>
+      </div>
+      <div>
+        <span class="flabel">添加任务 · 底部虚线行与选择菜单</span>
+        <div class="sb-add" style="margin-bottom:8px;"><svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M10 4.5v11M4.5 10h11"/></svg>添加任务</div>
+        <div class="sb-mitem"><span>公会</span><span class="chip neutral" style="height:18px; font-size:10.5px; padding:0 6px;">待开发</span></div>
+        <div class="sb-mitem"><span>培欲</span><span class="chip neutral" style="height:18px; font-size:10.5px; padding:0 6px;">待开发</span></div>
+        <div class="note" style="margin-top:8px;">「＋ 添加任务」为 30px 高、9px 圆角虚线行；点击向上弹出选择菜单（12px 圆角、1px 描边）。已实现但未加入的任务可点选添加，待开发任务禁用并保留「待开发」标签。</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>设计签名<em>三处可辨认的细节，其余保持安静守纪</em></h2>
     <div class="sign-grid">
       <div class="sign-item">
         <div class="sign-title">左侧状态轨<span>选中任务行</span></div>
-        <div class="demo-task"><span class="cb on" style="width:18px;height:18px;border-radius:6px;background:#0E6B4C;border:1.5px solid #0E6B4C;display:grid;place-items:center;"><svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="#FFFFFF" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2.2 6.3 4.9 9l4.9-5.6"/></svg></span><span>出击</span><span class="st">已接入</span></div>
-        <div class="note" style="margin-top:8px;">8px 圆角底 + 1px 松绿描边 + 左侧 3×26px 松墨竖轨，一眼锁定当前查看的任务。</div>
+        <div class="sb-task on"><span class="cb on" style="background:#0E6B4C;border:1.5px solid #0E6B4C;"><svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="#FFFFFF" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2.2 6.3 4.9 9l4.9-5.6"/></svg></span><span class="ico"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="5.5"/><path d="M10 2v5M10 13v5M2 10h5M13 10h5"/></svg></span><span>出击</span><span class="acts"><span class="sb-ico"><svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="5.4"/><circle cx="10" cy="10" r="2.2"/><path d="M10 2.4v2.2M10 15.4v2.2M2.4 10h2.2M15.4 10h2.2M4.63 4.63l1.56 1.56M13.81 13.81l1.56 1.56M15.37 4.63l-1.56 1.56M6.19 13.81l-1.56 1.56"/></svg></span><span class="sb-drag"><svg viewBox="0 0 20 20" width="12" height="12" fill="currentColor"><circle cx="7.6" cy="5" r="1.25"/><circle cx="12.4" cy="5" r="1.25"/><circle cx="7.6" cy="10" r="1.25"/><circle cx="12.4" cy="10" r="1.25"/><circle cx="7.6" cy="15" r="1.25"/><circle cx="12.4" cy="15" r="1.25"/></svg>拖动</span></span></div>
+        <div class="note" style="margin-top:8px;">浅松雾底 + 1px 松绿描边 + 左侧 3×24px 松墨竖轨（行高 42），一眼锁定当前查看的任务。</div>
       </div>
       <div class="sign-item">
         <div class="sign-title">日志刻度栏<span>62px 右对齐时间 + 1px 分隔线</span></div>
