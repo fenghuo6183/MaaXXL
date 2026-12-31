@@ -1,8 +1,10 @@
 //! Sortie (出击) automated flow for XXL on an explicitly selected local emulator.
 //!
-//! The 活动 branch (出击 → 活动 → the bottom activity ticket → 出发, finds the 出包-4 level card
-//! in the level list, scrolling to both ends when it is not on the current screen), opens its
-//! preparation page, uses 速通 once, returns to the lobby and tops the energy
+//! The 活动 branch (出击 → 活动 → the bottom activity ticket → 出发) opens the event level
+//! list. When the second page is unlocked it switches to that page and finds 魔法-7;
+//! otherwise it stays on the first page and finds 出包-4. Either target is searched by
+//! scrolling to both ends before reporting it missing. Then it opens the preparation page,
+//! uses 速通 once, returns to the lobby and tops the energy
 //! back up to full (items first, then diamonds). Every click position is
 //! derived from a template match first; a failed match stops with an error.
 //! 主线 (困难速通) and 支线 (观光工坊素材关) live in `crate::story`.
@@ -46,7 +48,7 @@ impl SortieMode {
 
 pub fn unsupported_reason(mode: SortieMode) -> String {
     format!(
-        "出击模式「{}」尚未接入：当前支持「主线」（普通三星关卡速通刷取升级材料、困难三星关卡速通刷取角色碎片与突破材料等，可指定章节与关卡）、「支线」（观光工坊果冻工坊 LV1 升级材料）与「活动」（出包-4 速通）；「挑战」中的其他入口仍在开发。",
+        "出击模式「{}」尚未接入：当前支持「主线」（普通三星关卡速通刷取升级材料、困难三星关卡速通刷取角色碎片与突破材料等，可指定章节与关卡）、「支线」（观光工坊果冻工坊 LV1 升级材料）与「活动」（第 2 页解锁时打魔法-7，否则打第 1 页出包-4，均为速通）；「挑战」中的其他入口仍在开发。",
         mode.label()
     )
 }
@@ -136,15 +138,17 @@ pub enum SortieMethod {
     Battle,
 }
 
-// Template areas measured on real 1080x1920 screenshots of v1.8.3.
-const LOBBY_AVATAR_AREA: [u32; 4] = [60, 60, 350, 160];
+// Template areas measured on real 1080x1920 screenshots of supported builds.
+const LOBBY_SORTIE_AREA: [u32; 4] = [472, 1681, 170, 82];
 const SORTIE_MENU_AREA: [u32; 4] = [70, 1260, 480, 310];
 const EVENT_LIST_AREA: [u32; 4] = [320, 300, 440, 300];
 const EVENT_LOBBY_AREA: [u32; 4] = [740, 1215, 140, 80];
 const EVENT_HEADER_AREA: [u32; 4] = [280, 80, 520, 80];
 const PREPARE_SWEEP_AREA: [u32; 4] = [275, 1785, 275, 65];
 const SWEEP_TITLE_AREA: [u32; 4] = [470, 570, 150, 85];
-const SWEEP_CONFIRM_AREA: [u32; 4] = [580, 1160, 220, 75];
+/// Right 150 px of the 确定 button. The left side can carry an event discount badge
+/// (e.g. "100%") in some events/versions, which must not hide the button.
+const SWEEP_CONFIRM_AREA: [u32; 4] = [650, 1160, 150, 75];
 const SWEEP_DONE_AREA: [u32; 4] = [425, 1425, 230, 80];
 const ENERGY_ITEM_TITLE_AREA: [u32; 4] = [430, 430, 250, 80];
 const ENERGY_ITEM_CONFIRM_AREA: [u32; 4] = [570, 1285, 240, 75];
@@ -161,6 +165,19 @@ const ROW_SCAN_MIN_Y: u32 = 200;
 const ROW_SCAN_MAX_Y: u32 = 1780;
 const ROW_SCAN_STEP: u32 = 4;
 const ROW_SCAN_CANDIDATES: usize = 8;
+/// Sub-regions (relative to the 460x95 row template) that isolate the level name and its
+/// trailing digits. Verifying them rejects near-identical neighbours such as 出包-3 or
+/// 魔法-5/6 even when the full-row RMS is below ROW_MAX_RMS.
+const ROW_TEXT_RECT: [u32; 4] = [150, 0, 180, 95];
+const ROW_DIGIT_RECT: [u32; 4] = [255, 0, 50, 95];
+const ROW_TEXT_MAX_RMS: f64 = 16.0;
+const ROW_DIGIT_MAX_RMS: f64 = 20.0;
+
+/// White page-arrow pixels in the left/right strips of the level list (1080x1920 canvas).
+/// Real screenshots measure ~2440-2493 white pixels on the visible side and 0 on the other.
+const ARROW_LEFT_AREA: [u32; 4] = [0, 880, 130, 110];
+const ARROW_RIGHT_AREA: [u32; 4] = [950, 880, 130, 110];
+const ARROW_MIN_WHITE_PIXELS: u64 = 800;
 
 // Tap positions in canvas coordinates, verified on the real device.
 const LOBBY_SORTIE_POINT: (u32, u32) = (540, 1720);
@@ -225,12 +242,13 @@ enum EnergyDialog {
 }
 
 struct Templates {
-    lobby_avatar: Frame,
+    lobby_sortie: Frame,
     sortie_menu: Frame,
     event_list: Frame,
     event_lobby: Frame,
     event_level_header: Frame,
     event_level_row: Frame,
+    event_level_row_magic7: Frame,
     prepare_sweep: Frame,
     sweep_title: Frame,
     sweep_confirm: Frame,
@@ -246,8 +264,8 @@ fn templates() -> Result<&'static Templates, String> {
     TEMPLATES
         .get_or_init(|| {
             Ok(Templates {
-                lobby_avatar: decode(include_bytes!("../assets/sortie/lobby_avatar.png"))
-                    .map_err(|e| format!("大厅头像模板损坏：{e}"))?,
+                lobby_sortie: decode(include_bytes!("../assets/sortie/lobby_sortie.png"))
+                    .map_err(|e| format!("大厅出击按钮模板损坏：{e}"))?,
                 sortie_menu: decode(include_bytes!("../assets/sortie/sortie_menu.png"))
                     .map_err(|e| format!("出击菜单模板损坏：{e}"))?,
                 event_list: decode(include_bytes!("../assets/sortie/event_list.png"))
@@ -260,6 +278,10 @@ fn templates() -> Result<&'static Templates, String> {
                 .map_err(|e| format!("活动关卡页顶栏模板损坏：{e}"))?,
                 event_level_row: decode(include_bytes!("../assets/sortie/event_level_row.png"))
                     .map_err(|e| format!("活动关卡行模板损坏：{e}"))?,
+                event_level_row_magic7: decode(include_bytes!(
+                    "../assets/sortie/event_level_row_magic7.png"
+                ))
+                .map_err(|e| format!("魔法-7 关卡行模板损坏：{e}"))?,
                 prepare_sweep: decode(include_bytes!("../assets/sortie/prepare_sweep.png"))
                     .map_err(|e| format!("准备页速通模板损坏：{e}"))?,
                 sweep_title: decode(include_bytes!("../assets/sortie/sweep_dialog_title.png"))
@@ -291,7 +313,7 @@ fn area_matches(image: &Frame, template: &Frame, area: [u32; 4], max_rms: f64) -
 }
 
 fn is_lobby(tpl: &Templates, frame: &Frame) -> bool {
-    area_matches(frame, &tpl.lobby_avatar, LOBBY_AVATAR_AREA, PAGE_MAX_RMS)
+    area_matches(frame, &tpl.lobby_sortie, LOBBY_SORTIE_AREA, PAGE_MAX_RMS)
 }
 
 fn is_sortie_menu(tpl: &Templates, frame: &Frame) -> bool {
@@ -390,13 +412,8 @@ pub(crate) fn energy_full(frame: &Frame) -> bool {
     yellow >= ENERGY_FULL_MIN_PIXELS
 }
 
-fn row_area(tpl: &Templates, y: u32) -> [u32; 4] {
-    [
-        ROW_SCAN_X,
-        y,
-        tpl.event_level_row.width,
-        tpl.event_level_row.height,
-    ]
+fn row_area(template: &Frame, y: u32) -> [u32; 4] {
+    [ROW_SCAN_X, y, template.width, template.height]
 }
 
 /// Coarse RGB RMS used to shortlist vertical positions of the level row.
@@ -432,10 +449,50 @@ fn coarse_rms(image: &Frame, template: &Frame, area: [u32; 4]) -> f64 {
     }
 }
 
-/// Scan the whole frame vertically for the complete 出包-4 row. Returns the
-/// canvas y of the row's top edge, or None when no complete row is visible.
-fn find_event_row(tpl: &Templates, image: &Frame) -> Option<u32> {
-    let row = &tpl.event_level_row;
+/// RGB RMS of a template sub-rectangle placed at `origin` on the canvas.
+fn row_subrect_rms(image: &Frame, template: &Frame, origin: (u32, u32), rect: [u32; 4]) -> f64 {
+    let [rx, ry, rw, rh] = rect;
+    if image.width == 0
+        || image.height == 0
+        || rx + rw > template.width
+        || ry + rh > template.height
+    {
+        return f64::INFINITY;
+    }
+    let img_w = image.width as f64;
+    let img_h = image.height as f64;
+    let can_w = CANVAS.0 as f64;
+    let can_h = CANVAS.1 as f64;
+    let tpl_w = template.width as usize;
+    let mut total = 0.0_f64;
+    let mut compared = 0_u64;
+    for dy in 0..rh {
+        let cy = (origin.1 + ry + dy) as f64;
+        let y = (((cy + 0.5) / can_h) * img_h).floor() as i64;
+        let y = y.clamp(0, image.height as i64 - 1) as usize;
+        for dx in 0..rw {
+            let cx = (origin.0 + rx + dx) as f64;
+            let x = (((cx + 0.5) / can_w) * img_w).floor() as i64;
+            let x = x.clamp(0, image.width as i64 - 1) as usize;
+            let i = (y * image.width as usize + x) * 4;
+            let t = (((ry + dy) as usize) * tpl_w + (rx + dx) as usize) * 4;
+            for k in 0..3 {
+                let d = image.bgra[i + k] as f64 - template.bgra[t + k] as f64;
+                total += d * d;
+                compared += 1;
+            }
+        }
+    }
+    if compared == 0 {
+        f64::INFINITY
+    } else {
+        (total / compared as f64).sqrt()
+    }
+}
+
+/// Scan the whole frame vertically for a complete level row matching `row`. Returns the
+/// canvas y of the row's top edge, or None when no complete verified row is visible.
+fn find_event_row_with(row: &Frame, image: &Frame) -> Option<u32> {
     let mut coarse: Vec<(f64, u32)> = Vec::new();
     let mut y = ROW_SCAN_MIN_Y;
     while y <= ROW_SCAN_MAX_Y {
@@ -454,18 +511,87 @@ fn find_event_row(tpl: &Templates, image: &Frame) -> Option<u32> {
         let lo = center.saturating_sub(ROW_SCAN_STEP).max(ROW_SCAN_MIN_Y);
         let hi = (center + ROW_SCAN_STEP).min(ROW_SCAN_MAX_Y);
         for yy in lo..=hi {
-            let score = match_rms(image, row, row_area(tpl, yy), CANVAS);
+            let score = match_rms(image, row, row_area(row, yy), CANVAS);
             if score < best {
                 best = score;
                 found = Some(yy);
             }
         }
     }
-    if best <= ROW_MAX_RMS {
-        found
-    } else {
-        None
+    if best > ROW_MAX_RMS {
+        return None;
     }
+    let y = found?;
+    let origin = (ROW_SCAN_X, y);
+    if row_subrect_rms(image, row, origin, ROW_TEXT_RECT) > ROW_TEXT_MAX_RMS
+        || row_subrect_rms(image, row, origin, ROW_DIGIT_RECT) > ROW_DIGIT_MAX_RMS
+    {
+        return None;
+    }
+    Some(y)
+}
+
+/// Scan for the complete 出包-4 row on page 1.
+fn find_event_row(tpl: &Templates, image: &Frame) -> Option<u32> {
+    find_event_row_with(&tpl.event_level_row, image)
+}
+
+/// Scan for the complete 魔法-7 row on the unlocked page 2.
+fn find_magic7_row(tpl: &Templates, image: &Frame) -> Option<u32> {
+    find_event_row_with(&tpl.event_level_row_magic7, image)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SideArrow {
+    Left,
+    Right,
+}
+
+impl SideArrow {
+    fn area(self) -> [u32; 4] {
+        match self {
+            SideArrow::Left => ARROW_LEFT_AREA,
+            SideArrow::Right => ARROW_RIGHT_AREA,
+        }
+    }
+}
+
+/// Locate a visible white page arrow by counting its bright, unsaturated pixels and
+/// returning the centre of their bounding box. Hidden arrows have zero white pixels.
+fn arrow_center(frame: &Frame, arrow: SideArrow) -> Option<(u32, u32)> {
+    if frame.width == 0 || frame.height == 0 {
+        return None;
+    }
+    let [ax, ay, aw, ah] = arrow.area();
+    let mut count = 0_u64;
+    let mut min_x = u32::MAX;
+    let mut max_x = 0_u32;
+    let mut min_y = u32::MAX;
+    let mut max_y = 0_u32;
+    for dy in 0..ah {
+        for dx in 0..aw {
+            let cx = ax + dx;
+            let cy = ay + dy;
+            let (x, y) = map_point(frame, cx, cy);
+            let i = ((y as usize) * frame.width as usize + x as usize) * 4;
+            let b = frame.bgra[i] as i32;
+            let g = frame.bgra[i + 1] as i32;
+            let r = frame.bgra[i + 2] as i32;
+            let min = r.min(g).min(b);
+            let max = r.max(g).max(b);
+            if min > 200 && max - min < 45 {
+                count += 1;
+                min_x = min_x.min(cx);
+                max_x = max_x.max(cx);
+                min_y = min_y.min(cy);
+                max_y = max_y.max(cy);
+            }
+        }
+    }
+    if count < ARROW_MIN_WHITE_PIXELS || min_x == u32::MAX {
+        return None;
+    }
+    Some(((min_x + max_x) / 2, (min_y + max_y) / 2))
 }
 
 /// Whether the event level list content moved between two frames. The comparison
@@ -772,7 +898,7 @@ pub fn sortie<T: Transport>(
         is_event_level(tpl, f)
     })?;
 
-    let y = find_event_level_row(adb, device, tpl, deadline, &mut frame)?;
+    let y = find_event_target_row(adb, device, tpl, deadline, &mut frame)?;
     tap_canvas(adb, device, &frame, (ROW_TAP_X, y + ROW_TAP_DY))?;
 
     // 准备页 → 速通弹窗 → 确定 → 速通结果 → 完成 → 回到准备页 → 回大厅
@@ -820,11 +946,37 @@ pub fn sortie<T: Transport>(
     })
 }
 
-/// Find the 出包-4 row in the activity level list. Wait for the list to settle
-/// after opening or swiping, search the full frame, and if the row is absent
-/// scroll in one direction to the end, then reverse to the other end. Only
-/// report the row missing once both ends have been confirmed.
-fn find_event_level_row<T: Transport>(
+/// Which level row the activity branch should hunt for once the page state is known.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EventTarget {
+    Magic7,
+    Chubao4,
+}
+
+impl EventTarget {
+    fn level_name(self) -> &'static str {
+        match self {
+            EventTarget::Magic7 => "魔法-7",
+            EventTarget::Chubao4 => "出包-4",
+        }
+    }
+
+    fn page_name(self) -> &'static str {
+        match self {
+            EventTarget::Magic7 => "第2页",
+            EventTarget::Chubao4 => "第1页",
+        }
+    }
+}
+
+/// Choose the activity target and locate its row. A visible left arrow means the
+/// list is already on the unlocked second page, so target 魔法-7. On the first page
+/// (right arrow visible) click that arrow once; if the left arrow then appears the
+/// second page is unlocked and 魔法-7 is the target, otherwise stay on page 1 and
+/// target 出包-4. With no arrows the list is single-page and targets 出包-4. Once the
+/// target is chosen, search the current frame and then scroll to both ends before
+/// reporting the row missing.
+fn find_event_target_row<T: Transport>(
     adb: &Adb<T>,
     device: &Device,
     tpl: &Templates,
@@ -833,7 +985,27 @@ fn find_event_level_row<T: Transport>(
 ) -> Result<u32, String> {
     thread::sleep(EVENT_SETTLE_WAIT.min(deadline.saturating_duration_since(Instant::now())));
     *frame = wait_event_list_stable(adb, device, deadline, frame.clone())?;
-    let mut row_y = find_event_row(tpl, frame);
+    let target = if arrow_center(frame, SideArrow::Left).is_some() {
+        EventTarget::Magic7
+    } else if let Some(point) = arrow_center(frame, SideArrow::Right) {
+        let before = frame.clone();
+        tap_canvas(adb, device, frame, point)?;
+        let settle = EVENT_SETTLE_WAIT.min(deadline.saturating_duration_since(Instant::now()));
+        thread::sleep(settle);
+        *frame = wait_event_list_stable(adb, device, deadline, before)?;
+        if arrow_center(frame, SideArrow::Left).is_some() {
+            EventTarget::Magic7
+        } else {
+            EventTarget::Chubao4
+        }
+    } else {
+        EventTarget::Chubao4
+    };
+    let find = |image: &Frame| match target {
+        EventTarget::Magic7 => find_magic7_row(tpl, image),
+        EventTarget::Chubao4 => find_event_row(tpl, image),
+    };
+    let mut row_y = find(frame);
     let mut reached_ends = [false; 2];
     if row_y.is_none() {
         let directions = [(SWIPE_FROM, SWIPE_TO), (SWIPE_TO, SWIPE_FROM)];
@@ -847,7 +1019,7 @@ fn find_event_level_row<T: Transport>(
                 let settled = wait_event_list_stable(adb, device, deadline, before.clone())?;
                 let moved = event_list_changed(&before, &settled);
                 *frame = settled;
-                if let Some(y) = find_event_row(tpl, frame) {
+                if let Some(y) = find(frame) {
                     row_y = Some(y);
                     break 'scan;
                 }
@@ -859,10 +1031,12 @@ fn find_event_level_row<T: Transport>(
         }
     }
     let Some(y) = row_y else {
+        let name = target.level_name();
+        let page = target.page_name();
         if reached_ends == [true, true] {
-            return Err("已将活动关卡列表向上、向下都滑到尽头，仍未找到完整的「出包-4」关卡卡片（未点击任何关卡）。请确认当前活动与游戏版本包含该关卡后重试。".into());
+            return Err(format!("已将活动关卡列表（{page}）向上、向下都滑到尽头，仍未找到完整的「{name}」关卡卡片（未点击任何关卡）。请确认当前活动与游戏版本包含该关卡后重试。"));
         }
-        return Err("未能在活动关卡列表中找到完整的「出包-4」关卡卡片，且未确认到达列表两端（未点击任何关卡）。请确认游戏已进入当前活动关卡页后重试。".into());
+        return Err(format!("未能在活动关卡列表（{page}）中找到完整的「{name}」关卡卡片，且未确认到达列表两端（未点击任何关卡）。请确认游戏已进入当前活动关卡页后重试。"));
     };
     Ok(y)
 }
@@ -906,6 +1080,20 @@ mod tests {
             for x in ax..ax + aw {
                 let i = ((y * dst.width + x) * 4) as usize;
                 dst.bgra[i..i + 4].copy_from_slice(&[11, 184, 233, 255]);
+            }
+        }
+    }
+
+    fn paint_arrow(dst: &mut Frame, arrow: SideArrow) {
+        let [ax, _ay, _aw, _ah] = arrow.area();
+        let (x0, x1) = match arrow {
+            SideArrow::Left => (ax + 15, ax + 90),
+            SideArrow::Right => (ax + 40, ax + 115),
+        };
+        for y in 891..980 {
+            for x in x0..x1 {
+                let i = ((y * dst.width + x) * 4) as usize;
+                dst.bgra[i..i + 4].copy_from_slice(&[245, 245, 245, 255]);
             }
         }
     }
@@ -955,7 +1143,7 @@ mod tests {
     #[test]
     fn bundled_templates_identify_each_screen() {
         let tpl = templates().unwrap();
-        let lobby = page(tpl, &[(&tpl.lobby_avatar, LOBBY_AVATAR_AREA)]);
+        let lobby = page(tpl, &[(&tpl.lobby_sortie, LOBBY_SORTIE_AREA)]);
         assert!(is_lobby(tpl, &lobby));
         assert!(!is_sortie_menu(tpl, &lobby));
         assert!(!is_event_list(tpl, &lobby));
@@ -1024,6 +1212,141 @@ mod tests {
         let gem = dialog_frame(tpl, EnergyDialog::Gem);
         assert_eq!(energy_dialog(tpl, &gem), Some(EnergyDialog::Gem));
         assert!(energy_dialog(tpl, &prepare).is_none());
+    }
+
+    #[test]
+    fn page_arrows_are_detected_by_white_pixels_on_each_side() {
+        let base = opaque_frame(CANVAS.0, CANVAS.1);
+        assert_eq!(arrow_center(&base, SideArrow::Left), None);
+        assert_eq!(arrow_center(&base, SideArrow::Right), None);
+
+        let mut with_left = base.clone();
+        paint_arrow(&mut with_left, SideArrow::Left);
+        assert_eq!(arrow_center(&with_left, SideArrow::Left), Some((52, 935)));
+        assert_eq!(arrow_center(&with_left, SideArrow::Right), None);
+
+        let mut with_right = base.clone();
+        paint_arrow(&mut with_right, SideArrow::Right);
+        assert_eq!(
+            arrow_center(&with_right, SideArrow::Right),
+            Some((1027, 935))
+        );
+        assert_eq!(arrow_center(&with_right, SideArrow::Left), None);
+
+        // Dim decorative blocks must not be mistaken for a white arrow.
+        for y in 880..990 {
+            for x in 950..1080 {
+                let i = ((y * with_right.width + x) * 4) as usize;
+                with_right.bgra[i..i + 4].copy_from_slice(&[140, 140, 140, 255]);
+            }
+        }
+        assert_eq!(arrow_center(&with_right, SideArrow::Right), None);
+    }
+
+    #[test]
+    fn sweep_dialog_still_matches_with_discount_badge_on_confirm_button() {
+        let tpl = templates().unwrap();
+        let mut shot = page(
+            tpl,
+            &[
+                (&tpl.sweep_title, SWEEP_TITLE_AREA),
+                (&tpl.sweep_confirm, SWEEP_CONFIRM_AREA),
+            ],
+        );
+        assert!(is_sweep_dialog(tpl, &shot));
+        // The 100% event discount tag covers the left edge of the 确定 button.
+        for y in 1170..1210 {
+            for x in 575..640 {
+                let i = ((y * shot.width + x) * 4) as usize;
+                shot.bgra[i..i + 4].copy_from_slice(&[40, 150, 230, 255]);
+            }
+        }
+        assert!(is_sweep_dialog(tpl, &shot));
+    }
+
+    #[test]
+    fn level_row_verification_rejects_wrong_digit_neighbours_and_separates_magic7() {
+        let tpl = templates().unwrap();
+        let both = page(
+            tpl,
+            &[
+                (
+                    &tpl.event_level_row,
+                    [
+                        ROW_SCAN_X,
+                        500,
+                        tpl.event_level_row.width,
+                        tpl.event_level_row.height,
+                    ],
+                ),
+                (
+                    &tpl.event_level_row_magic7,
+                    [
+                        ROW_SCAN_X,
+                        900,
+                        tpl.event_level_row_magic7.width,
+                        tpl.event_level_row_magic7.height,
+                    ],
+                ),
+            ],
+        );
+        assert_eq!(find_event_row(tpl, &both), Some(500));
+        assert_eq!(find_magic7_row(tpl, &both), Some(900));
+        let only_magic = page(
+            tpl,
+            &[(
+                &tpl.event_level_row_magic7,
+                [
+                    ROW_SCAN_X,
+                    900,
+                    tpl.event_level_row_magic7.width,
+                    tpl.event_level_row_magic7.height,
+                ],
+            )],
+        );
+        assert_eq!(find_event_row(tpl, &only_magic), None);
+        let only_chubao = page(
+            tpl,
+            &[(
+                &tpl.event_level_row,
+                [
+                    ROW_SCAN_X,
+                    500,
+                    tpl.event_level_row.width,
+                    tpl.event_level_row.height,
+                ],
+            )],
+        );
+        assert_eq!(find_magic7_row(tpl, &only_chubao), None);
+
+        // Perturb only the trailing digit sub-region: full-row RMS stays acceptable while
+        // the digit check must reject the near-identical neighbour.
+        let mut row = tpl.event_level_row_magic7.clone();
+        for y in 0..row.height {
+            for x in ROW_DIGIT_RECT[0]..ROW_DIGIT_RECT[0] + ROW_DIGIT_RECT[2] {
+                let i = ((y * row.width + x) * 4) as usize;
+                for k in 0..3 {
+                    row.bgra[i + k] = row.bgra[i + k].saturating_add(35);
+                }
+            }
+        }
+        let mut fake = opaque_frame(CANVAS.0, CANVAS.1);
+        paste(&mut fake, &row, ROW_SCAN_X, 900);
+        let full = match_rms(
+            &fake,
+            &tpl.event_level_row_magic7,
+            [ROW_SCAN_X, 900, 460, 95],
+            CANVAS,
+        );
+        assert!(full <= ROW_MAX_RMS, "full RMS {full}");
+        let digit = row_subrect_rms(
+            &fake,
+            &tpl.event_level_row_magic7,
+            (ROW_SCAN_X, 900),
+            ROW_DIGIT_RECT,
+        );
+        assert!(digit > ROW_DIGIT_MAX_RMS, "digit RMS {digit}");
+        assert_eq!(find_magic7_row(tpl, &fake), None);
     }
 
     #[test]
@@ -1098,6 +1421,7 @@ mod tests {
         EventLobby,
         EventLevelBottom,
         EventLevelAfterSwipe,
+        EventLevelTwoPages,
         EventLevelScan,
         Prepare,
         SweepDialog,
@@ -1114,6 +1438,7 @@ mod tests {
         event_pages: usize,
         event_page: usize,
         event_row_page: Option<usize>,
+        two_pages: bool,
         item_refills: u32,
         gem_refills: u32,
         taps: Vec<(u32, u32)>,
@@ -1133,6 +1458,7 @@ mod tests {
                 event_pages: 0,
                 event_page: 0,
                 event_row_page: None,
+                two_pages: false,
                 item_refills: 0,
                 gem_refills: 0,
                 taps: Vec::new(),
@@ -1146,7 +1472,7 @@ mod tests {
             let scene = self.0.borrow();
             let shot = match scene.stage {
                 Stage::Lobby => {
-                    let mut shot = page(tpl, &[(&tpl.lobby_avatar, LOBBY_AVATAR_AREA)]);
+                    let mut shot = page(tpl, &[(&tpl.lobby_sortie, LOBBY_SORTIE_AREA)]);
                     if scene.energy_full {
                         fill_yellow_energy(&mut shot);
                     }
@@ -1173,6 +1499,22 @@ mod tests {
                         ),
                     ],
                 ),
+                Stage::EventLevelTwoPages => {
+                    let mut shot = page(tpl, &[(&tpl.event_level_header, EVENT_HEADER_AREA)]);
+                    if scene.two_pages {
+                        match scene.event_page {
+                            0 => paint_arrow(&mut shot, SideArrow::Right),
+                            _ => paint_arrow(&mut shot, SideArrow::Left),
+                        }
+                    }
+                    if scene.event_page == 0 && scene.event_row_page == Some(0) {
+                        paste(&mut shot, &tpl.event_level_row, ROW_SCAN_X, 980);
+                    }
+                    if scene.event_page == 1 && scene.event_row_page == Some(1) {
+                        paste(&mut shot, &tpl.event_level_row_magic7, ROW_SCAN_X, 980);
+                    }
+                    shot
+                }
                 Stage::EventLevelScan => {
                     let mut shot = page(tpl, &[(&tpl.event_level_header, EVENT_HEADER_AREA)]);
                     let base = match scene.event_page % 3 {
@@ -1191,8 +1533,16 @@ mod tests {
                             shot.bgra[i..i + 4].copy_from_slice(&[color, color, color, 255]);
                         }
                     }
+                    if scene.two_pages {
+                        paint_arrow(&mut shot, SideArrow::Left);
+                    }
                     if scene.event_row_page == Some(scene.event_page) {
-                        paste(&mut shot, &tpl.event_level_row, ROW_SCAN_X, 980);
+                        let row = if scene.two_pages {
+                            &tpl.event_level_row_magic7
+                        } else {
+                            &tpl.event_level_row
+                        };
+                        paste(&mut shot, row, ROW_SCAN_X, 980);
                     }
                     shot
                 }
@@ -1224,9 +1574,29 @@ mod tests {
                 Stage::EventLobby if hit(EVENT_GO_POINT) => {
                     if scene.event_pages > 0 {
                         Stage::EventLevelScan
+                    } else if scene.two_pages {
+                        Stage::EventLevelTwoPages
                     } else {
                         Stage::EventLevelBottom
                     }
+                }
+                Stage::EventLevelTwoPages
+                    if scene.two_pages && scene.event_page == 0 && hit((1027, 935)) =>
+                {
+                    scene.event_page = 1;
+                    Stage::EventLevelTwoPages
+                }
+                Stage::EventLevelTwoPages
+                    if scene.two_pages && scene.event_page == 1 && hit((52, 935)) =>
+                {
+                    scene.event_page = 0;
+                    Stage::EventLevelTwoPages
+                }
+                Stage::EventLevelTwoPages
+                    if scene.event_row_page == Some(scene.event_page)
+                        && hit((ROW_TAP_X, 980 + ROW_TAP_DY)) =>
+                {
+                    Stage::Prepare
                 }
                 Stage::EventLevelAfterSwipe if hit((ROW_TAP_X, 980 + ROW_TAP_DY)) => Stage::Prepare,
                 Stage::EventLevelScan
@@ -1488,5 +1858,123 @@ mod tests {
         assert!(scene.taps.contains(&LOBBY_SORTIE_POINT));
         assert!(scene.taps.contains(&(ROW_TAP_X, 980 + ROW_TAP_DY)));
         assert!(scene.taps.contains(&SWEEP_POINT));
+    }
+
+    #[test]
+    fn activity_clicks_right_arrow_when_page2_unlocked_then_hunts_magic7() {
+        let adb = Adb(Fake::new(true, false, 0));
+        {
+            let mut scene = adb.0 .0.borrow_mut();
+            scene.two_pages = true;
+            scene.event_page = 0;
+            scene.event_row_page = Some(1);
+        }
+        let out = sortie(&adb, &device(), SortieSettings::default()).unwrap();
+        assert_eq!(out.mode, SortieMode::Activity);
+        let scene = adb.0 .0.borrow();
+        assert!(scene.unexpected.is_empty(), "{:?}", scene.unexpected);
+        assert_eq!(scene.stage, Stage::Lobby);
+        assert_eq!(scene.event_page, 1);
+        assert!(scene.swipes.is_empty(), "{:?}", scene.swipes);
+        assert_eq!(
+            scene.taps,
+            vec![
+                LOBBY_SORTIE_POINT,
+                MENU_EVENT_POINT,
+                EVENT_TICKET_POINT,
+                EVENT_GO_POINT,
+                (1027, 935),
+                (ROW_TAP_X, 980 + ROW_TAP_DY),
+                SWEEP_POINT,
+                SWEEP_CONFIRM_POINT,
+                SWEEP_DONE_POINT,
+                HOME_POINT,
+            ]
+        );
+        assert!(energy_full(&out.frame));
+    }
+
+    #[test]
+    fn activity_entering_on_unlocked_page2_targets_magic7_without_page_tap() {
+        let adb = Adb(Fake::new(true, false, 0));
+        {
+            let mut scene = adb.0 .0.borrow_mut();
+            scene.two_pages = true;
+            scene.event_page = 1;
+            scene.event_row_page = Some(1);
+        }
+        let out = sortie(&adb, &device(), SortieSettings::default()).unwrap();
+        assert_eq!(out.mode, SortieMode::Activity);
+        let scene = adb.0 .0.borrow();
+        assert!(scene.unexpected.is_empty(), "{:?}", scene.unexpected);
+        assert_eq!(scene.stage, Stage::Lobby);
+        assert!(scene.swipes.is_empty(), "{:?}", scene.swipes);
+        assert_eq!(
+            scene.taps,
+            vec![
+                LOBBY_SORTIE_POINT,
+                MENU_EVENT_POINT,
+                EVENT_TICKET_POINT,
+                EVENT_GO_POINT,
+                (ROW_TAP_X, 980 + ROW_TAP_DY),
+                SWEEP_POINT,
+                SWEEP_CONFIRM_POINT,
+                SWEEP_DONE_POINT,
+                HOME_POINT,
+            ]
+        );
+    }
+
+    #[test]
+    fn unlocked_page2_without_magic7_reports_magic7_missing_not_chubao4() {
+        let adb = Adb(Fake::new(true, false, 0));
+        {
+            let mut scene = adb.0 .0.borrow_mut();
+            scene.two_pages = true;
+            scene.event_page = 1;
+            scene.event_row_page = None;
+        }
+        let err = sortie(&adb, &device(), SortieSettings::default()).unwrap_err();
+        assert!(err.contains("未找到"), "{err}");
+        assert!(err.contains("尽头"), "{err}");
+        assert!(err.contains("魔法-7"), "{err}");
+        assert!(err.contains("第2页"), "{err}");
+        assert!(!err.contains("出包-4"), "{err}");
+        let scene = adb.0 .0.borrow();
+        assert!(scene.unexpected.is_empty(), "{:?}", scene.unexpected);
+        assert_eq!(scene.stage, Stage::EventLevelTwoPages);
+        assert_eq!(scene.event_page, 1);
+        assert_eq!(scene.swipes.len(), 2, "{:?}", scene.swipes);
+        assert!(!scene.taps.contains(&(ROW_TAP_X, 980 + ROW_TAP_DY)));
+        assert!(!scene.taps.contains(&SWEEP_POINT));
+    }
+
+    #[test]
+    fn activity_magic7_scan_reaches_both_ends_and_finds_row_on_unlocked_page2() {
+        let adb = Adb(Fake::new(true, false, 0));
+        {
+            let mut scene = adb.0 .0.borrow_mut();
+            scene.two_pages = true;
+            scene.event_pages = 3;
+            scene.event_page = 2;
+            scene.event_row_page = Some(0);
+        }
+        let out = sortie(&adb, &device(), SortieSettings::default()).unwrap();
+        assert_eq!(out.mode, SortieMode::Activity);
+        let scene = adb.0 .0.borrow();
+        assert!(scene.unexpected.is_empty(), "{:?}", scene.unexpected);
+        assert_eq!(scene.stage, Stage::Lobby);
+        assert_eq!(
+            scene.swipes,
+            vec![
+                (SWIPE_FROM.0, SWIPE_FROM.1, SWIPE_TO.0, SWIPE_TO.1, SWIPE_MS),
+                (SWIPE_TO.0, SWIPE_TO.1, SWIPE_FROM.0, SWIPE_FROM.1, SWIPE_MS),
+                (SWIPE_TO.0, SWIPE_TO.1, SWIPE_FROM.0, SWIPE_FROM.1, SWIPE_MS),
+            ]
+        );
+        assert!(scene.taps.contains(&(ROW_TAP_X, 980 + ROW_TAP_DY)));
+        assert!(scene.taps.contains(&SWEEP_POINT));
+        assert!(!scene.taps.contains(&(1027, 935)));
+        assert!(!scene.taps.contains(&(52, 935)));
     }
 }
