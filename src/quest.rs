@@ -160,19 +160,17 @@ fn daily_tab_magenta_ratio(frame: &Frame) -> f64 {
 
 fn is_daily_page(tpl: &Templates, frame: &Frame) -> bool {
     area_matches(frame, &tpl.header, HEADER_AREA, PAGE_MAX_RMS)
-        && area_matches(frame, &tpl.onekey, ONEKEY_AREA, PAGE_MAX_RMS)
         && area_matches(frame, &tpl.back, BACK_AREA, PAGE_MAX_RMS)
         && daily_tab_magenta_ratio(frame) >= DAILY_TAB_MIN_RATIO
 }
 
 fn is_quest_entry(tpl: &Templates, frame: &Frame) -> bool {
-    sortie::is_lobby_frame(frame)
-        && area_matches(
-            frame,
-            &tpl.lobby_quest,
-            LOBBY_QUEST_AREA,
-            LOBBY_QUEST_MAX_RMS,
-        )
+    area_matches(
+        frame,
+        &tpl.lobby_quest,
+        LOBBY_QUEST_AREA,
+        LOBBY_QUEST_MAX_RMS,
+    )
 }
 
 fn reward_popup(frame: &Frame) -> bool {
@@ -515,6 +513,13 @@ fn claim_onekey<T: Transport>(
     frame: &Frame,
 ) -> Result<(bool, Frame), String> {
     let had_claimable = has_claimable_row(frame);
+    let onekey_enabled = area_matches(frame, &tpl.onekey, ONEKEY_AREA, PAGE_MAX_RMS);
+    if had_claimable && !onekey_enabled {
+        return Err(
+            "任务列表显示有可领取奖励，但“一键领取”按钮不是可点击状态：已停止，不会点击。请确认画面后重试。"
+                .into(),
+        );
+    }
     sortie::tap_canvas(adb, device, frame, ONEKEY_POINT)?;
     if wait_reward_popup(adb, device, deadline)?.is_some() {
         let stable = finish_onekey_popup(adb, device, tpl, deadline, had_claimable)?;
@@ -631,13 +636,9 @@ pub fn run<T: Transport>(adb: &Adb<T>, device: &Device) -> Result<QuestOutcome, 
         return Err("返回大厅前未能确认每日任务页面：已停止。".into());
     }
     sortie::tap_canvas(adb, device, &frame, BACK_POINT)?;
-    wait_stage(
-        adb,
-        device,
-        deadline,
-        "返回后的游戏大厅",
-        sortie::is_lobby_frame,
-    )?;
+    wait_stage(adb, device, deadline, "返回后的游戏大厅", |frame| {
+        sortie::is_lobby_frame(frame) || is_quest_entry(tpl, frame)
+    })?;
     notes.push("已返回游戏大厅。".into());
 
     Ok(QuestOutcome {
@@ -802,6 +803,7 @@ mod tests {
         DailyChestClaimable,
         DailyPlainWithRow,
         DailyPlainNoRow,
+        DailyDisabledNoRow,
         ChestPopup,
         OneKeyPopup,
     }
@@ -835,6 +837,11 @@ mod tests {
                 Stage::DailyChestClaimable => daily_frame(tpl, ChestStateKind::Glow, true),
                 Stage::DailyPlainWithRow => daily_frame(tpl, ChestStateKind::Plain, true),
                 Stage::DailyPlainNoRow => daily_frame(tpl, ChestStateKind::Plain, false),
+                Stage::DailyDisabledNoRow => {
+                    let mut shot = daily_frame(tpl, ChestStateKind::Plain, false);
+                    fill_rect(&mut shot, ONEKEY_AREA, [95, 95, 95, 255]);
+                    shot
+                }
                 Stage::ChestPopup | Stage::OneKeyPopup => popup_frame(),
             };
             png_bytes(&shot)
@@ -865,6 +872,8 @@ mod tests {
                 }
                 Stage::OneKeyPopup if hit(REWARD_CLOSE_POINT) => Stage::DailyPlainNoRow,
                 Stage::DailyPlainNoRow if hit(BACK_POINT) => Stage::Lobby,
+                Stage::DailyDisabledNoRow if hit(ONEKEY_POINT) => Stage::DailyDisabledNoRow,
+                Stage::DailyDisabledNoRow if hit(BACK_POINT) => Stage::Lobby,
                 stage => {
                     scene
                         .unexpected
@@ -982,5 +991,45 @@ mod tests {
         assert_eq!(scene.taps, vec![(353, 495)]);
         assert_eq!(scene.stage, Stage::DailyChestClaimable);
         assert!(scene.unexpected.is_empty(), "{:?}", scene.unexpected);
+    }
+
+    #[test]
+    fn quest_flow_recognizes_daily_page_when_onekey_is_disabled_without_claimable_rows() {
+        let adb = Adb(Fake::new(Stage::DailyDisabledNoRow, false, false));
+        let outcome = run(&adb, &device()).unwrap();
+        assert!(outcome.chest20_initially_claimed);
+        assert!(!outcome.chest20_clicked);
+        assert!(!outcome.onekey_reward_popup);
+        let scene = adb.0 .0.borrow();
+        assert_eq!(scene.stage, Stage::Lobby);
+        assert_eq!(scene.taps, vec![ONEKEY_POINT, BACK_POINT]);
+        assert!(scene.unexpected.is_empty(), "{:?}", scene.unexpected);
+    }
+
+    #[test]
+    fn quest_flow_refuses_onekey_when_claimable_rows_but_button_template_missing() {
+        let adb = Adb(Fake::new(Stage::DailyPlainWithRow, false, false));
+        let tpl = templates().unwrap();
+        let mut disabled = daily_frame(tpl, ChestStateKind::Plain, true);
+        fill_rect(&mut disabled, ONEKEY_AREA, [95, 95, 95, 255]);
+        assert!(is_daily_page(tpl, &disabled));
+        assert!(has_claimable_row(&disabled));
+        assert!(!area_matches(
+            &disabled,
+            &tpl.onekey,
+            ONEKEY_AREA,
+            PAGE_MAX_RMS
+        ));
+        let err = claim_onekey(
+            &adb,
+            &device(),
+            tpl,
+            Instant::now() + FLOW_TIMEOUT,
+            &disabled,
+        )
+        .unwrap_err();
+        assert!(err.contains("不是可点击状态"), "{err}");
+        let scene = adb.0 .0.borrow();
+        assert!(scene.taps.is_empty());
     }
 }
