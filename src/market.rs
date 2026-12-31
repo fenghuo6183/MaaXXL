@@ -3,6 +3,13 @@
 //! 识别全部基于 720×1280 基准画面（16:9 模拟器画面等比缩小）。商品位置每帧
 //! 从价格条动态检测，不假设固定的滚动偏移；所有购买都先在商品格上识别徽标、
 //! 图标与币种，再点击打开购买面板复核，确认无误后只购买 1 件，不点击数量加减。
+//!
+//! 布局与素材来源：商品格列距、价格条、徽标位置与购买面板按钮坐标已与游戏
+//! v1.7.3 解包 prefab（ui_prefab_ui_store_assets_all 的 StoreProductItem /
+//! UI_BuyInter）交叉核对；徽标、币种、铃铛与面板模板取自公开参考项目
+//! Higanoneko/MAAXXL（MIT）的 16:9 实拍量取结果。用户提供的 20:9 手机截图
+//! 是 4 列布局，本模块尚未支持：缺少该比例下购买面板与奖励弹窗的真实画面，
+//! 不凭猜测扩展流程。
 use crate::adb::{Adb, Device, Frame, Transport};
 use crate::login;
 use std::collections::HashSet;
@@ -1180,10 +1187,13 @@ fn classify_badge(frame: &Frame, cell: &Cell, tpls: &Templates) -> Option<Badge>
             }
             y += step;
         }
+        // 固定粗搜得到的中心再细化；细化时不能跟随刚更新的坐标，否则会一路漂移。
+        let center_x = best.1;
+        let center_y = best.2;
         for dy in -2i64..=2 {
             for dx in -2i64..=2 {
-                let nx = (best.1 + dx).clamp(min_x, max_x) as u32;
-                let ny = (best.2 + dy).clamp(min_y, max_y) as u32;
+                let nx = (center_x + dx).clamp(min_x, max_x) as u32;
+                let ny = (center_y + dy).clamp(min_y, max_y) as u32;
                 let s = ncc_at(frame, tpl, nx, ny);
                 if s > best.0 {
                     best = (s, nx as i64, ny as i64);
@@ -2409,6 +2419,144 @@ mod tests {
         assert!(!panel_open(&reward, tpls));
         let lobby = shared.lobby_frame();
         assert!(login::lobby_ready(&lobby));
+    }
+
+    #[test]
+    fn prefab_scale_grid_recognizes_badge_currency_and_bells() {
+        // Geometry derived from the v1.7.3 ui_store prefab bundled with the game:
+        // StoreProductItem root 264x354, gap 45x50, BG 245x256, ItemIcon 160x160,
+        // LabelIcon 64x64 anchored top-left at (20,20), Money 245x64.
+        // The 16:9 column pitch measured on real screenshots is 143px, so
+        // one prefab design unit is 143 / 309 px.
+        let s = 143.0f32 / 309.0;
+        let tpls = templates().unwrap();
+        let t = tpls;
+        let mut c = Canvas::new(PAGE_WIDTH, PAGE_HEIGHT, [47, 50, 48]);
+        let specs: [CardSpec; 5] = [
+            spec(Some(Badge::Free), None, None),
+            spec(
+                Some(Badge::Off20),
+                Some(BellKind::Silver),
+                Some(Currency::Diamond),
+            ),
+            spec(
+                Some(Badge::Off50),
+                Some(BellKind::Gold),
+                Some(Currency::Diamond),
+            ),
+            spec(None, Some(BellKind::Gold), Some(Currency::Coin)),
+            spec(None, Some(BellKind::Silver), Some(Currency::Coin)),
+        ];
+        for row in 0..3u32 {
+            let root_top = 444.0 + row as f32 * 186.0;
+            let price_top = (root_top + 278.0 * s).round() as u32;
+            for col in 0..5usize {
+                let root_left = COLS[col] as f32;
+                let rw = 264.0 * s;
+                let rh = 354.0 * s;
+                // Saturated frame border and dark card body as in the synthetic fixture.
+                c.rect(
+                    root_left as u32,
+                    root_top as u32,
+                    rw.ceil() as u32,
+                    rh.ceil() as u32,
+                    [190, 80, 230],
+                );
+                let bg_x = (root_left + 12.0 * s).round() as u32;
+                let bg_y = (root_top + 11.0 * s).round() as u32;
+                let bg_w = (245.0 * s).ceil() as u32;
+                let bg_h = (256.0 * s).ceil() as u32;
+                c.rect(bg_x, bg_y, bg_w, bg_h, [85, 70, 110]);
+                // Separator line above the price bar.
+                let line_y = (root_top + 271.0 * s).round() as u32;
+                let line_w = (257.0 * s).ceil() as u32;
+                c.rect(bg_x, line_y, line_w, 2, [240, 120, 60]);
+                // Money bar 245x64 at the bottom of the card.
+                let money_w = (245.0 * s).ceil() as u32;
+                let money_h = (64.0 * s).ceil() as u32;
+                c.rect(bg_x, price_top, money_w, money_h, [38, 40, 35]);
+                if row != 0 {
+                    continue;
+                }
+                let spec = specs[col];
+                if let Some(cur) = spec.currency {
+                    let icon_left = (root_left + 4.4 + 7.2).round() as u32;
+                    let icon_top = (price_top as f32 + 2.0).round() as u32;
+                    blit_simple(&mut c, icon_left, icon_top, currency_simple(t, cur));
+                }
+                if let Some(badge) = spec.badge {
+                    let bt = match badge {
+                        Badge::Free => &t.badge_free,
+                        Badge::Off20 => &t.badge_20,
+                        Badge::Off50 => &t.badge_50,
+                    };
+                    let cx = root_left + 20.0 * s;
+                    let cy = root_top + 20.0 * s;
+                    blit_rgb(
+                        &mut c,
+                        (cx - bt.w as f32 / 2.0).round() as u32,
+                        (cy - bt.h as f32 / 2.0).round() as u32,
+                        bt,
+                    );
+                }
+                if let Some(bell) = spec.bell {
+                    let set = match bell {
+                        BellKind::Silver => &t.silver,
+                        BellKind::Gold => &t.gold,
+                    };
+                    // Icon slot 160x160 centered at Money-relative offset (0,9.7) in the 200-slot.
+                    let icon_center_x = root_left + 132.0 * s;
+                    let icon_center_y = root_top + (177.0 - 38.0 - 9.7) * s;
+                    let full = &set.variants[1].full;
+                    let px = (icon_center_x - full.w as f32 / 2.0).round() as u32;
+                    let py = (icon_center_y - full.h as f32 / 2.0).round() as u32;
+                    blit_mask(&mut c, px, py, full);
+                }
+            }
+        }
+        let frame = c.image();
+        let cells = detect_cells(&frame, t);
+        assert_eq!(cells.len(), 15, "cells: {cells:?}");
+        for cell in cells.iter().filter(|cell| cell.row == 0) {
+            let spec = specs[cell.col];
+            assert_eq!(
+                classify_badge(&frame, cell, t),
+                spec.badge,
+                "badge at {cell:?}"
+            );
+            assert_eq!(
+                classify_card_currency(&frame, cell, t),
+                spec.currency,
+                "currency at {cell:?}"
+            );
+            assert_eq!(
+                match_bell(&frame, cell, t).map(|(b, _)| b),
+                spec.bell,
+                "bell at {cell:?}"
+            );
+        }
+        let big = resize_frame_bilinear(&frame, 1080, 1920);
+        let canvas = to_canvas(&big).unwrap();
+        let cells = detect_cells(&canvas, t);
+        assert_eq!(cells.len(), 15, "upscaled cells: {cells:?}");
+        for cell in cells.iter().filter(|cell| cell.row == 0) {
+            let spec = specs[cell.col];
+            assert_eq!(
+                classify_badge(&canvas, cell, t),
+                spec.badge,
+                "upscaled badge at {cell:?}"
+            );
+            assert_eq!(
+                classify_card_currency(&canvas, cell, t),
+                spec.currency,
+                "upscaled currency at {cell:?}"
+            );
+            assert_eq!(
+                match_bell(&canvas, cell, t).map(|(b, _)| b),
+                spec.bell,
+                "upscaled bell at {cell:?}"
+            );
+        }
     }
 
     #[test]
