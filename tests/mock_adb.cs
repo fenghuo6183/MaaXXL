@@ -93,6 +93,54 @@ class PreviewTest {
             return;
         }
     }
+    static void ClearWork(string here) {
+        string[] names = new string[] { "work_active", "work_mode", "work_taps" };
+        for (int i = 0; i < names.Length; i++) RemoveFile(Path.Combine(here, names[i]));
+    }
+    static string WorkScreen(string here) {
+        string mode = ReadText(Path.Combine(here, "work_mode"));
+        if (mode == "popup") return Path.Combine(here, "work-popup.png");
+        if (mode == "panel") return Path.Combine(here, "work-panel.png");
+        if (mode == "running") return Path.Combine(here, "work-running.png");
+        return Path.Combine(here, "work-page.png");
+    }
+    static void WorkTap(string here, string coords) {
+        string modePath = Path.Combine(here, "work_mode");
+        string mode = ReadText(modePath);
+        if (mode == "") mode = "page";
+        if (mode == "page") {
+            if (Near(coords, "678 1817", 4)) { File.WriteAllText(modePath, "popup"); return; }
+            if (Near(coords, "399 1817", 4)) { File.WriteAllText(modePath, "panel"); return; }
+            if (Near(coords, "44 1820", 4)) { RemoveFile(Path.Combine(here, "work_active")); return; }
+            File.WriteAllText(Path.Combine(here, "unknown_tap"), coords);
+            return;
+        }
+        if (mode == "popup") {
+            if (Near(coords, "540 1650", 4)) { File.WriteAllText(modePath, "page"); return; }
+            File.WriteAllText(Path.Combine(here, "unknown_tap"), coords);
+            return;
+        }
+        if (mode == "panel") {
+            if (Near(coords, "689 1553", 4)) { File.WriteAllText(modePath, "running"); return; }
+            File.WriteAllText(Path.Combine(here, "unknown_tap"), coords);
+            return;
+        }
+        if (mode == "running") {
+            if (Near(coords, "44 1820", 4)) { RemoveFile(Path.Combine(here, "work_active")); return; }
+            File.WriteAllText(Path.Combine(here, "unknown_tap"), coords);
+            return;
+        }
+        File.WriteAllText(Path.Combine(here, "unknown_tap"), coords);
+    }
+    static bool Near(string coords, string target, int tol) {
+        string[] a = coords.Split(' ');
+        string[] b = target.Split(' ');
+        int x1, y1, x2, y2;
+        if (a.Length != 2 || b.Length != 2) return false;
+        if (!int.TryParse(a[0], out x1) || !int.TryParse(a[1], out y1)) return false;
+        if (!int.TryParse(b[0], out x2) || !int.TryParse(b[1], out y2)) return false;
+        return Math.Abs(x1 - x2) <= tol && Math.Abs(y1 - y2) <= tol;
+    }
     static int Main(string[] args) {
         Console.OutputEncoding = System.Text.Encoding.UTF8;
         string here = AppDomain.CurrentDomain.BaseDirectory;
@@ -107,6 +155,7 @@ class PreviewTest {
         string popupTicked = Path.Combine(here, "popup_ticked");
         string popupClosed = Path.Combine(here, "popup_closed");
         string marketActive = Path.Combine(here, "market_active");
+        string workActive = Path.Combine(here, "work_active");
         switch (cmd) {
             case "devices -l":
                 Console.WriteLine("List of devices attached");
@@ -132,6 +181,8 @@ class PreviewTest {
                 string screen;
                 if (File.Exists(marketActive))
                     screen = MarketScreen(here);
+                else if (File.Exists(workActive))
+                    screen = WorkScreen(here);
                 else if (File.Exists(update) && !File.Exists(tapped))
                     screen = Path.Combine(here, "waiting.png");
                 else if (File.Exists(titleTapped))
@@ -165,6 +216,17 @@ class PreviewTest {
                 const string tapPrefix = "-s 127.0.0.1:16384 shell input tap ";
                 if (cmd.StartsWith(tapPrefix)) {
                     string coords = cmd.Substring(tapPrefix.Length);
+                    if (Near(coords, "989 747", 4) && !File.Exists(marketActive) && !File.Exists(workActive)) {
+                        ClearWork(here);
+                        File.WriteAllText(workActive, "");
+                        File.AppendAllText(Path.Combine(here, "work_taps"), coords + "\n");
+                        break;
+                    }
+                    if (File.Exists(workActive)) {
+                        File.AppendAllText(Path.Combine(here, "work_taps"), coords + "\n");
+                        WorkTap(here, coords);
+                        break;
+                    }
                     if ((coords == "167 1485" || coords == "111 990") && !File.Exists(marketActive)) {
                         ClearMarket(here);
                         File.WriteAllText(Path.Combine(here, "market_mask0"), "0");

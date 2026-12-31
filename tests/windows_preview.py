@@ -298,6 +298,8 @@ def base_lobby(template_dir):
     canvas = Image.new("RGB", (1080, 1920), (15, 22, 30))
     with Image.open(template_dir / "lobby_market.png") as tpl:
         canvas.paste(tpl.convert("RGB"), (118, 1458))
+    icon = work_tpl("lobby_work.png").resize((93, 84), Image.BILINEAR)
+    canvas.paste(icon, (942, 705))
     return canvas
 
 def base_popup(template_dir, checked):
@@ -519,6 +521,59 @@ def write_market_frames(adb):
         market_panel_frame(kind).save(adb.with_name(f"market-panel-{kind}.png"))
     market_reward_frame().save(adb.with_name("market-reward.png"))
 
+WORK_DIR = ROOT / "assets" / "work"
+WORK_TPL_CACHE = {}
+
+def work_tpl(name):
+    if name not in WORK_TPL_CACHE:
+        with Image.open(WORK_DIR / name) as src:
+            WORK_TPL_CACHE[name] = src.convert("RGB")
+    return WORK_TPL_CACHE[name]
+
+def blit_work(img, name, x, y):
+    img.paste(work_tpl(name), (x, y))
+
+def work_page_base():
+    img = Image.new("RGB", (720, 1280), (18, 28, 22))
+    blit_work(img, "title.png", 19, 49)
+    blit_work(img, "nav_back.png", 2, 1196)
+    return img
+
+def work_page_frame(claim, work):
+    img = work_page_base()
+    if claim:
+        fill_rect(img, 376, 1188, 153, 46, (255, 227, 70))
+        blit_work(img, "btn_claim_left.png", 374, 1186)
+        blit_work(img, "btn_claim_right.png", 501, 1186)
+    if work:
+        fill_rect(img, 190, 1188, 153, 46, (255, 129, 41))
+        blit_work(img, "btn_work_left.png", 180, 1186)
+        blit_work(img, "btn_work_right.png", 310, 1186)
+    return img.resize((1080, 1920), Image.BILINEAR)
+
+def work_popup_frame():
+    img = work_page_base()
+    fill_rect(img, 0, 484, 720, 16, (24, 220, 160))
+    fill_rect(img, 0, 784, 720, 16, (24, 220, 160))
+    return img.resize((1080, 1920), Image.BILINEAR)
+
+def work_panel_frame():
+    img = work_page_base()
+    fill_rect(img, 183, 1011, 149, 48, (249, 239, 227))
+    blit_work(img, "confirm_cancel.png", 182, 1010)
+    blit_work(img, "confirm_header.png", 144, 137)
+    blit_work(img, "confirm_tick.png", 116, 348)
+    fill_rect(img, 383, 1012, 153, 46, (255, 129, 41))
+    blit_work(img, "confirm_submit_left.png", 381, 1009)
+    blit_work(img, "confirm_submit_right.png", 508, 1010)
+    return img.resize((1080, 1920), Image.BILINEAR)
+
+def write_work_frames(adb):
+    work_page_frame(True, True).save(adb.with_name("work-page.png"))
+    work_page_frame(False, False).save(adb.with_name("work-running.png"))
+    work_popup_frame().save(adb.with_name("work-popup.png"))
+    work_panel_frame().save(adb.with_name("work-panel.png"))
+
 def test(adb, appdata):
     # Initial state: startup fill of the isolated ADB path, default daily tab.
     log_has("已载入 ADB：")
@@ -626,9 +681,10 @@ def test(adb, appdata):
     log_has("已清空任务勾选。")
     click(ALL)
     assert send(CHECK_LOGIN, BM_GETCHECK) == 1
-    log_has("已全选可执行任务（登录、市集、出击）。")
+    log_has("已全选可执行任务（登录、市集、出击、打工）。")
     assert send(CHECK_MARKET, BM_GETCHECK) == 1
     assert send(CHECK_SORTIE, BM_GETCHECK) == 1
+    assert send(CHECK_WORK, BM_GETCHECK) == 1
     passed("task rows: focus preview, login toggle, only-login check state, ALL/NONE")
 
     # Settings tab shares connection controls and keeps the log; focus persists.
@@ -636,7 +692,7 @@ def test(adb, appdata):
     before_log = read(LOG)
     click(TAB_SETTINGS)
     assert visible(SETTINGS_TITLE) and visible(SETTINGS_HELP) and ctrl_text(SETTINGS_TITLE) == "连接设置"
-    assert "回到“日常”页，选中要运行的任务（登录、出击或市集）" in ctrl_text(SETTINGS_HELP)
+    assert "回到“日常”页，选中要运行的任务（登录、出击、市集或打工）" in ctrl_text(SETTINGS_HELP)
     for i in TASKS + MARKET_OPTIONS + SORTIE_PANEL + [ALL, NONE, TASKS_TITLE, PANEL_TITLE, PANEL_DESC, DETAIL_BODY, DEV_LABEL, DEVICES,
                       ACCOUNT_LABEL, ACCOUNT, PASSWORD_LABEL, PASSWORD, SAVE]:
         assert not visible(i), (i, "should be hidden on settings tab")
@@ -928,6 +984,46 @@ def test(adb, appdata):
     screenshot("ui-market-all-options.png")
     passed("market all-options run: buys free item, four discounted bells and two coin bells, one each")
 
+    # 打工 task panel and run: claims first, then works, then returns to the lobby.
+    work_files = ["work_active", "work_mode", "work_taps"]
+    click(CLEAR)
+    wait(lambda: read(LOG) == "", "log cleared for work panel")
+    click(CHECK_WORK)
+    assert read(PANEL_TITLE) == "任务设置 · 打工"
+    assert send(CHECK_WORK, BM_GETCHECK) == 0
+    log_has("已取消勾选“打工”；运行任务已禁用。")
+    assert not enabled(LOGIN)
+    assert "先识别并点击「一键领取」" in read(PANEL_DESC) and "【待开发】" not in read(PANEL_DESC)
+    click(CHECK_WORK)
+    assert send(CHECK_WORK, BM_GETCHECK) == 1
+    log_has("已勾选“打工”。")
+    assert enabled(LOGIN)
+    detail = read(DETAIL_BODY)
+    for needle in ["一键领取", "一键打工", "确认面板", "返回游戏大厅", "不会重复点击"]:
+        assert needle in detail, needle
+    assert "【待开发】" not in detail
+    check_visible_layout("daily-work")
+    screenshot("ui-daily-work.png")
+    passed("work panel: description, checkbox toggle and run enablement")
+
+    for name in ["update", "tapped", "title_tapped", "loginform", "unknown_tap", "popup",
+                 "popup_prechecked", "popup_ticked", "popup_closed"] + market_files + work_files:
+        (clear / name).unlink(missing_ok=True)
+    (clear / "title_tapped").touch()
+    click(LOGIN)
+    log_has("运行任务“打工”：127.0.0.1:16384（先识别并执行一键领取，再识别并执行一键打工）")
+    log_has("打工流程完成：执行一键领取 1 次，执行一键打工 1 次。", 40)
+    log_has("· 已点击“一键领取”，奖励弹窗已出现并关闭。")
+    log_has("· 已点击“一键打工”并确认提交，按钮已转为不可用。")
+    wait(lambda: enabled(LOGIN) and enabled(REFRESH), "work run idle", 10)
+    work_taps = (clear / "work_taps").read_text().splitlines()
+    assert work_taps == ["989 747", "678 1817", "540 1650", "399 1817", "689 1553", "44 1820"], work_taps
+    assert not (clear / "unknown_tap").exists()
+    assert not (clear / "work_active").exists()
+    log_has("· 关闭奖励弹窗后“一键领取”仍为可用状态，已完成任务可能尚未结算，请人工核对。")
+    screenshot("ui-work-run.png")
+    passed("work run: enters from lobby, claims with popup confirm, then works and returns to the lobby")
+
     # 出击 task panel: four sortie modes, default activity, challenge disabled and story/side descriptions.
     click(CLEAR)
     wait(lambda: read(LOG) == "", "log cleared for sortie panel")
@@ -1014,6 +1110,7 @@ def test(adb, appdata):
     log_has("已清空任务勾选。")
     assert send(CHECK_LOGIN, BM_GETCHECK) == 0 and send(CHECK_MARKET, BM_GETCHECK) == 0
     assert send(CHECK_SORTIE, BM_GETCHECK) == 0
+    assert send(CHECK_WORK, BM_GETCHECK) == 0
     click(CHECK_LOGIN)
     log_has("已勾选“登录”。")
     assert send(CHECK_LOGIN, BM_GETCHECK) == 1
@@ -1113,6 +1210,7 @@ def main():
         base_popup(ROOT / "assets" / "login", False).save(adb.with_name("popup_off.png"))
         Image.new("RGB", (1080, 1920), (8, 10, 14)).save(adb.with_name("waiting.png"))
         write_market_frames(adb)
+        write_work_frames(adb)
         passed("Windows x64 app and compiled ADB fixture")
         appdata = sdk / "appdata"
         appdata.mkdir()
