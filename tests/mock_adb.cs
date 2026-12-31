@@ -10,6 +10,10 @@ class PreviewTest {
         string titleTapped = Path.Combine(here, "title_tapped");
         string form = Path.Combine(here, "loginform");
         string unknownTap = Path.Combine(here, "unknown_tap");
+        string popup = Path.Combine(here, "popup");
+        string popupPrechecked = Path.Combine(here, "popup_prechecked");
+        string popupTicked = Path.Combine(here, "popup_ticked");
+        string popupClosed = Path.Combine(here, "popup_closed");
         switch (cmd) {
             case "devices -l":
                 Console.WriteLine("List of devices attached");
@@ -36,7 +40,14 @@ class PreviewTest {
                 if (File.Exists(update) && !File.Exists(tapped))
                     screen = Path.Combine(here, "waiting.png");
                 else if (File.Exists(titleTapped))
-                    screen = File.Exists(form) ? Path.Combine(here, "waiting.png") : Path.Combine(here, "lobby.png");
+                {
+                    if (File.Exists(form))
+                        screen = Path.Combine(here, "waiting.png");
+                    else if (File.Exists(popup) && !File.Exists(popupClosed))
+                        screen = Path.Combine(here, (File.Exists(popupTicked) || File.Exists(popupPrechecked)) ? "popup_on.png" : "popup_off.png");
+                    else
+                        screen = Path.Combine(here, "lobby.png");
+                }
                 else
                     screen = Path.Combine(here, "screen.png");
                 using (Stream output = Console.OpenStandardOutput())
@@ -61,6 +72,8 @@ class PreviewTest {
                     string coords = cmd.Substring(tapPrefix.Length);
                     if (coords == "540 1000") File.WriteAllText(tapped, coords);
                     else if (coords == "540 1765") File.WriteAllText(titleTapped, coords);
+                    else if (coords == "449 1819") File.WriteAllText(popupTicked, coords);
+                    else if (coords == "63 1811") File.WriteAllText(popupClosed, coords);
                     else File.WriteAllText(unknownTap, coords);
                     break;
                 }

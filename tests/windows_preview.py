@@ -271,6 +271,23 @@ def base_lobby(template_dir):
         canvas.paste(tpl.convert("RGB"), (118, 1458))
     return canvas
 
+def base_popup(template_dir, checked):
+    canvas = base_lobby(template_dir)
+    with Image.open(template_dir / "recommend_text.png") as tpl:
+        canvas.paste(tpl.convert("RGB"), (484, 1798))
+    with Image.open(template_dir / "recommend_box_on.png") as tpl:
+        box = tpl.convert("RGB")
+    if not checked:
+        # Simulate an unticked checkbox: remove the green tick, keep the frame.
+        px = box.load()
+        for y in range(box.height):
+            for x in range(box.width):
+                r, g, b = px[x, y]
+                if g > 140 and g > r + 35 and g > b + 35:
+                    px[x, y] = (60, 66, 60)
+    canvas.paste(box, (424, 1794))
+    return canvas
+
 def test(adb):
     # Initial state: startup fill of the isolated ADB path, default daily tab.
     log_has("已载入 ADB：")
@@ -283,6 +300,7 @@ def test(adb):
     assert ctrl_text(TASKS_TITLE) == "任务列表" and ctrl_text(REPORT_TITLE) == "运行日志"
     assert ctrl_text(PANEL_TITLE) == "任务设置 · 登录"
     assert "TAP TO START" in ctrl_text(PANEL_DESC)
+    assert "今日不再显示" in ctrl_text(PANEL_DESC)
     assert "平台会员登录表单" in ctrl_text(PANEL_DESC)
     assert "停在此画面：游戏大厅" == ctrl_text(DONE_LABEL)
     text = read(LOG)
@@ -438,7 +456,8 @@ def test(adb):
     assert shot.width >= 900
     select_device(1)
     clear = adb.parent
-    for name in ["update", "tapped", "title_tapped", "loginform", "unknown_tap"]:
+    for name in ["update", "tapped", "title_tapped", "loginform", "unknown_tap",
+                 "popup", "popup_prechecked", "popup_ticked", "popup_closed"]:
         (clear / name).unlink(missing_ok=True)
     (clear / "slow").touch()
     click(LOGIN)
@@ -446,7 +465,7 @@ def test(adb):
     assert not enabled(ALL) and not enabled(NONE) and not enabled(CONNECT) and not enabled(LOGIN)
     assert enabled(CHECK_GUILD) and enabled(CLEAR), "tasks and clear remain responsive while waiting"
     log_has("登录流程完成：已进入 XXL 游戏大厅（1080×1920）。", 15)
-    log_has("更新确认点击 0 次，点击 TAP TO START 1 次。")
+    log_has("更新确认点击 0 次，点击 TAP TO START 1 次，主页推荐弹窗点击 0 次。")
     assert (clear / "title_tapped").read_text() == "540 1765"
     assert not (clear / "tapped").exists() and not (clear / "unknown_tap").exists()
     (clear / "slow").unlink(missing_ok=True)
@@ -461,7 +480,7 @@ def test(adb):
     for name in ["tapped", "title_tapped", "slow", "unknown_tap"]:
         (clear / name).unlink(missing_ok=True)
     click(LOGIN)
-    log_has("更新确认点击 1 次，点击 TAP TO START 1 次。", 15)
+    log_has("更新确认点击 1 次，点击 TAP TO START 1 次，主页推荐弹窗点击 0 次。", 15)
     assert (clear / "tapped").read_text() == "540 1000", (clear / "tapped").read_text()
     assert (clear / "title_tapped").read_text() == "540 1765"
     assert "登录流程完成：已进入 XXL 游戏大厅（1080×1920）。" in read(LOG)
@@ -469,6 +488,38 @@ def test(adb):
         (clear / name).unlink(missing_ok=True)
     wait(lambda: enabled(REFRESH) and enabled(LOGIN), "update login idle")
     passed("update dialog context taps the confirmed button once then enters the lobby")
+
+    # 主页推荐 popup (unticked): tick 今日不再显示, then close via the lower-left button.
+    click(CLEAR)
+    wait(lambda: read(LOG) == "", "log cleared for popup flow")
+    (clear / "popup").touch()
+    click(LOGIN)
+    log_has("登录流程完成：已进入 XXL 游戏大厅（1080×1920）。", 15)
+    log_has("主页推荐弹窗点击 2 次。", 15)
+    assert (clear / "title_tapped").read_text() == "540 1765"
+    assert (clear / "popup_ticked").read_text() == "449 1819"
+    assert (clear / "popup_closed").read_text() == "63 1811"
+    assert not (clear / "unknown_tap").exists() and not (clear / "tapped").exists()
+    wait(lambda: enabled(REFRESH) and enabled(LOGIN), "popup login idle")
+    screenshot("ui-login-popup.png")
+    for name in ["popup", "popup_ticked", "popup_closed", "title_tapped"]:
+        (clear / name).unlink(missing_ok=True)
+
+    # Already ticked popup: leave the checkbox alone (a blind tap would untick it), only close.
+    click(CLEAR)
+    wait(lambda: read(LOG) == "", "log cleared for prechecked popup flow")
+    (clear / "popup").touch()
+    (clear / "popup_prechecked").touch()
+    click(LOGIN)
+    log_has("登录流程完成：已进入 XXL 游戏大厅（1080×1920）。", 15)
+    log_has("主页推荐弹窗点击 1 次。", 15)
+    assert not (clear / "popup_ticked").exists(), "checked checkbox must not be tapped"
+    assert (clear / "popup_closed").read_text() == "63 1811"
+    assert not (clear / "unknown_tap").exists()
+    wait(lambda: enabled(REFRESH) and enabled(LOGIN), "prechecked popup login idle")
+    for name in ["popup", "popup_prechecked", "popup_closed", "title_tapped"]:
+        (clear / name).unlink(missing_ok=True)
+    passed("主页推荐 popup: ticks 今日不再显示 only when unticked, then closes and enters the lobby")
 
     # Platform member login form: error and pause without attempting any login or captcha.
     click(CLEAR)
@@ -572,6 +623,8 @@ def main():
         cover = base_cover(ROOT / "assets" / "login")
         cover.save(adb.with_name("screen.png"))
         base_lobby(ROOT / "assets" / "login").save(adb.with_name("lobby.png"))
+        base_popup(ROOT / "assets" / "login", True).save(adb.with_name("popup_on.png"))
+        base_popup(ROOT / "assets" / "login", False).save(adb.with_name("popup_off.png"))
         Image.new("RGB", (1080, 1920), (8, 10, 14)).save(adb.with_name("waiting.png"))
         passed("Windows x64 app and compiled ADB fixture")
         fixture_env = {**os.environ, "ANDROID_SDK_ROOT": str(sdk)}
