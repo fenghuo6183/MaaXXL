@@ -8,6 +8,7 @@ use maa_xxl::credentials::{self, Credentials};
 use maa_xxl::login::{self, LoginOutcome};
 use maa_xxl::market::{self, MarketOptions, MarketOutcome};
 use maa_xxl::ports::{self, Discovery};
+use maa_xxl::quest::{self, QuestOutcome};
 use maa_xxl::sortie::{
     self, SortieMode, SortieOutcome, SortieSettings, StoryDifficulty, StoryTarget,
 };
@@ -192,6 +193,8 @@ const WARN_SOFT: u32 = rgb(254, 243, 226);
 const LOGIN_DESC: &str = "打开 XXL，等待开场动画结束；如出现版本更新确认，只点击确认更新，然后点击标题画面 TAP TO START 进入游戏大厅并停在大厅；若弹出「主页推荐」公告（底部有「今日不再显示」），未勾选时先点复选框，再点左下角返回按钮关闭弹窗；若填写并保存了账号密码，遇到平台会员登录表单或滑块验证时会自动用账号密码登录；未填写账号密码或出现已登入提示时直接报错并暂停。";
 const MARKET_DESC: &str = "进入每日市集，自动领取带 FREE 标识的免费商品，并按下方勾选尝试购买打折或金币出售的金、银酒铃；每次购买只买 1 件，默认不勾选任何付费项。购买前会在购买面板复核币种与按钮，无法确认结果时立即停止并提示人工核对。";
 const MARKET_NOTE: &str = "免费商品：带 FREE 标识且未售完的直接领取 1 件。\r\n付费铃铛：只购买下方已勾选的类别，每类至多 1 件；默认全部不勾选。\r\n打折铃铛使用钻石（彩色宝石）支付；金币铃铛使用金币支付。\r\n每次购买只买 1 件，不会点击数量加号；面板校验不符会取消并跳过。";
+const QUEST_DESC: &str = "进入每日任务页面，先检查并领取进度 20 的绿色宝箱（20 体力），再点击一次“一键领取”，最后返回游戏大厅；只领取进度 20 体力宝箱与“一键领取”，不点击任务行的“前往”或单个“领取”。";
+const QUEST_NOTE: &str = "执行方式：只领取进度 20 宝箱（20 体力）与“一键领取”，不点击“前往”或其他任务行。\r\n进度 20 宝箱已领取时会跳过；尚未解锁时先执行“一键领取”，解锁后再领取一次。\r\n每次点击前都会重新识别画面与按钮位置，不按固定坐标盲点。\r\n若点击后未识别到奖励弹层、任务仍显示可领取或宝箱状态无法确认，会立即停止并报错，不会重复点击。\r\n完成后返回并停在游戏大厅；随后运行出击即可使用领取到的体力。";
 const DONE_LABEL_TEXT: &str = "停在此画面：游戏大厅";
 
 fn market_option_label(id: usize) -> &'static str {
@@ -278,11 +281,12 @@ const TASKS: [Task; 8] = [
     },
     Task {
         name: "任务",
-        desc: "进入任务界面，领取已解锁且可领取的奖励。",
+        desc: QUEST_DESC,
         plan: &[
-            "进入任务界面",
-            "识别已解锁且可领取的条目",
-            "领取奖励并记录结果",
+            "从大厅进入每日任务页面",
+            "领取进度 20 体力宝箱（20 体力）",
+            "点击一次“一键领取”并关闭奖励弹层",
+            "返回游戏大厅并记录结果",
         ],
     },
     Task {
@@ -888,6 +892,7 @@ enum Request {
     Login(Device, Option<Credentials>),
     Market(Device, MarketOptions),
     Sortie(Device, SortieSettings),
+    Quest(Device),
 }
 enum Response {
     Devices(Discovery, bool),
@@ -895,6 +900,7 @@ enum Response {
     Login(Device, LoginOutcome),
     Market(Device, MarketOutcome),
     Sortie(Device, Result<SortieOutcome, String>),
+    Quest(Device, Result<QuestOutcome, String>),
 }
 type Outcome = Result<Response, String>;
 
@@ -922,6 +928,10 @@ impl Request {
                     Err(sortie::unsupported_reason(settings.mode))
                 };
                 Ok(Response::Sortie(device, outcome))
+            }
+            Self::Quest(device) => {
+                let outcome = quest::run(&adb, &device);
+                Ok(Response::Quest(device, outcome))
             }
         }
     }
@@ -1309,7 +1319,7 @@ impl App {
             (CHECK_SORTIE, w!("BUTTON"), "出击", button),
             (CHECK_WORK, w!("BUTTON"), "打工 · 待开发", button),
             (CHECK_SUMMON, w!("BUTTON"), "召唤 · 待开发", button),
-            (CHECK_QUEST, w!("BUTTON"), "任务 · 待开发", button),
+            (CHECK_QUEST, w!("BUTTON"), "任务", button),
             (CHECK_MARKET, w!("BUTTON"), "市集", button),
             (OPT_SILVER_20, w!("BUTTON"), "20%OFF 银酒铃", button),
             (OPT_SILVER_50, w!("BUTTON"), "50%OFF 银酒铃", button),
@@ -1329,7 +1339,7 @@ impl App {
             (
                 SETTINGS_HELP,
                 w!("STATIC"),
-                "1. 在 MuMu 中开启本机 ADB 调试。\r\n2. 保持 ADB 路径为 MuMu 自带的 adb.exe。\r\n3. 端口默认留空，自动匹配正在运行的实例；多开时可手动填写后点击“连接端口”。\r\n4. 回到“日常”页，选中要运行的任务（登录、出击或市集）并确认其已勾选（市集付费项按需勾选）；出击需在任务设置中选择模式（主线可选普通/困难并填写目标章节与关卡），选择设备后点击右上角“运行任务”。\r\n5. 执行过程与结果会记录在右侧“运行日志”中，可随时清空。\r\n6. 在“日常”页的“登录”任务下可填写平台账号与密码并点击“保存”（使用 Windows DPAPI 加密保存在本机，仅当前用户可解密）；遇到平台会员登录表单或滑块验证时会自动用保存的账号密码登录（拖动滑块需模拟器已开启 root）；出现已登入提示时仍会暂停。\r\n7. 出击模式：主线普通难度刷取升级材料、困难难度刷取角色碎片与突破材料等（均可指定章节与关卡，留空自动选最上方已解锁的三星关卡）；支线刷取观光工坊果冻工坊 LV1（升级材料）；活动速通「出包-4」；挑战中的其他入口仍在开发。",
+                "1. 在 MuMu 中开启本机 ADB 调试。\r\n2. 保持 ADB 路径为 MuMu 自带的 adb.exe。\r\n3. 端口默认留空，自动匹配正在运行的实例；多开时可手动填写后点击“连接端口”。\r\n4. 回到“日常”页，选中要运行的任务（登录、出击、任务或市集）并确认其已勾选（市集付费项按需勾选；“任务”会自动先领取进度 20 体力宝箱（20 体力）再点击一次“一键领取”）；出击需在任务设置中选择模式（主线可选普通/困难并填写目标章节与关卡），选择设备后点击右上角“运行任务”。\r\n5. 执行过程与结果会记录在右侧“运行日志”中，可随时清空。\r\n6. 在“日常”页的“登录”任务下可填写平台账号与密码并点击“保存”（使用 Windows DPAPI 加密保存在本机，仅当前用户可解密）；遇到平台会员登录表单或滑块验证时会自动用保存的账号密码登录（拖动滑块需模拟器已开启 root）；出现已登入提示时仍会暂停。\r\n7. 出击模式：主线普通难度刷取升级材料、困难难度刷取角色碎片与突破材料等（均可指定章节与关卡，留空自动选最上方已解锁的三星关卡）；支线刷取观光工坊果冻工坊 LV1（升级材料）；活动速通「出包-4」；挑战中的其他入口仍在开发。",
                 SS_NOPREFIX,
             ),
             (DETAIL_BODY, w!("EDIT"), "", memo),
@@ -1528,7 +1538,9 @@ impl App {
         self.set(PANEL_TITLE, &format!("任务设置 · {}", task.name));
         self.set(PANEL_DESC, task.desc);
         if index > 0 {
-            if index == 7 {
+            if index == 6 {
+                self.set(DETAIL_BODY, QUEST_NOTE);
+            } else if index == 7 {
                 self.set(DETAIL_BODY, MARKET_NOTE);
             } else if index == 3 {
                 self.refresh_sortie_detail();
@@ -2120,7 +2132,7 @@ impl App {
 
     unsafe fn paint_daily_cards(&self, hdc: HDC, g: &Geometry) {
         let focus = self.focus_task.get();
-        let supported = focus == 0 || focus == 3 || focus == 7;
+        let supported = focus == 0 || focus == 3 || focus == 6 || focus == 7;
         let chip = RECT {
             left: g.middle.right() - 22 - 64,
             top: g.panel_title_y + 2,
@@ -2493,7 +2505,8 @@ impl App {
         let hdc = ds.hDC;
         let rect = ds.rcItem;
         let enabled = (ds.itemState & ODS_DISABLED_RAW) == 0;
-        let supported = id == CHECK_LOGIN || id == CHECK_SORTIE || id == CHECK_MARKET;
+        let supported =
+            id == CHECK_LOGIN || id == CHECK_SORTIE || id == CHECK_QUEST || id == CHECK_MARKET;
         let checked = supported && check_state(id);
         let focused = task_index(id) == Some(self.focus_task.get());
         let full = self.text(id);
@@ -2809,6 +2822,7 @@ impl App {
         let sortie_mode = self.sortie_mode.get();
         let on_daily = self.tab.get() == 0;
         let runnable = (focus == 0 && check_state(CHECK_LOGIN))
+            || (focus == 6 && check_state(CHECK_QUEST))
             || (focus == 7 && check_state(CHECK_MARKET))
             || (focus == 3 && check_state(CHECK_SORTIE) && sortie_mode.available());
         EnableWindow(
@@ -2927,42 +2941,39 @@ impl App {
                 self.enable_actions();
             }
             (id, 0) if id == CHECK_LOGIN || CHECK_TASKS.contains(&id) => {
-                if id == CHECK_LOGIN || id == CHECK_SORTIE || id == CHECK_MARKET {
+                if id == CHECK_LOGIN
+                    || id == CHECK_SORTIE
+                    || id == CHECK_QUEST
+                    || id == CHECK_MARKET
+                {
                     let checked = !check_state(id);
                     set_check_state(id, checked);
                     InvalidateRect(self.control(id), ptr::null(), 1);
-                    if id == CHECK_LOGIN {
-                        self.append_log(if checked {
-                            "已勾选“登录”。"
-                        } else {
-                            "已取消勾选“登录”；运行任务已禁用。"
-                        });
-                    } else if id == CHECK_SORTIE {
-                        self.append_log(if checked {
-                            "已勾选“出击”。"
-                        } else {
-                            "已取消勾选“出击”；运行任务已禁用。"
-                        });
+                    let name = match id {
+                        CHECK_LOGIN => "登录",
+                        CHECK_SORTIE => "出击",
+                        CHECK_QUEST => "任务",
+                        _ => "市集",
+                    };
+                    let text = if checked {
+                        format!("已勾选“{name}”。")
                     } else {
-                        self.append_log(if checked {
-                            "已勾选“市集”。"
-                        } else {
-                            "已取消勾选“市集”；运行任务已禁用。"
-                        });
-                    }
+                        format!("已取消勾选“{name}”；运行任务已禁用。")
+                    };
+                    self.append_log(&text);
                 }
                 self.set_focus_task(task_index(id).unwrap_or(0));
             }
             (ALL, 0) => {
-                for id in [CHECK_LOGIN, CHECK_SORTIE, CHECK_MARKET] {
+                for id in [CHECK_LOGIN, CHECK_SORTIE, CHECK_QUEST, CHECK_MARKET] {
                     set_check_state(id, true);
                     InvalidateRect(self.control(id), ptr::null(), 1);
                 }
-                self.append_log("已全选可执行任务（登录、市集、出击）。");
+                self.append_log("已全选可执行任务（登录、市集、出击、任务）。");
                 self.enable_actions();
             }
             (NONE, 0) => {
-                for id in [CHECK_LOGIN, CHECK_SORTIE, CHECK_MARKET] {
+                for id in [CHECK_LOGIN, CHECK_SORTIE, CHECK_QUEST, CHECK_MARKET] {
                     set_check_state(id, false);
                     InvalidateRect(self.control(id), ptr::null(), 1);
                 }
@@ -3088,6 +3099,7 @@ impl App {
                                 self.start(Request::Login(d, credentials));
                             }
                             7 => self.start(Request::Market(d, market_options_from_state())),
+                            6 => self.start(Request::Quest(d)),
                             3 => {
                                 let mode = self.sortie_mode.get();
                                 if mode.available() {
@@ -3138,6 +3150,7 @@ impl App {
             Request::Login(..) => 1u8,
             Request::Market(..) => 2u8,
             Request::Sortie(..) => 3u8,
+            Request::Quest(..) => 4u8,
             _ => 0u8,
         };
         let start_msg = match &request {
@@ -3201,6 +3214,10 @@ impl App {
                     label, d.serial
                 )
             }
+            Request::Quest(d) => format!(
+                "运行任务“任务”：{}（先领取进度 20 体力宝箱，再点击一次“一键领取”；最长等待 150 秒）",
+                d.serial
+            ),
         };
         if matches!(request, Request::Refresh) {
             self.set(PORT, "");
@@ -3342,6 +3359,39 @@ impl App {
                         Err(error) => self.append_log(&format!("失败：{error}")),
                     }
                 }
+                Ok(Response::Quest(d, outcome)) if self.selected().as_ref() == Some(&d) => {
+                    match outcome {
+                        Ok(outcome) => {
+                            let chest = if outcome.chest20_claimed {
+                                if outcome.chest20_initially_claimed {
+                                    "进度 20 体力宝箱此前已领取，已跳过"
+                                } else {
+                                    "已领取进度 20 体力宝箱（20 体力）"
+                                }
+                            } else {
+                                "进度 20 体力宝箱未领取"
+                            };
+                            let onekey = if outcome.onekey_clicked {
+                                if outcome.onekey_reward_popup {
+                                    "一键领取已点击并识别到奖励弹层"
+                                } else {
+                                    "一键领取已点击（当前无可领取奖励）"
+                                }
+                            } else {
+                                "一键领取未点击"
+                            };
+                            self.append_log(&format!("任务流程完成：{chest}；{onekey}。"));
+                            for note in &outcome.notes {
+                                self.append_log(&format!("· {note}"));
+                            }
+                            self.append_log(&format!(
+                                "用时 {:.1} 秒。",
+                                outcome.elapsed.as_secs_f64()
+                            ));
+                        }
+                        Err(error) => self.append_log(&format!("失败：{error}")),
+                    }
+                }
                 _ => self.append_log("选择已变化，上一条结果已丢弃。"),
             }
         }
@@ -3361,6 +3411,8 @@ impl App {
                 self.append_log(&format!("正在进行市集领取与购买…（已用时 {secs} 秒）"));
             } else if self.task_kind.get() == 3 {
                 self.append_log(&format!("正在进行出击流程…（已用时 {secs} 秒）"));
+            } else if self.task_kind.get() == 4 {
+                self.append_log(&format!("正在进行任务领取流程…（已用时 {secs} 秒）"));
             } else {
                 self.append_log(&format!(
                     "仍在等待 XXL 标题画面或游戏大厅…（已等待 {secs} 秒，最长 120 秒）"
