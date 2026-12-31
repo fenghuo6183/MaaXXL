@@ -1,4 +1,4 @@
-﻿//! 主线章节/关卡编号的离线 OCR 与普通关卡费用 NCC 核验。
+//! 主线章节/关卡编号的离线 OCR 与普通关卡费用 NCC 核验。
 //!
 //! 算法移植自公开素材库 Higanoneko-MAAXXL（MIT）的 `agent/battle/story.py`：
 //! 720x1280 基准帧上提取亮色连通域，按形状筛出数字与连字符，与 30x36 归一化
@@ -200,51 +200,59 @@ struct Patterns {
     stage: Vec<Vec<Vec<f32>>>,
 }
 
-fn pattern_from_png(bytes: &[u8]) -> Vec<f32> {
-    let frame = decode(bytes).expect("digit mask png must decode");
+fn pattern_from_png(bytes: &[u8]) -> Result<Vec<f32>, String> {
+    let frame = decode(bytes).map_err(|_| "内置数字字模 PNG 解码失败。".to_string())?;
     let (w, h) = (frame.width as usize, frame.height as usize);
     let mut gray = vec![0_u8; w * h];
     for (i, px) in frame.bgra.as_chunks::<4>().0.iter().enumerate() {
         gray[i] = px[0];
     }
-    resize_channel(&gray, w, h, 0, 0, w, h, 30, 36)
+    Ok(resize_channel(&gray, w, h, 0, 0, w, h, 30, 36))
 }
 
-fn patterns() -> &'static Patterns {
-    static PATTERNS: OnceLock<Patterns> = OnceLock::new();
-    PATTERNS.get_or_init(|| {
-        const CHAPTER: [&[u8]; 10] = [
-            include_bytes!("../assets/story/target/raw/chapter_0.png"),
-            include_bytes!("../assets/story/target/raw/chapter_1.png"),
-            include_bytes!("../assets/story/target/raw/chapter_2.png"),
-            include_bytes!("../assets/story/target/raw/chapter_3.png"),
-            include_bytes!("../assets/story/target/raw/chapter_4.png"),
-            include_bytes!("../assets/story/target/raw/chapter_5.png"),
-            include_bytes!("../assets/story/target/raw/chapter_6.png"),
-            include_bytes!("../assets/story/target/raw/chapter_7.png"),
-            include_bytes!("../assets/story/target/raw/chapter_8.png"),
-            include_bytes!("../assets/story/target/raw/chapter_9.png"),
-        ];
-        const STAGE: [&[u8]; 10] = [
-            include_bytes!("../assets/story/target/raw/stage_0.png"),
-            include_bytes!("../assets/story/target/raw/stage_1.png"),
-            include_bytes!("../assets/story/target/raw/stage_2.png"),
-            include_bytes!("../assets/story/target/raw/stage_3.png"),
-            include_bytes!("../assets/story/target/raw/stage_4.png"),
-            include_bytes!("../assets/story/target/raw/stage_5.png"),
-            include_bytes!("../assets/story/target/raw/stage_6.png"),
-            include_bytes!("../assets/story/target/raw/stage_7.png"),
-            include_bytes!("../assets/story/target/raw/stage_8.png"),
-            include_bytes!("../assets/story/target/raw/stage_9.png"),
-        ];
-        let chapter = CHAPTER.iter().map(|b| vec![pattern_from_png(b)]).collect();
-        let mut stage: Vec<Vec<Vec<f32>>> =
-            STAGE.iter().map(|b| vec![pattern_from_png(b)]).collect();
-        stage[6].push(pattern_from_png(include_bytes!(
-            "../assets/story/target/raw/stage_6_shift.png"
-        )));
-        Patterns { chapter, stage }
-    })
+fn patterns() -> Result<&'static Patterns, String> {
+    static PATTERNS: OnceLock<Result<Patterns, String>> = OnceLock::new();
+    PATTERNS
+        .get_or_init(|| {
+            const CHAPTER: [&[u8]; 10] = [
+                include_bytes!("../assets/story/target/raw/chapter_0.png"),
+                include_bytes!("../assets/story/target/raw/chapter_1.png"),
+                include_bytes!("../assets/story/target/raw/chapter_2.png"),
+                include_bytes!("../assets/story/target/raw/chapter_3.png"),
+                include_bytes!("../assets/story/target/raw/chapter_4.png"),
+                include_bytes!("../assets/story/target/raw/chapter_5.png"),
+                include_bytes!("../assets/story/target/raw/chapter_6.png"),
+                include_bytes!("../assets/story/target/raw/chapter_7.png"),
+                include_bytes!("../assets/story/target/raw/chapter_8.png"),
+                include_bytes!("../assets/story/target/raw/chapter_9.png"),
+            ];
+            const STAGE: [&[u8]; 10] = [
+                include_bytes!("../assets/story/target/raw/stage_0.png"),
+                include_bytes!("../assets/story/target/raw/stage_1.png"),
+                include_bytes!("../assets/story/target/raw/stage_2.png"),
+                include_bytes!("../assets/story/target/raw/stage_3.png"),
+                include_bytes!("../assets/story/target/raw/stage_4.png"),
+                include_bytes!("../assets/story/target/raw/stage_5.png"),
+                include_bytes!("../assets/story/target/raw/stage_6.png"),
+                include_bytes!("../assets/story/target/raw/stage_7.png"),
+                include_bytes!("../assets/story/target/raw/stage_8.png"),
+                include_bytes!("../assets/story/target/raw/stage_9.png"),
+            ];
+            let chapter = CHAPTER
+                .iter()
+                .map(|b| pattern_from_png(b).map(|p| vec![p]))
+                .collect::<Result<Vec<_>, _>>()?;
+            let mut stage: Vec<Vec<Vec<f32>>> = STAGE
+                .iter()
+                .map(|b| pattern_from_png(b).map(|p| vec![p]))
+                .collect::<Result<Vec<_>, _>>()?;
+            stage[6].push(pattern_from_png(include_bytes!(
+                "../assets/story/target/raw/stage_6_shift.png"
+            ))?);
+            Ok(Patterns { chapter, stage })
+        })
+        .as_ref()
+        .map_err(|e| e.clone())
 }
 
 fn digit_distance(sample: &[f32], pattern: &[f32]) -> f64 {
@@ -303,10 +311,10 @@ fn number(
 }
 
 /// 在 720 帧上用已定位的章节星标（720 坐标）读取章节编号。
-pub(crate) fn chapters(frame: &Frame, stars: &[(u32, u32)]) -> Vec<OcrLabel> {
+pub(crate) fn chapters(frame: &Frame, stars: &[(u32, u32)]) -> Result<Vec<OcrLabel>, String> {
     let (w, h) = (frame.width, frame.height);
     let mask = ink_mask(frame);
-    let pats = patterns();
+    let pats = patterns()?;
     let mut out = Vec::new();
     for &(sx, sy) in stars {
         if sy < 308 || sx < 48 || sy < 181 {
@@ -338,14 +346,14 @@ pub(crate) fn chapters(frame: &Frame, stars: &[(u32, u32)]) -> Vec<OcrLabel> {
             });
         }
     }
-    out
+    Ok(out)
 }
 
 /// 在 720 帧上识别关卡编号（形如 `12-4`），返回连字符框位置。
-pub(crate) fn stages(frame: &Frame) -> Vec<OcrLabel> {
+pub(crate) fn stages(frame: &Frame) -> Result<Vec<OcrLabel>, String> {
     let (w, h) = (frame.width, frame.height);
     let mask = ink_mask(frame);
-    let pats = patterns();
+    let pats = patterns()?;
     let glyphs = components(&mask, w, h, 250, 141, 318, 936);
     let mut digits: Vec<Component> = glyphs
         .iter()
@@ -429,7 +437,7 @@ pub(crate) fn stages(frame: &Frame) -> Vec<OcrLabel> {
         }
     }
     labels.sort_by_key(|l| l.y);
-    labels
+    Ok(labels)
 }
 
 /// 滑动前后同一页的判定：编号数量、章节/关卡与各框坐标差不超过 4 像素。

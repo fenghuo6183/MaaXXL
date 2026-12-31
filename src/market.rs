@@ -1091,11 +1091,11 @@ fn detect_cells(frame: &Frame, tpls: &Templates) -> Vec<Cell> {
                 start = Some(i);
                 last = i;
             }
-            Some(_) => {
+            Some(s) => {
                 let gap = i - last - 1;
                 let crossed = divider[last + 1..i].iter().any(|v| *v);
                 if gap > 20 || crossed {
-                    runs.push((start.unwrap(), last));
+                    runs.push((s, last));
                     start = Some(i);
                 }
                 last = i;
@@ -1602,7 +1602,9 @@ pub fn run<T: Transport>(
             "当前画面既不是每日市集也不是游戏大厅：请先完成登录或手动打开每日市集。".into(),
         );
     }
-    let mut shot = grid.unwrap();
+    let Some(mut shot) = grid else {
+        return Err("未能获取每日市集页面截图。".into());
+    };
     let mut outcome = MarketOutcome::default();
     let mut free_seen: HashSet<u64> = HashSet::new();
     let mut paid_done: HashSet<PaidCategory> = HashSet::new();
