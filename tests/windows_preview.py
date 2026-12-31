@@ -265,6 +265,12 @@ def base_cover(template_dir):
             canvas.paste(tpl.convert("RGB"), (x, y))
     return canvas
 
+def base_lobby(template_dir):
+    canvas = Image.new("RGB", (1080, 1920), (15, 22, 30))
+    with Image.open(template_dir / "lobby_market.png") as tpl:
+        canvas.paste(tpl.convert("RGB"), (118, 1458))
+    return canvas
+
 def test(adb):
     # Initial state: startup fill of the isolated ADB path, default daily tab.
     log_has("已载入 ADB：")
@@ -277,7 +283,8 @@ def test(adb):
     assert ctrl_text(TASKS_TITLE) == "任务列表" and ctrl_text(REPORT_TITLE) == "运行日志"
     assert ctrl_text(PANEL_TITLE) == "任务设置 · 登录"
     assert "TAP TO START" in ctrl_text(PANEL_DESC)
-    assert "停在此画面：TAP TO START" == ctrl_text(DONE_LABEL)
+    assert "平台会员登录表单" in ctrl_text(PANEL_DESC)
+    assert "停在此画面：游戏大厅" == ctrl_text(DONE_LABEL)
     text = read(LOG)
     assert re.search(r"\[\d{2}:\d{2}:\d{2}\] MaaXXL 已启动。", text), text
     for i in REMOVED:
@@ -426,40 +433,57 @@ def test(adb):
     wait(lambda: enabled(LOGIN), "login re-enabled after version error")
     passed("device selection updates port; offline, unauthorized and Android 9 rejected")
 
-    # Real login flow against mock: background wait, title match, no tap on normal path.
+    # Real login flow against mock: background wait, title tap, then lobby.
     shot = screenshot("ui-daily-ready.png")
     assert shot.width >= 900
     select_device(1)
     clear = adb.parent
-    (clear / "update").unlink(missing_ok=True)
-    (clear / "tapped").unlink(missing_ok=True)
+    for name in ["update", "tapped", "title_tapped", "loginform", "unknown_tap"]:
+        (clear / name).unlink(missing_ok=True)
     (clear / "slow").touch()
     click(LOGIN)
     wait(lambda: not enabled(REFRESH), "login running", 4)
     assert not enabled(ALL) and not enabled(NONE) and not enabled(CONNECT) and not enabled(LOGIN)
     assert enabled(CHECK_GUILD) and enabled(CLEAR), "tasks and clear remain responsive while waiting"
-    log_has("登录流程完成：已显示 XXL 标题画面 TAP TO START（1080×1920）。", 15)
-    log_has("更新确认点击 0 次；未点击开始，停在此画面。")
-    assert not (clear / "tapped").exists(), "normal login must never tap"
+    log_has("登录流程完成：已进入 XXL 游戏大厅（1080×1920）。", 15)
+    log_has("更新确认点击 0 次，点击 TAP TO START 1 次。")
+    assert (clear / "title_tapped").read_text() == "540 1765"
+    assert not (clear / "tapped").exists() and not (clear / "unknown_tap").exists()
     (clear / "slow").unlink(missing_ok=True)
     wait(lambda: enabled(REFRESH) and enabled(LOGIN), "login idle")
     screenshot("ui-login-done.png")
-    passed("login waits in background, matches title cover, reports 0 taps and never taps title")
+    passed("login waits in background, taps TAP TO START once and reports the settled lobby")
 
     # Update dialog: only a clickable confirm with update context is tapped.
     click(CLEAR)
     wait(lambda: read(LOG) == "", "log cleared for update flow")
     (clear / "update").touch()
-    for name in ["tapped", "slow"]:
+    for name in ["tapped", "title_tapped", "slow", "unknown_tap"]:
         (clear / name).unlink(missing_ok=True)
     click(LOGIN)
-    log_has("更新确认点击 1 次；未点击开始，停在此画面。", 15)
+    log_has("更新确认点击 1 次，点击 TAP TO START 1 次。", 15)
     assert (clear / "tapped").read_text() == "540 1000", (clear / "tapped").read_text()
-    assert "登录流程完成：已显示 XXL 标题画面 TAP TO START（1080×1920）。" in read(LOG)
-    (clear / "update").unlink(missing_ok=True)
-    (clear / "tapped").unlink(missing_ok=True)
+    assert (clear / "title_tapped").read_text() == "540 1765"
+    assert "登录流程完成：已进入 XXL 游戏大厅（1080×1920）。" in read(LOG)
+    for name in ["update", "tapped", "title_tapped", "unknown_tap"]:
+        (clear / name).unlink(missing_ok=True)
     wait(lambda: enabled(REFRESH) and enabled(LOGIN), "update login idle")
-    passed("update dialog context taps the confirmed button once then reaches title cover")
+    passed("update dialog context taps the confirmed button once then enters the lobby")
+
+    # Platform member login form: error and pause without attempting any login or captcha.
+    click(CLEAR)
+    wait(lambda: read(LOG) == "", "log cleared for platform form flow")
+    (clear / "loginform").touch()
+    for name in ["tapped", "title_tapped", "unknown_tap"]:
+        (clear / name).unlink(missing_ok=True)
+    click(LOGIN)
+    log_has("失败：检测到「平台会员登录」表单：登录流程已报错并暂停，不会自动登录或通过验证。请先在模拟器中手动登录后重试。", 15)
+    assert (clear / "title_tapped").read_text() == "540 1765"
+    assert not (clear / "tapped").exists() and not (clear / "unknown_tap").exists()
+    for name in ["loginform", "title_tapped"]:
+        (clear / name).unlink(missing_ok=True)
+    wait(lambda: enabled(REFRESH) and enabled(LOGIN), "platform form login idle")
+    passed("platform member login form errors and pauses without clicking login or verification")
 
     # Connect port on Settings tab, invalid port, empty list.
     click(TAB_SETTINGS)
@@ -547,6 +571,7 @@ def main():
         require_x64(adb)
         cover = base_cover(ROOT / "assets" / "login")
         cover.save(adb.with_name("screen.png"))
+        base_lobby(ROOT / "assets" / "login").save(adb.with_name("lobby.png"))
         Image.new("RGB", (1080, 1920), (8, 10, 14)).save(adb.with_name("waiting.png"))
         passed("Windows x64 app and compiled ADB fixture")
         fixture_env = {**os.environ, "ANDROID_SDK_ROOT": str(sdk)}

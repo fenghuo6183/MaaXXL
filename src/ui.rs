@@ -146,8 +146,8 @@ const WARN: u32 = rgb(180, 83, 9);
 const WARN_DOT: u32 = rgb(217, 119, 6);
 const WARN_SOFT: u32 = rgb(254, 243, 226);
 
-const LOGIN_DESC: &str = "打开 XXL，等待开场动画结束；如出现版本更新确认，只点击确认更新，停在标题画面 TAP TO START，不点击开始。";
-const DONE_LABEL_TEXT: &str = "停在此画面：TAP TO START";
+const LOGIN_DESC: &str = "打开 XXL，等待开场动画结束；如出现版本更新确认，只点击确认更新，然后点击标题画面 TAP TO START 进入游戏大厅并停在大厅；若出现平台会员登录表单、滑块验证或已登入提示，直接报错并暂停。";
+const DONE_LABEL_TEXT: &str = "停在此画面：游戏大厅";
 
 const fn rgb(r: u32, g: u32, b: u32) -> u32 {
     r | (g << 8) | (b << 16)
@@ -1054,7 +1054,7 @@ impl App {
             (
                 SETTINGS_HELP,
                 w!("STATIC"),
-                "1. 在 MuMu 中开启本机 ADB 调试。\r\n2. 保持 ADB 路径为 MuMu 自带的 adb.exe。\r\n3. 端口默认留空，自动匹配正在运行的实例；多开时可手动填写后点击“连接端口”。\r\n4. 回到“日常”页，确认已勾选“登录”，选择设备后点击底部“运行任务”。\r\n5. 执行过程与结果会记录在右侧“运行日志”中，可随时清空。",
+                "1. 在 MuMu 中开启本机 ADB 调试。\r\n2. 保持 ADB 路径为 MuMu 自带的 adb.exe。\r\n3. 端口默认留空，自动匹配正在运行的实例；多开时可手动填写后点击“连接端口”。\r\n4. 回到“日常”页，确认已勾选“登录”，选择设备后点击底部“运行任务”。\r\n5. 执行过程与结果会记录在右侧“运行日志”中，可随时清空。\r\n6. 登录遇到平台会员登录表单、滑块验证或已登入提示时会报错并暂停，不会自动登录；请先在模拟器中手动处理后重试。",
                 SS_NOPREFIX,
             ),
             (DETAIL_BODY, w!("EDIT"), "", memo),
@@ -1554,7 +1554,7 @@ impl App {
         }
         let geo = Geometry::new(w, h);
         let footer_hint = if self.tab.get() == 0 {
-            "完成后：停在 XXL 标题画面 TAP TO START"
+            "完成后：停在 XXL 游戏大厅"
         } else {
             "设置连接后回到“日常”页，选择设备后运行任务"
         };
@@ -2490,13 +2490,14 @@ impl App {
                 }
                 Ok(Response::Login(d, outcome)) if self.selected().as_ref() == Some(&d) => {
                     self.append_log(&format!(
-                        "登录流程完成：已显示 XXL 标题画面 TAP TO START（{}×{}）。",
+                        "登录流程完成：已进入 XXL 游戏大厅（{}×{}）。",
                         outcome.frame.width, outcome.frame.height
                     ));
                     self.append_log(&format!(
-                        "用时 {:.1} 秒，更新确认点击 {} 次；未点击开始，停在此画面。",
+                        "用时 {:.1} 秒，更新确认点击 {} 次，点击 TAP TO START {} 次。",
                         outcome.elapsed.as_secs_f64(),
-                        outcome.update_taps
+                        outcome.update_taps,
+                        outcome.title_taps
                     ));
                 }
                 _ => self.append_log("选择已变化，上一条结果已丢弃。"),
@@ -2515,7 +2516,7 @@ impl App {
         if bucket > self.login_shown_secs.get() {
             self.login_shown_secs.set(bucket);
             self.append_log(&format!(
-                "仍在等待 XXL 标题画面…（已等待 {secs} 秒，最长 120 秒）"
+                "仍在等待 XXL 标题画面或游戏大厅…（已等待 {secs} 秒，最长 120 秒）"
             ));
         }
     }
