@@ -12,7 +12,6 @@ body { font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", 
 .brandline { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
 .mark { width: 26px; height: 26px; border-radius: 8px; background: #0E6B4C; display: grid; place-items: center; }
 .wordmark { font-family: "Segoe UI Variable Display", "Segoe UI", "Microsoft YaHei UI", sans-serif; font-size: 16px; font-weight: 600; letter-spacing: -0.01em; }
-.wordmark-sub { font-size: 11px; color: #5E6D65; padding-left: 10px; border-left: 1px solid #D9E1DC; height: 13px; display: flex; align-items: center; margin-left: 2px; }
 h1 { font-size: 30px; font-weight: 600; letter-spacing: 0.01em; line-height: 1.2; color: #131C17; }
 h1 span { color: #0E6B4C; font-weight: 500; margin-left: 10px; font-size: 19px; letter-spacing: 0.02em; }
 .top-meta { text-align: right; font-size: 11.5px; color: #5E6D65; line-height: 1.7; }
@@ -125,7 +124,12 @@ h1 span { color: #0E6B4C; font-weight: 500; margin-left: 10px; font-size: 19px; 
 .sb-head-left span { font-size: 12px; color: #5E6D65; font-feature-settings: "tnum"; }
 .sb-head-acts { display: flex; gap: 6px; }
 .sb-smbtn { height: 28px; padding: 0 9px; border-radius: 7px; border: 1px solid #D7DFD9; background: #FFFFFF; font-size: 12px; font-weight: 500; color: #22302A; display: inline-flex; align-items: center; }
-.sb-scols { display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr); gap: 16px; background: #FBFCFB; border: 1px solid #E7EDE9; border-radius: 12px; padding: 12px 14px 14px; }
+.sb-srows { display: flex; flex-direction: column; gap: 8px; background: #FBFCFB; border: 1px solid #E7EDE9; border-radius: 12px; padding: 10px 12px 12px; }
+.sb-srow { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.sb-drow { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.sb-crow { display: grid; grid-template-columns: minmax(0, 0.86fr) minmax(0, 1.14fr); column-gap: 10px; align-items: end; }
+.sb-arow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 34%); column-gap: 10px; align-items: end; }
+.sb-acct { display: grid; grid-template-columns: 1fr 1fr auto; gap: 6px; align-items: end; }
 .sb-scol { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
 .sb-desc { font-size: 11.5px; line-height: 1.65; color: #4C5A53; }
 .sb-desc b { color: #0E6B4C; font-weight: 500; }
@@ -150,11 +154,11 @@ h1 span { color: #0E6B4C; font-weight: 500; margin-left: 10px; font-size: 19px; 
 <div class="board">
   <div class="top">
     <div>
-      <div class="brandline"><span class="mark"><svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="#FFFFFF" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 10.5 8.2 14l7.3-8"/></svg></span><span class="wordmark">MaaXXL</span><span class="wordmark-sub">XXL 日常助手</span></div>
+      <div class="brandline"><span class="mark"><svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="#FFFFFF" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 10.5 8.2 14l7.3-8"/></svg></span><span class="wordmark">MaaXXL</span></div>
       <h1>松岚<span>Pine Mist</span></h1>
       <div class="note" style="margin-top:6px; font-size:12px; color:#52625A;">瓷雾底、松墨绿与一条安静的仪表刻度：冷静、可信、精确的桌面操作台。</div>
     </div>
-    <div class="top-meta">MaaXXL 视觉语言规范 v1.5<br>2027-01-01 · 逻辑坐标 1200×800 · 最小 1040×640<br>Win32 / GDI+ / Per-Monitor V2 DPI</div>
+    <div class="top-meta">MaaXXL 视觉语言规范 v1.6<br>2027-01-01 · 逻辑坐标 1200×800 · 最小 1040×640<br>Win32 / GDI+ / Per-Monitor V2 DPI</div>
   </div>
 
   <div class="card">
@@ -190,7 +194,7 @@ h1 span { color: #0E6B4C; font-weight: 500; margin-left: 10px; font-size: 19px; 
     <div class="card" style="flex: 0.88; min-width: 0;">
       <h2>空间与圆角<em>4 点栅格；阴影统一为无，层级靠留白、细线与浅色块</em></h2>
       <div class="spacing-line"><span class="sl">4</span><div class="sb" style="width:4px"></div><span class="sl">8</span><div class="sb" style="width:8px"></div><span class="sl">12</span><div class="sb" style="width:12px"></div><span class="sl">16</span><div class="sb" style="width:16px"></div><span class="sl">20</span><div class="sb" style="width:20px"></div><span class="sl">24</span><div class="sb" style="width:24px"></div></div>
-      <div class="note">页边 16 · 栏距 16 · 面板内边距 20 · 控件间距 8–10 · 控件高 36 · 主按钮 42 · 任务行 54（任务名 + 说明两行） · 设备卡片 56（设置左列纵排） · 标签页 34 · 设置双栏每栏 371（1200 宽，栏距 24）</div>
+      <div class="note">页边 16 · 栏距 16 · 面板内边距 20 · 控件间距 8–10 · 控件高 36 · 主按钮 42 · 任务行 54（任务名 + 说明两行） · 设备卡片 56（设置第 2 行横排 3 列） · 标签页 34 · 设置卡三行分段（说明 / 执行设备 / 连接与账号）</div>
       <div class="hr"></div>
       <div class="note" style="margin-bottom:6px; color:#46554D; font-weight:500;">圆角</div>
       <div class="radii">
@@ -278,7 +282,7 @@ h1 span { color: #0E6B4C; font-weight: 500; margin-left: 10px; font-size: 19px; 
   </div>
 
   <div class="card">
-    <h2>宽主列的排法：有序任务列表、设置卡双栏<em>804px 主列里，任务列表按行序单列排列、每行带真实说明；设置卡 1200×800 一屏显示完、无截断滚动条</em></h2>
+    <h2>宽主列的排法：有序任务列表、设置卡三行<em>804px 主列里，任务列表按行序单列排列、每行带真实说明；设置卡按说明 → 执行设备 → 连接与账号三行分段，1200×800 一屏显示完、无截断滚动条</em></h2>
     <div style="display:grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr); gap: 24px;">
       <div>
         <span class="flabel">任务卡 · 单列有序列表 + 卡头收口</span>
@@ -295,26 +299,32 @@ h1 span { color: #0E6B4C; font-weight: 500; margin-left: 10px; font-size: 19px; 
         </div>
         <div class="note" style="margin-top:8px;">任务卡只显示已加入的 3 个任务（登录 / 出击 / 市集），行序 1 → 2 → 3 即执行顺序；每行 54px 高，任务名下方是取自实现的真实说明（单行省略）。卡头右侧并排三枚 28px 小按钮：「＋ 添加任务」（松雾底）→「全选」「清空」（描边）；默认 3 行时任务卡约 232px 高，把高度让给下方设置卡。</div>
       </div>      <div>
-        <span class="flabel">任务设置卡主体 · 两栏（1200 宽时每栏约 371px，栏距 24px）</span>
-        <div class="sb-scols">
-          <div class="sb-scol">
-            <div class="sb-desc">打开 XXL 进入游戏大厅并停留在大厅；出现公告弹窗时勾选「今日不再显示」再关闭；如提示版本更新，只点击确认更新，随后点击 TAP TO START。… <b>展开</b></div>
+        <span class="flabel">任务设置卡主体 · 三行（说明 → 执行设备 → 连接与账号）</span>
+        <div class="sb-srows">
+          <div class="sb-desc">打开 XXL 进入游戏大厅并停留在大厅；出现公告弹窗时勾选「今日不再显示」再关闭；如提示版本更新，只点击确认更新，随后点击 TAP TO START。… <b>展开</b></div>
+          <div class="sb-srow">
             <div class="sb-slabel"><span>执行设备</span><span>客户端类型：官服</span></div>
-            <div class="sb-dev on"><span class="dd"></span><span class="dn"><b>127.0.0.1:16384</b><em>MuMu-12 · Android 12</em></span><span class="chip ok" style="height:19px;font-size:10.5px;padding:0 6px;">device</span></div>
-            <div class="sb-dev"><span class="dd"></span><span class="dn"><b>127.0.0.1:15556</b><em>MuMu-12 · Android 12</em></span><span class="chip ok" style="height:19px;font-size:10.5px;padding:0 6px;">device</span></div>
+            <div class="sb-drow">
+              <div class="sb-dev on"><span class="dd"></span><span class="dn"><b>127.0.0.1:16384</b><em>MuMu-12 · Android 12</em></span><span class="chip ok" style="height:19px;font-size:10.5px;padding:0 6px;">device</span></div>
+              <div class="sb-dev"><span class="dd"></span><span class="dn"><b>127.0.0.1:15556</b><em>MuMu-12 · Android 12</em></span><span class="chip ok" style="height:19px;font-size:10.5px;padding:0 6px;">device</span></div>
+            </div>
           </div>
-          <div class="sb-scol">
-            <div class="sb-slabel">ADB 路径</div>
-            <div class="sb-inputrow"><span class="sb-input mono">D:\code\XXL M…\platform-tools\adb.exe</span><span class="sb-btn">选择</span></div>
-            <div class="sb-slabel">连接地址</div>
-            <div class="sb-inputrow"><span class="sb-input">127.0.0.1 : 留空</span><span class="sb-btn tonal">连接端口</span><span class="sb-btn">刷新</span><span class="sb-btn">诊断</span></div>
-            <div class="sb-slabel">账号 / 密码 / 保存</div>
-            <div class="sb-inputrow"><span class="sb-input">可留空</span><span class="sb-input">可留空</span><span class="sb-btn">保存</span></div>
-            <div class="sb-slabel">完成后</div>
-            <div class="sb-done">停在 XXL 游戏大厅</div>
+          <div class="sb-srow">
+            <div class="sb-crow">
+              <div class="sb-srow"><div class="sb-slabel">ADB 路径</div><div class="sb-inputrow"><span class="sb-input mono">D:\…\platform-tools\adb.exe</span><span class="sb-btn">选择</span></div></div>
+              <div class="sb-srow"><div class="sb-slabel">连接地址</div><div class="sb-inputrow"><span class="sb-input">127.0.0.1 : 留空</span><span class="sb-btn tonal">连接端口</span><span class="sb-btn">刷新</span><span class="sb-btn">诊断</span></div></div>
+            </div>
+            <div class="sb-arow">
+              <div class="sb-acct">
+                <div class="sb-srow"><div class="sb-slabel">账号</div><span class="sb-input">可留空</span></div>
+                <div class="sb-srow"><div class="sb-slabel">密码</div><span class="sb-input">可留空</span></div>
+                <span class="sb-btn" style="height:30px;">保存</span>
+              </div>
+              <div class="sb-srow"><div class="sb-slabel">完成后</div><div class="sb-done">停在 XXL 游戏大厅</div></div>
+            </div>
           </div>
         </div>
-        <div class="note" style="margin-top:8px;">左栏 = 说明（2–3 行）+ 执行设备（纵排 56px 卡片）；右栏 = ADB 路径 → 连接地址（输入与三个按钮同一行相邻）→ 账号 / 密码 / 保存 → 完成后。窄窗 1040（栏宽约 300）时地址按钮换到下一行，仍保持两栏；<b style="color:#46554D;">1200×800 下整张设置卡一屏显示完，不再在中途截断</b>。</div>
+        <div class="note" style="margin-top:8px;">第 1 行说明（整宽自然换行、可展开）；第 2 行执行设备（横向卡片，示意 2 张，界面实际 3 列；窄窗 2 列）；第 3 行连接与账号：ADB 路径与连接地址同一行，账号 / 密码 / 保存与完成后块同一行。窄窗 1040 时第 3 行两组各自换行、仍保持三行顺序；<b style="color:#46554D;">1200×800 下整张设置卡一屏显示完，无滚动条</b>。</div>
       </div>
     </div>
   </div>
