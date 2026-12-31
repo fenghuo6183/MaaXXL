@@ -7,6 +7,9 @@ class PreviewTest {
         string cmd = string.Join(" ", args);
         string update = Path.Combine(here, "update");
         string tapped = Path.Combine(here, "tapped");
+        string titleTapped = Path.Combine(here, "title_tapped");
+        string form = Path.Combine(here, "loginform");
+        string unknownTap = Path.Combine(here, "unknown_tap");
         switch (cmd) {
             case "devices -l":
                 Console.WriteLine("List of devices attached");
@@ -29,9 +32,13 @@ class PreviewTest {
                     File.WriteAllText(Path.Combine(here, "started"), "");
                     System.Threading.Thread.Sleep(1200);
                 }
-                string screen = (File.Exists(update) && !File.Exists(tapped))
-                    ? Path.Combine(here, "waiting.png")
-                    : Path.Combine(here, "screen.png");
+                string screen;
+                if (File.Exists(update) && !File.Exists(tapped))
+                    screen = Path.Combine(here, "waiting.png");
+                else if (File.Exists(titleTapped))
+                    screen = File.Exists(form) ? Path.Combine(here, "waiting.png") : Path.Combine(here, "lobby.png");
+                else
+                    screen = Path.Combine(here, "screen.png");
                 using (Stream output = Console.OpenStandardOutput())
                 using (Stream data = File.OpenRead(screen)) data.CopyTo(output);
                 break;
@@ -42,6 +49,8 @@ class PreviewTest {
             case "-s 127.0.0.1:16384 exec-out cat /data/local/tmp/maaxxl-ui.xml":
                 if (File.Exists(update) && !File.Exists(tapped))
                     Console.WriteLine("<hierarchy rotation=\"0\"><node text=\"发现新版本，请更新\" class=\"android.widget.FrameLayout\" clickable=\"false\" bounds=\"[0,0][1080,1920]\"><node text=\"确认更新\" class=\"android.widget.Button\" clickable=\"true\" bounds=\"[440,960][640,1040]\" /></node></hierarchy>");
+                else if (File.Exists(titleTapped) && File.Exists(form))
+                    Console.WriteLine("<hierarchy rotation=\"0\"><node text=\"平台会员登录\" class=\"android.widget.TextView\" clickable=\"false\" bounds=\"[460,790][621,827]\" /><node text=\"访客登录\" class=\"android.widget.TextView\" clickable=\"true\" bounds=\"[100,1000][300,1060]\" /></hierarchy>");
                 else
                     Console.WriteLine("<hierarchy rotation=\"0\"></hierarchy>");
                 break;
@@ -49,7 +58,10 @@ class PreviewTest {
             default:
                 const string tapPrefix = "-s 127.0.0.1:16384 shell input tap ";
                 if (cmd.StartsWith(tapPrefix)) {
-                    File.WriteAllText(tapped, cmd.Substring(tapPrefix.Length));
+                    string coords = cmd.Substring(tapPrefix.Length);
+                    if (coords == "540 1000") File.WriteAllText(tapped, coords);
+                    else if (coords == "540 1765") File.WriteAllText(titleTapped, coords);
+                    else File.WriteAllText(unknownTap, coords);
                     break;
                 }
                 return 10;

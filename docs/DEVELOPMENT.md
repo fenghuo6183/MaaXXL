@@ -21,13 +21,13 @@ MaaXXL 是无命令行参数的 Windows x64 桌面程序。当前界面只有「
 
 | 能力 | 已验证的证据 | 仍需验证 |
 | --- | --- | --- |
-| Windows 原生程序 | 从 release 构建实际运行窗口测试：`tests/windows_preview.py` 16 项全部 PASS，退出码 0；PE 检查为 Windows x64（AMD64 / PE32+） | 不同 DPI、字体缩放与真实桌面人工验收 |
+| Windows 原生程序 | 从 release 构建实际运行窗口测试：`tests/windows_preview.py` 17 项全部 PASS，退出码 0；PE 检查为 Windows x64（AMD64 / PE32+） | 不同 DPI、字体缩放与真实桌面人工验收 |
 | 原创「静序」界面 | 标题与标签分行、无顶栏状态小字/任务栏提示框/设置副标题、右上角常驻「运行任务」主按钮；自绘按钮保留原生 BUTTON / EDIT / LISTBOX / STATIC 句柄、控件 ID 与 WS_TABSTOP；三栏布局在 1184×761、最小 1080×700 与 1400×900 下无重叠、不越界 | 各设备真实桌面上的观感与高对比度检查 |
 | 设备连接 | 隔离的模拟 ADB 返回四台设备：离线、未授权、Android 9 均被拒绝并禁用运行；选择设备自动更新端口，手动端口 16384 连接成功，非法端口和空列表有独立提示；ADB 路径编辑会失效设备列表，文件对话框可用 | MuMu 不同版本、真实多开与断线恢复 |
-| 登录（模拟 + 早先真机单次） | `login::tests` 4 项：标题模板解码与空帧拒绝、RMS 区域匹配、更新确认上下文与可点击按钮判定。模拟流程覆盖等待标题、0 次点击与更新确认 1 次点击；早先真实 MuMu 冷启动 27.7 秒到达稳定标题封面并停止，未点击 `TAP TO START`、未进入大厅 | 新界面下真实设备端到端复核；登录流程继续进入大厅的步骤尚未实现；更新弹窗真机样本和其他版本/机型 |
+| 登录（模拟 + 早先真机单次） | `login::tests` 9 项：标题/大厅模板解码与空帧拒绝、RMS 区域匹配、更新确认上下文与可点击按钮判定、平台会员表单/滑块验证/已登入提示识别，以及点击 `TAP TO START` 一次进入大厅、更新确认后进入大厅、平台会员表单报错暂停的模拟流程。窗口测试覆盖等待标题、进入大厅与平台会员表单报错暂停；早先真实 MuMu 冷启动 27.7 秒到达稳定标题封面并停止，未点击 `TAP TO START`、未进入大厅 | 新流程在真实设备上的端到端复核；更新弹窗、平台会员表单真机样本和其他版本/机型；大厅仍可能出现的公告/签到弹窗处理尚未实现 |
 | 其余 7 个模块 | 仅在「日常」任务列表中显示「待开发」并可查看计划说明，不发送操作 | 公会、培欲、出击、打工、召唤、任务、市集的页面资料、识别与操作均未开始 |
 
-当前登录流程：核对 Android API ≥ 29，用 `monkey` 冷启动 `com.nightfun.xxlwoofia`，每 350 ms 截图，最长等待 120 秒；只有标题徽标、`TAP TO START` 文本和干净角标三处模板 RMS 均 ≤ 40 才判定到达稳定标题封面。等待期间，仅在界面转储同时存在「更新 / 新版本」上下文且按钮 clickable 为「确认 / 确认更新 / 确定」时才点击，最多 4 次；不点击 `TAP TO START`。
+当前登录流程：核对 Android API ≥ 29，用 `monkey` 冷启动 `com.nightfun.xxlwoofia`，每 350 ms 截图，最长等待 120 秒；只有标题徽标、`TAP TO START` 文本和干净角标三处模板 RMS 均 ≤ 40 才判定到达稳定标题封面。在点击开始前，仅在界面转储同时存在「更新 / 新版本」上下文且按钮 clickable 为「确认 / 确认更新 / 确定」时才点击，最多 4 次。到达稳定封面后点击一次 `TAP TO START`（540,1765），等待大厅市场区域模板 RMS ≤ 25。每次界面转储先检查阻断提示：出现「平台会员登录」表单、滑块验证「拖动拼图至空缺内完成验证」或「已登入，如需更换账号请先登出。」提示时，直接以明确错误结束并暂停，不点击登录、注册、访客登录、验证或确认按钮。
 
 ## 识别内核与模板（当前未接入窗口）
 
@@ -44,11 +44,11 @@ MaaXXL 是无命令行参数的 Windows x64 桌面程序。当前界面只有「
 | [src/main.rs](../src/main.rs) | Windows GUI 入口与启动错误提示（`#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]`）。 |
 | [src/ui.rs](../src/ui.rs) | 主窗口与控件。`place_topbar` 放置独立标题行、标签行和右上角「运行任务」；`Geometry` 计算三栏与设置布局；`apply_visibility` 只控制可见性，`enable_actions` 按标签、任务焦点、勾选、设备状态和是否空闲启用按钮；`paint_surface`/`draw_*` 负责双缓冲背景与 owner-draw 外观；`start`/`poll` 在窗口线程收发后台请求。 |
 | [src/adb.rs](../src/adb.rs) | `find_adb` 尝试 SDK、MuMu 与 PATH；过滤本机序列号、连接回环端口、诊断系统属性、`capture` 截图、`launch`/`dump_ui`/`tap` 供登录流程使用。 |
-| [src/login.rs](../src/login.rs) | 登录流程：标题模板匹配 `title_ready`、更新确认定位 `update_confirm_point`、启动与轮询。 |
+| [src/login.rs](../src/login.rs) | 登录流程：标题模板匹配 `title_ready`、大厅模板匹配 `lobby_ready`、阻断提示识别 `blocking_login_prompt`、更新确认定位 `update_confirm_point`、点击 `TAP TO START` 并轮询。 |
 | [src/ports.rs](../src/ports.rs) | 读取已注册 MuMu 实例的本机端口，只接受已启动且公开回环端口的实例。 |
 | [src/inspect.rs](../src/inspect.rs) | PNG 解码、模板加载与每日任务逐行判定（当前窗口不使用）。 |
 | [src/tests.rs](../src/tests.rs) · [tests/inspection.rs](../tests/inspection.rs) | 模拟 ADB 行为与识别内核的单元/集成测试。 |
-| [tests/windows_preview.py](../tests/windows_preview.py) · [tests/mock_adb.cs](../tests/mock_adb.cs) | 隔离启动 release EXE，用编译的模拟 ADB 和合成的标题素材做 16 项窗口端到端检查；Python 与 C# 仅用于测试。 |
+| [tests/windows_preview.py](../tests/windows_preview.py) · [tests/mock_adb.cs](../tests/mock_adb.cs) | 隔离启动 release EXE，用编译的模拟 ADB 和合成的标题/大厅素材做 17 项窗口端到端检查；Python 与 C# 仅用于测试。 |
 
 ## 开发者怎样复跑验收
 
@@ -62,9 +62,9 @@ Get-Content -Encoding utf8 local/preview-check/rust-native/suite.json
 Get-FileHash dist\MaaXXL.exe -Algorithm SHA256
 ```
 
-- Rust 单元测试 23 项（含登录模块 4 项）、集成测试 9 项。`cargo fmt --all -- --check`、`cargo clippy --offline --locked --all-targets -- -D warnings` 与 `cargo test --offline --locked` 均需通过。
-- 窗口脚本输出应包含 `ALL 16 CHECKS PASSED`，退出码为 0；`suite.json` 中 `tests` 为 16，`skipped`、`failures`、`errors` 均为 0，且 `exe_sha256` 与 `Get-FileHash` 一致。
-- 窗口检查覆盖：X64 PE 检查、启动文案与被移除控件、原生控件语义、三栏几何、任务勾选与焦点、设置页共享控件和常驻日志、模拟设备刷新与四态诊断、登录等待与零点击、更新弹窗确认一次、端口连接与非法端口、空设备提示、ADB 路径编辑与文件对话框、最小/宽窗口缩放、空刷新恢复、进程干净退出。
+- Rust 单元测试 28 项（含登录模块 9 项）、集成测试 9 项。`cargo fmt --all -- --check`、`cargo clippy --offline --locked --all-targets -- -D warnings` 与 `cargo test --offline --locked` 均需通过。
+- 窗口脚本输出应包含 `ALL 17 CHECKS PASSED`，退出码为 0；`suite.json` 中 `tests` 为 17，`skipped`、`failures`、`errors` 均为 0，且 `exe_sha256` 与 `Get-FileHash` 一致。
+- 窗口检查覆盖：X64 PE 检查、启动文案与被移除控件、原生控件语义、三栏几何、任务勾选与焦点、设置页共享控件和常驻日志、模拟设备刷新与四态诊断、登录等待与点击 `TAP TO START` 一次进入大厅、更新弹窗确认一次后进入大厅、平台会员表单报错暂停、端口连接与非法端口、空设备提示、ADB 路径编辑与文件对话框、最小/宽窗口缩放、空刷新恢复、进程干净退出。
 - 脚本只操作它自己启动的窗口和隔离的模拟 ADB；模拟端口不能当作真实设备配置。普通运行不会自动保存设备截图。
 
 ### 可选的本机复核
@@ -73,6 +73,6 @@ Get-FileHash dist\MaaXXL.exe -Algorithm SHA256
 
 ## 下一阶段
 
-1. **续做登录流程**：在稳定标题封面之后继续（点击 `TAP TO START`、等待加载、处理公告/签到等弹窗并到达大厅），先核对真实页面状态，再逐项授权和实现；每个新动作前后截图核验，未知弹窗停止并报告。
+1. **复核并续做登录流程**：当前模拟流程已能从稳定标题封面点击 `TAP TO START` 并在识别到大厅后完成，遇到平台会员登录表单/滑块验证/已登入提示会报错暂停；需先在真实设备上复核该流程，再确认公告/签到等弹窗处理与大厅后的动作。每个新动作前后截图核验，未知弹窗停止并报告。
 2. **逐模块扩展**：用户确认的顺序是 登录 → 公会 → 培欲 → 出击 → 打工 → 召唤 → 任务 → 市集；每个模块的具体动作、每日次数与资源规则由用户单独说明，不套用未确认的策略，不修改存档或绕过游戏校验。
 3. **独立验收**：新模块在模拟替身通过后再做真实设备小范围验证；未执行的步骤不得记为已完成。
