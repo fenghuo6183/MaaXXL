@@ -20,7 +20,19 @@ use windows_sys::{
     w,
     Win32::{
         Foundation::{HWND, LPARAM, LRESULT, RECT, SYSTEMTIME, WPARAM},
-        Graphics::Gdi::*,
+        Graphics::{
+            Gdi::*,
+            GdiPlus::{
+                CompositingQualityHighQuality, FillModeWinding, GdipAddPathArc, GdipAddPathLine,
+                GdipClosePathFigure, GdipCreateFromHDC, GdipCreatePath, GdipCreatePen1,
+                GdipCreateSolidFill, GdipDeleteBrush, GdipDeleteGraphics, GdipDeletePath,
+                GdipDeletePen, GdipDrawArc, GdipDrawPath, GdipFillEllipse, GdipFillPath,
+                GdipSetCompositingQuality, GdipSetPenEndCap, GdipSetPenLineJoin,
+                GdipSetPenStartCap, GdipSetPixelOffsetMode, GdipSetSmoothingMode, GdiplusShutdown,
+                GdiplusStartup, GdiplusStartupInput, LineCapRound, LineJoinRound,
+                PixelOffsetModeHighQuality, SmoothingModeAntiAlias, UnitPixel,
+            },
+        },
         System::{LibraryLoader::GetModuleHandleW, SystemInformation::GetLocalTime},
         UI::{
             Controls::Dialogs::{
@@ -107,19 +119,27 @@ const ODT_LISTBOX_RAW: u32 = 2;
 const ODS_SELECTED_RAW: u32 = 0x0001;
 const ODS_DISABLED_RAW: u32 = 0x0004;
 
-const CANVAS: u32 = rgb(242, 244, 239);
+const BG: u32 = rgb(244, 246, 248);
 const CARD: u32 = rgb(255, 255, 255);
-const INK: u32 = rgb(22, 38, 33);
-const MUTED: u32 = rgb(96, 113, 104);
-const ACCENT: u32 = rgb(23, 107, 89);
-const ACCENT_DARK: u32 = rgb(16, 80, 66);
-const ACCENT_SOFT: u32 = rgb(231, 243, 237);
-const ACCENT_LINE: u32 = rgb(190, 220, 207);
-const BORDER: u32 = rgb(221, 229, 223);
-const INPUT_BG: u32 = rgb(247, 249, 246);
-const PANEL_BG: u32 = rgb(244, 248, 245);
-const PILL_BG: u32 = rgb(238, 242, 239);
-const DISABLED_TEXT: u32 = rgb(158, 170, 162);
+const INK: u32 = rgb(29, 33, 41);
+const INK_2: u32 = rgb(78, 89, 105);
+const MUTED: u32 = rgb(134, 144, 156);
+const FAINT: u32 = rgb(174, 182, 192);
+const ACCENT: u32 = rgb(9, 164, 94);
+const ACCENT_DARK: u32 = rgb(7, 126, 73);
+const ACCENT_DEEP: u32 = rgb(5, 120, 68);
+const ACCENT_SOFT: u32 = rgb(233, 248, 241);
+const ACCENT_SOFT2: u32 = rgb(243, 251, 247);
+const ACCENT_LINE: u32 = rgb(182, 230, 206);
+const BORDER: u32 = rgb(230, 233, 238);
+const BORDER_SOFT: u32 = rgb(238, 240, 244);
+const FIELD_BORDER: u32 = rgb(216, 222, 230);
+const LOG_BG: u32 = rgb(247, 248, 250);
+const PILL_BG: u32 = rgb(243, 245, 247);
+const DISABLED_TEXT: u32 = rgb(176, 184, 194);
+const WARN: u32 = rgb(180, 83, 9);
+const WARN_DOT: u32 = rgb(217, 119, 6);
+const WARN_SOFT: u32 = rgb(254, 243, 226);
 
 const LOGIN_DESC: &str = "打开 XXL，等待开场动画结束；如出现版本更新确认，只点击确认更新，停在标题画面 TAP TO START，不点击开始。";
 const DONE_LABEL_TEXT: &str = "停在此画面：TAP TO START";
@@ -320,184 +340,180 @@ struct Geometry {
 
 impl Geometry {
     fn new(w: i32, h: i32) -> Self {
-        let top = 120;
-        let bottom = h - 20;
-        let left_w = ((w as f32) * 0.20) as i32;
-        let left_w = left_w.clamp(236, 280);
-        let right_w = ((w as f32) * 0.30) as i32;
-        let right_w = right_w.clamp(320, 430);
+        let top = 116;
+        let bottom = h - 18;
+        let left_w = (((w as f32) * 0.21) as i32).clamp(244, 288);
+        let right_w = (((w as f32) * 0.30) as i32).clamp(320, 404);
         let left = B4 {
-            x: 20,
+            x: 24,
             y: top,
             w: left_w,
             h: bottom - top,
         };
         let right = B4 {
-            x: w - 20 - right_w,
+            x: w - 24 - right_w,
             y: top,
             w: right_w,
             h: bottom - top,
         };
         let middle = B4 {
-            x: left.right() + 16,
+            x: left.right() + 14,
             y: top,
-            w: (right.x - 16 - left.right()).max(360),
+            w: (right.x - 14 - left.right()).max(360),
             h: bottom - top,
         };
-        let tasks_title_y = top + 18;
-        let rows_y = top + 66;
-        let all_y = bottom - 16 - 38;
-        let avail = (all_y - 14 - rows_y).max(8 * 42);
-        let row_step = (avail / 8).clamp(44, 60);
-        let row_h = (row_step - 8).clamp(36, 46);
-        let bw = (left.w - 28 - 8) / 2;
+        let tasks_title_y = top + 14;
+        let rows_y = top + 54;
+        let all_y = bottom - 12 - 34;
+        let avail = (all_y - 10 - rows_y).max(8 * 46);
+        let row_step = (avail / 8).clamp(46, 64);
+        let row_h = (row_step - 6).max(40);
+        let bw = (left.w - 24 - 8) / 2;
         let all = B4 {
-            x: left.x + 14,
+            x: left.x + 12,
             y: all_y,
             w: bw,
-            h: 38,
+            h: 34,
         };
         let none = B4 {
             x: all.right() + 8,
             y: all_y,
             w: bw,
-            h: 38,
+            h: 34,
         };
-        let panel_title_y = top + 18;
-        let panel_desc_y = top + 54;
-        let content_top = top + 116;
-        let footer_y = bottom - 18 - 44;
+        let panel_title_y = top + 14;
+        let panel_desc_y = top + 46;
+        let content_top = top + 126;
+        let footer_y = bottom - 12 - 42;
         let done_box = B4 {
-            x: middle.x + 24,
+            x: middle.x + 22,
             y: footer_y,
-            w: (middle.w - 48).max(120),
-            h: 44,
+            w: (middle.w - 44).max(120),
+            h: 42,
         };
-        let content_bottom = footer_y - 18;
-        let dev_label_y = content_top;
-        let dev_box_y = content_top + 28;
-        let dev_box_h = (content_bottom - dev_box_y - 160).max(96);
+        let content_bottom = footer_y - 14;
+        let dev_label_y = top + 106;
+        let dev_box_y = top + 128;
+        let dev_box_h = (content_bottom - dev_box_y - 140).max(96);
         let dev_box = B4 {
-            x: middle.x + 24,
+            x: middle.x + 22,
             y: dev_box_y,
-            w: middle.w - 48,
+            w: middle.w - 44,
             h: dev_box_h,
         };
-        let path_label_y = dev_box.bottom() + 14;
-        let path_row_y = path_label_y + 26;
+        let path_label_y = dev_box.bottom() + 12;
+        let path_row_y = path_label_y + 22;
         let path_box = B4 {
-            x: middle.x + 24,
+            x: middle.x + 22,
             y: path_row_y,
-            w: (middle.w - 48 - 8 - 92).max(180),
-            h: 40,
+            w: (middle.w - 44 - 8 - 84).max(180),
+            h: 36,
         };
         let browse = B4 {
             x: path_box.right() + 8,
             y: path_row_y,
-            w: 92,
-            h: 40,
+            w: 84,
+            h: 36,
         };
-        let port_label_y = path_row_y + 40 + 14;
-        let port_row_y = port_label_y + 26;
+        let port_label_y = path_row_y + 36 + 12;
+        let port_row_y = port_label_y + 22;
         let port_box = B4 {
-            x: middle.x + 24,
+            x: middle.x + 22,
             y: port_row_y,
-            w: 96,
-            h: 40,
+            w: 84,
+            h: 36,
         };
         let connect = B4 {
             x: port_box.right() + 8,
             y: port_row_y,
-            w: 90,
-            h: 40,
+            w: 88,
+            h: 36,
         };
         let refresh = B4 {
             x: connect.right() + 8,
             y: port_row_y,
-            w: 78,
-            h: 40,
+            w: 64,
+            h: 36,
         };
         let diagnose = B4 {
             x: refresh.right() + 8,
             y: port_row_y,
-            w: 88,
-            h: 40,
+            w: 64,
+            h: 36,
         };
         let detail_box = B4 {
-            x: middle.x + 24,
+            x: middle.x + 22,
             y: content_top,
-            w: middle.w - 48,
-            h: (bottom - 22 - content_top).max(160),
+            w: middle.w - 44,
+            h: (bottom - 12 - content_top).max(160),
         };
-        let report_title_y = top + 18;
+        let report_title_y = top + 14;
         let log_box = B4 {
-            x: right.x + 14,
-            y: top + 54,
-            w: right.w - 28,
-            h: (right.bottom() - 16 - 38 - 12 - (top + 54)).max(120),
+            x: right.x + 12,
+            y: top + 50,
+            w: right.w - 24,
+            h: (right.bottom() - 12 - (top + 50)).max(120),
         };
         let clear = B4 {
-            x: right.x + 16,
-            y: right.bottom() - 16 - 38,
-            w: 104,
-            h: 38,
+            x: right.right() - 18 - 84,
+            y: top + 11,
+            w: 84,
+            h: 30,
         };
-        let sw = (right.x - 16 - 20).max(560);
+        let sw = (right.x - 14 - 24).max(560);
         let set_card = B4 {
-            x: 20,
+            x: 24,
             y: top,
             w: sw,
-            h: 252,
+            h: 228,
         };
         let tips_card = B4 {
-            x: 20,
-            y: set_card.bottom() + 16,
+            x: 24,
+            y: set_card.bottom() + 14,
             w: sw,
-            h: (bottom - (set_card.bottom() + 16)).max(140),
+            h: (bottom - (set_card.bottom() + 14)).clamp(140, 236),
         };
-        let set_path_row = set_card.y + 90;
         let set_path_box = B4 {
-            x: set_card.x + 28,
-            y: set_path_row,
-            w: set_card.w - 56 - 8 - 96,
-            h: 40,
+            x: set_card.x + 24,
+            y: set_card.y + 100,
+            w: set_card.w - 48 - 8 - 84,
+            h: 36,
         };
         let set_browse = B4 {
-            x: set_card.right() - 28 - 96,
-            y: set_path_row,
-            w: 96,
-            h: 40,
+            x: set_path_box.right() + 8,
+            y: set_path_box.y,
+            w: 84,
+            h: 36,
         };
-        let set_port_row = set_card.y + 174;
         let set_port_box = B4 {
-            x: set_card.x + 28,
-            y: set_port_row,
-            w: 132,
-            h: 40,
+            x: set_card.x + 24,
+            y: set_card.y + 174,
+            w: 96,
+            h: 36,
         };
         let set_connect = B4 {
-            x: set_port_box.right() + 10,
-            y: set_port_row,
-            w: 108,
-            h: 40,
+            x: set_port_box.right() + 8,
+            y: set_port_box.y,
+            w: 96,
+            h: 36,
         };
         let set_refresh = B4 {
-            x: set_connect.right() + 10,
-            y: set_port_row,
-            w: 84,
-            h: 40,
+            x: set_connect.right() + 8,
+            y: set_port_box.y,
+            w: 68,
+            h: 36,
         };
         let set_diagnose = B4 {
-            x: set_refresh.right() + 10,
-            y: set_port_row,
-            w: 92,
-            h: 40,
+            x: set_refresh.right() + 8,
+            y: set_port_box.y,
+            w: 68,
+            h: 36,
         };
         let help_body = B4 {
-            x: tips_card.x + 28,
-            y: tips_card.y + 56,
-            w: tips_card.w - 56,
-            h: (tips_card.h - 80).max(60),
+            x: tips_card.x + 24,
+            y: tips_card.y + 48,
+            w: tips_card.w - 48,
+            h: (tips_card.h - 62).max(60),
         };
         Self {
             left,
@@ -542,33 +558,45 @@ impl Geometry {
 #[derive(Clone, Copy)]
 struct Fonts {
     regular: HFONT,
+    medium: HFONT,
     semibold: HFONT,
     small: HFONT,
     small_bold: HFONT,
+    label: HFONT,
+    label_bold: HFONT,
     section: HFONT,
     title: HFONT,
+    log: HFONT,
 }
 
 impl Fonts {
     unsafe fn new() -> Self {
         Self {
-            regular: font(15, FW_NORMAL),
-            semibold: font(15, FW_SEMIBOLD),
-            small: font(13, FW_NORMAL),
-            small_bold: font(13, FW_SEMIBOLD),
-            section: font(19, FW_SEMIBOLD),
-            title: font(27, FW_SEMIBOLD),
+            regular: font(14, FW_NORMAL),
+            medium: font(14, FW_MEDIUM),
+            semibold: font(14, FW_SEMIBOLD),
+            small: font(12, FW_NORMAL),
+            small_bold: font(12, FW_SEMIBOLD),
+            label: font(13, FW_NORMAL),
+            label_bold: font(13, FW_SEMIBOLD),
+            section: font(16, FW_SEMIBOLD),
+            title: font(21, FW_SEMIBOLD),
+            log: font(12, FW_NORMAL),
         }
     }
 
     unsafe fn delete(self) {
         for face in [
             self.regular,
+            self.medium,
             self.semibold,
             self.small,
             self.small_bold,
+            self.label,
+            self.label_bold,
             self.section,
             self.title,
+            self.log,
         ] {
             DeleteObject(face);
         }
@@ -626,6 +654,12 @@ pub fn run() -> Result<(), String> {
         if instance.is_null() {
             return Err("无法获取 Windows 应用实例。".into());
         }
+        let mut gdiplus_token: usize = 0;
+        let mut gdiplus_input: GdiplusStartupInput = mem::zeroed();
+        gdiplus_input.GdiplusVersion = 1;
+        if GdiplusStartup(&mut gdiplus_token, &gdiplus_input, ptr::null_mut()) != 0 {
+            return Err("无法初始化图形组件。".into());
+        }
         let main = WNDCLASSW {
             style: CS_HREDRAW | CS_VREDRAW,
             lpfnWndProc: Some(window_proc),
@@ -636,6 +670,7 @@ pub fn run() -> Result<(), String> {
             ..mem::zeroed()
         };
         if RegisterClassW(&main) == 0 {
+            GdiplusShutdown(gdiplus_token);
             return Err("无法注册窗口。".into());
         }
         let hwnd = CreateWindowExW(
@@ -653,6 +688,7 @@ pub fn run() -> Result<(), String> {
             ptr::null(),
         );
         if hwnd.is_null() {
+            GdiplusShutdown(gdiplus_token);
             return Err("无法创建 MaaXXL 窗口。".into());
         }
         let app = App {
@@ -670,6 +706,7 @@ pub fn run() -> Result<(), String> {
         if let Err(e) = app.create_controls() {
             DestroyWindow(hwnd);
             app.fonts.delete();
+            GdiplusShutdown(gdiplus_token);
             return Err(e);
         }
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, ptr::addr_of!(app) as isize);
@@ -722,6 +759,7 @@ pub fn run() -> Result<(), String> {
             DispatchMessageW(&msg);
         };
         app.fonts.delete();
+        GdiplusShutdown(gdiplus_token);
         result
     }
 }
@@ -882,10 +920,11 @@ impl App {
                 TASKS_TITLE | PANEL_TITLE | SETTINGS_TITLE | SETTINGS_HELP_TITLE | REPORT_TITLE => {
                     self.fonts.section
                 }
-                PANEL_DESC | SETTINGS_HELP | LOG | DETAIL_BODY => self.fonts.regular,
+                PANEL_DESC | SETTINGS_HELP | DETAIL_BODY => self.fonts.regular,
+                LOG => self.fonts.log,
                 DEV_EMPTY => self.fonts.small,
-                DONE_LABEL => self.fonts.small_bold,
-                PATH_LABEL | PORT_LABEL | DEV_LABEL => self.fonts.small_bold,
+                DONE_LABEL => self.fonts.label_bold,
+                PATH_LABEL | PORT_LABEL | DEV_LABEL => self.fonts.label_bold,
                 _ => self.fonts.regular,
             };
             SendMessageW(child, WM_SETFONT, handle as usize, 0);
@@ -893,10 +932,16 @@ impl App {
                 self.attach_widget(child, id);
             }
             if id == DEVICES {
-                SendMessageW(child, LB_SETITEMHEIGHT, 0, 40);
+                SendMessageW(child, LB_SETITEMHEIGHT, 0, 42);
             }
             if matches!(id, PATH | PORT | LOG | DETAIL_BODY) {
-                let margin = if matches!(id, PATH | PORT) { 10 } else { 12 };
+                let margin = if matches!(id, PATH | PORT) {
+                    10
+                } else if id == LOG {
+                    8
+                } else {
+                    12
+                };
                 SendMessageW(
                     child,
                     EM_SETMARGINS_RAW,
@@ -940,14 +985,13 @@ impl App {
             visible[PANEL_DESC] = true;
             if self.focus_task.get() == 0 {
                 for id in [
-                    DEV_LABEL, DEVICES, PATH_LABEL, PATH, BROWSE, PORT_LABEL, PORT, CONNECT,
-                    REFRESH, DIAGNOSE, DONE_LABEL,
+                    DEV_LABEL, PATH_LABEL, PATH, BROWSE, PORT_LABEL, PORT, CONNECT, REFRESH,
+                    DIAGNOSE, DONE_LABEL,
                 ] {
                     visible[id] = true;
                 }
-                if self.devices.borrow().is_empty() {
-                    visible[DEV_EMPTY] = true;
-                }
+                visible[DEVICES] = true;
+                visible[DEV_EMPTY] = self.devices.borrow().is_empty();
             } else {
                 visible[DETAIL_BODY] = true;
             }
@@ -1023,37 +1067,37 @@ impl App {
         self.place(
             HEADER,
             B4 {
-                x: 68,
-                y: 8,
-                w: 150,
-                h: 44,
+                x: 70,
+                y: 10,
+                w: 100,
+                h: 32,
             },
         );
         self.place(
             TAB_DAILY,
             B4 {
-                x: 20,
-                y: 58,
-                w: 88,
-                h: 36,
+                x: 24,
+                y: 56,
+                w: 76,
+                h: 44,
             },
         );
         self.place(
             TAB_SETTINGS,
             B4 {
-                x: 116,
-                y: 58,
-                w: 88,
-                h: 36,
+                x: 108,
+                y: 56,
+                w: 76,
+                h: 44,
             },
         );
         self.place(
             LOGIN,
             B4 {
-                x: w - 20 - 132,
-                y: 10,
-                w: 132,
-                h: 38,
+                x: w - 24 - 128,
+                y: 12,
+                w: 128,
+                h: 36,
             },
         );
     }
@@ -1063,10 +1107,10 @@ impl App {
         self.place(
             TASKS_TITLE,
             B4 {
-                x: g.left.x + 24,
+                x: g.left.x + 18,
                 y: g.tasks_title_y,
-                w: g.left.w - 48,
-                h: 28,
+                w: g.left.w - 36 - 56,
+                h: 26,
             },
         );
         let mut row_y = g.rows_y;
@@ -1074,9 +1118,9 @@ impl App {
             self.place(
                 id,
                 B4 {
-                    x: g.left.x + 12,
+                    x: g.left.x + 10,
                     y: row_y,
-                    w: g.left.w - 24,
+                    w: g.left.w - 20,
                     h: g.row_h,
                 },
             );
@@ -1087,37 +1131,37 @@ impl App {
         self.place(
             PANEL_TITLE,
             B4 {
-                x: g.middle.x + 24,
+                x: g.middle.x + 22,
                 y: g.panel_title_y,
-                w: g.middle.w - 48 - 84,
-                h: 28,
+                w: g.middle.w - 44 - 76,
+                h: 26,
             },
         );
         self.place(
             PANEL_DESC,
             B4 {
-                x: g.middle.x + 24,
+                x: g.middle.x + 22,
                 y: g.panel_desc_y,
-                w: g.middle.w - 48,
-                h: 46,
+                w: g.middle.w - 44,
+                h: 54,
             },
         );
         if self.focus_task.get() == 0 {
             self.place(
                 DEV_LABEL,
                 B4 {
-                    x: g.middle.x + 24,
+                    x: g.middle.x + 22,
                     y: g.dev_label_y,
                     w: 200,
                     h: 20,
                 },
             );
-            self.place(DEVICES, g.dev_box.inset(4, 3));
+            self.place(DEVICES, g.dev_box.inset(4, 2));
             self.place(
                 DEV_EMPTY,
                 B4 {
                     x: g.dev_box.x + 12,
-                    y: g.dev_box.y + (g.dev_box.h - 24) / 2,
+                    y: g.dev_box.y + g.dev_box.h / 2 + 4,
                     w: g.dev_box.w - 24,
                     h: 24,
                 },
@@ -1125,7 +1169,7 @@ impl App {
             self.place(
                 PATH_LABEL,
                 B4 {
-                    x: g.middle.x + 24,
+                    x: g.middle.x + 22,
                     y: g.path_label_y,
                     w: 200,
                     h: 20,
@@ -1136,7 +1180,7 @@ impl App {
             self.place(
                 PORT_LABEL,
                 B4 {
-                    x: g.middle.x + 24,
+                    x: g.middle.x + 22,
                     y: g.port_label_y,
                     w: 200,
                     h: 20,
@@ -1149,10 +1193,10 @@ impl App {
             self.place(
                 DONE_LABEL,
                 B4 {
-                    x: g.done_box.x + 28,
+                    x: g.done_box.x + 38,
                     y: g.done_box.y + 11,
-                    w: (g.done_box.w - 28).max(60),
-                    h: 22,
+                    w: (g.done_box.w - 52).max(60),
+                    h: 20,
                 },
             );
         } else {
@@ -1161,14 +1205,14 @@ impl App {
         self.place(
             REPORT_TITLE,
             B4 {
-                x: g.right.x + 22,
+                x: g.right.x + 18,
                 y: g.report_title_y,
-                w: g.right.w - 44,
-                h: 28,
+                w: g.right.w - 200,
+                h: 26,
             },
         );
-        self.place(LOG, g.log_box.inset(8, 6));
         self.place(CLEAR, g.clear);
+        self.place(LOG, g.log_box.inset(8, 8));
     }
 
     unsafe fn layout_settings(&self, w: i32, h: i32) {
@@ -1177,17 +1221,17 @@ impl App {
         self.place(
             SETTINGS_TITLE,
             B4 {
-                x: card.x + 28,
-                y: card.y + 18,
+                x: card.x + 24,
+                y: card.y + 16,
                 w: 300,
-                h: 28,
+                h: 26,
             },
         );
         self.place(
             PATH_LABEL,
             B4 {
-                x: card.x + 28,
-                y: card.y + 66,
+                x: card.x + 24,
+                y: card.y + 78,
                 w: 200,
                 h: 20,
             },
@@ -1197,8 +1241,8 @@ impl App {
         self.place(
             PORT_LABEL,
             B4 {
-                x: card.x + 28,
-                y: card.y + 150,
+                x: card.x + 24,
+                y: card.y + 152,
                 w: 200,
                 h: 20,
             },
@@ -1210,24 +1254,24 @@ impl App {
         self.place(
             SETTINGS_HELP_TITLE,
             B4 {
-                x: g.tips_card.x + 28,
-                y: g.tips_card.y + 18,
+                x: g.tips_card.x + 24,
+                y: g.tips_card.y + 16,
                 w: 300,
-                h: 28,
+                h: 26,
             },
         );
         self.place(SETTINGS_HELP, g.help_body);
         self.place(
             REPORT_TITLE,
             B4 {
-                x: g.right.x + 22,
+                x: g.right.x + 18,
                 y: g.report_title_y,
-                w: g.right.w - 44,
-                h: 28,
+                w: g.right.w - 200,
+                h: 26,
             },
         );
-        self.place(LOG, g.log_box.inset(8, 6));
         self.place(CLEAR, g.clear);
+        self.place(LOG, g.log_box.inset(8, 8));
     }
 
     unsafe fn attach_widget(&self, child: HWND, _id: usize) {
@@ -1242,27 +1286,28 @@ impl App {
     unsafe fn control_color(&self, msg: u32, hdc: HDC, child: HWND) -> LRESULT {
         let id = GetDlgCtrlID(child) as usize;
         let (fg, bg, transparent) = if msg == WM_CTLCOLORSTATIC {
-            let bg = if id == HEADER {
-                CANVAS
-            } else if id == DEV_EMPTY {
-                INPUT_BG
-            } else {
-                CARD
+            let bg = match id {
+                DONE_LABEL => ACCENT_SOFT,
+                _ => CARD,
             };
             let fg = match id {
                 HEADER | TASKS_TITLE | PANEL_TITLE | SETTINGS_TITLE | SETTINGS_HELP_TITLE
-                | REPORT_TITLE | PATH_LABEL | PORT_LABEL | DEV_LABEL | DONE_LABEL => INK,
+                | REPORT_TITLE => INK,
+                PATH_LABEL | PORT_LABEL | DEV_LABEL => INK_2,
+                DONE_LABEL => ACCENT_DEEP,
+                PANEL_DESC | SETTINGS_HELP => INK_2,
+                DEV_EMPTY => MUTED,
                 _ => MUTED,
             };
             (fg, bg, true)
         } else if msg == WM_CTLCOLOREDIT {
             match id {
-                PATH | PORT => (INK, INPUT_BG, false),
-                LOG | DETAIL_BODY => (INK, PANEL_BG, false),
+                PATH | PORT => (INK, CARD, false),
+                LOG | DETAIL_BODY => (INK_2, LOG_BG, false),
                 _ => (INK, CARD, false),
             }
         } else {
-            (INK, INPUT_BG, false)
+            (INK, CARD, false)
         };
         SetTextColor(hdc, fg);
         SetBkColor(hdc, bg);
@@ -1283,7 +1328,7 @@ impl App {
         }
         let item = &mut *item;
         if item.CtlType == ODT_LISTBOX_RAW && item.CtlID as usize == DEVICES {
-            item.itemHeight = 40;
+            item.itemHeight = 42;
         }
     }
 
@@ -1300,133 +1345,251 @@ impl App {
                 right: w,
                 bottom: h,
             },
-            CANVAS,
+            BG,
         );
-        round_box(
+        let gp = gfx(hdc);
+        if !gp.is_null() {
+            gp_round_rect(
+                gp,
+                RECT {
+                    left: 0,
+                    top: 0,
+                    right: w,
+                    bottom: 104,
+                },
+                0.0,
+                Some((CARD, 255)),
+                None,
+            );
+            gp_round_rect(
+                gp,
+                RECT {
+                    left: 24,
+                    top: 12,
+                    right: 60,
+                    bottom: 48,
+                },
+                11.0,
+                Some((ACCENT, 255)),
+                None,
+            );
+            gp_check(gp, 33.5, 22.5, 17.0, CARD, 2.6);
+            gp_line(gp, 0.0, 104.0, w as f32, 104.0, BORDER, 255, 1.0);
+            GdipDeleteGraphics(gp);
+        }
+        draw_text(
             hdc,
+            "XXL 本机自动化",
             RECT {
-                left: 24,
-                top: 14,
-                right: 56,
-                bottom: 46,
+                left: 172,
+                top: 10,
+                right: 380,
+                bottom: 42,
             },
-            18,
-            Some(ACCENT),
-            None,
-            0,
+            MUTED,
+            self.fonts.small,
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE,
         );
-        polyline(hdc, &[(32, 30), (37, 35), (47, 24)], CARD, 2);
-        draw_line(hdc, 20, 106, w - 20, 106, BORDER, 1);
-        let g = Geometry::new(w, h);
-        self.paint_log_card(hdc, &g);
+        let geo = Geometry::new(w, h);
+        self.paint_log_card(hdc, &geo);
         if self.tab.get() == 0 {
-            self.paint_daily_cards(hdc, &g);
+            self.paint_daily_cards(hdc, &geo);
         } else {
-            self.paint_settings_cards(hdc, &g);
+            self.paint_settings_cards(hdc, &geo);
         }
     }
 
     unsafe fn paint_log_card(&self, hdc: HDC, g: &Geometry) {
-        round_box(hdc, rect_of(g.right), 28, Some(CARD), Some(BORDER), 1);
-        accent_bar(hdc, g.right.x, g.report_title_y);
-        round_box(hdc, rect_of(g.log_box), 18, Some(PANEL_BG), Some(BORDER), 1);
+        let busy = self.pending.borrow().is_some();
+        let chip = RECT {
+            left: g.right.right() - 174,
+            top: g.report_title_y + 2,
+            right: g.right.right() - 110,
+            bottom: g.report_title_y + 26,
+        };
+        let gp = gfx(hdc);
+        if !gp.is_null() {
+            gp_card(gp, rect_of(g.right));
+            let chip_bg = if busy { WARN_SOFT } else { ACCENT_SOFT };
+            gp_round_rect(gp, chip, 12.0, Some((chip_bg, 255)), None);
+            let dot = if busy { WARN_DOT } else { ACCENT };
+            gp_ellipse(
+                gp,
+                RECT {
+                    left: chip.left + 10,
+                    top: chip.top + 8,
+                    right: chip.left + 18,
+                    bottom: chip.top + 16,
+                },
+                Some((dot, 255)),
+                None,
+            );
+            gp_round_rect(
+                gp,
+                rect_of(g.log_box),
+                10.0,
+                Some((LOG_BG, 255)),
+                Some((BORDER, 255, 1.0)),
+            );
+            GdipDeleteGraphics(gp);
+        }
+        let (fg, label) = if busy {
+            (WARN, "运行中")
+        } else {
+            (ACCENT_DARK, "就绪")
+        };
+        draw_text(
+            hdc,
+            label,
+            RECT {
+                left: chip.left + 22,
+                top: chip.top,
+                right: chip.right,
+                bottom: chip.bottom,
+            },
+            fg,
+            self.fonts.small_bold,
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+        );
     }
 
     unsafe fn paint_daily_cards(&self, hdc: HDC, g: &Geometry) {
-        round_box(hdc, rect_of(g.left), 28, Some(CARD), Some(BORDER), 1);
-        accent_bar(hdc, g.left.x, g.tasks_title_y);
-        draw_line(
-            hdc,
-            g.left.x + 18,
-            g.tasks_title_y + 38,
-            g.left.right() - 18,
-            g.tasks_title_y + 38,
-            BORDER,
-            1,
-        );
-        round_box(hdc, rect_of(g.middle), 28, Some(CARD), Some(BORDER), 1);
-        accent_bar(hdc, g.middle.x, g.panel_title_y);
-        let (chip_bg, chip_fg, chip_text) = if self.focus_task.get() == 0 {
-            (ACCENT_SOFT, ACCENT_DARK, "已接入")
-        } else {
-            (PILL_BG, MUTED, "待开发")
-        };
+        let focus = self.focus_task.get();
         let chip = RECT {
-            left: g.middle.right() - 24 - 70,
-            top: g.middle.y + 22,
-            right: g.middle.right() - 24,
-            bottom: g.middle.y + 46,
+            left: g.middle.right() - 22 - 64,
+            top: g.panel_title_y + 2,
+            right: g.middle.right() - 22,
+            bottom: g.panel_title_y + 26,
         };
-        round_box(hdc, chip, 18, Some(chip_bg), None, 0);
+        let gp = gfx(hdc);
+        if !gp.is_null() {
+            gp_card(gp, rect_of(g.left));
+            gp_card(gp, rect_of(g.middle));
+            let chip_bg = if focus == 0 { ACCENT_SOFT } else { PILL_BG };
+            gp_round_rect(gp, chip, 12.0, Some((chip_bg, 255)), None);
+            if focus == 0 {
+                gp_round_rect(
+                    gp,
+                    rect_of(g.dev_box),
+                    10.0,
+                    Some((CARD, 255)),
+                    Some((BORDER, 255, 1.0)),
+                );
+                gp_round_rect(
+                    gp,
+                    rect_of(g.path_box),
+                    9.0,
+                    Some((CARD, 255)),
+                    Some((FIELD_BORDER, 255, 1.0)),
+                );
+                gp_round_rect(
+                    gp,
+                    rect_of(g.port_box),
+                    9.0,
+                    Some((CARD, 255)),
+                    Some((FIELD_BORDER, 255, 1.0)),
+                );
+                gp_round_rect(
+                    gp,
+                    rect_of(g.done_box),
+                    10.0,
+                    Some((ACCENT_SOFT, 255)),
+                    None,
+                );
+                let cy = (g.done_box.y + g.done_box.bottom()) / 2;
+                gp_ellipse(
+                    gp,
+                    RECT {
+                        left: g.done_box.x + 13,
+                        top: cy - 9,
+                        right: g.done_box.x + 31,
+                        bottom: cy + 9,
+                    },
+                    Some((ACCENT, 255)),
+                    None,
+                );
+                gp_check(
+                    gp,
+                    (g.done_box.x + 18) as f32,
+                    (cy - 5) as f32,
+                    9.0,
+                    CARD,
+                    1.8,
+                );
+            } else {
+                gp_round_rect(
+                    gp,
+                    rect_of(g.detail_box),
+                    10.0,
+                    Some((LOG_BG, 255)),
+                    Some((BORDER, 255, 1.0)),
+                );
+            }
+            GdipDeleteGraphics(gp);
+        }
+        let checked = TASK_CONTROLS.iter().filter(|&&id| check_state(id)).count();
         draw_text(
             hdc,
-            chip_text,
+            &format!("已选 {checked}"),
+            RECT {
+                left: g.left.right() - 18 - 60,
+                top: g.tasks_title_y,
+                right: g.left.right() - 18,
+                bottom: g.tasks_title_y + 26,
+            },
+            MUTED,
+            self.fonts.small_bold,
+            DT_RIGHT | DT_VCENTER | DT_SINGLELINE,
+        );
+        let (fg, label) = if focus == 0 {
+            (ACCENT_DARK, "已接入")
+        } else {
+            (MUTED, "待开发")
+        };
+        draw_text(
+            hdc,
+            label,
             chip,
-            chip_fg,
-            self.fonts.small,
+            fg,
+            self.fonts.small_bold,
             DT_CENTER | DT_VCENTER | DT_SINGLELINE,
         );
-        if self.focus_task.get() == 0 {
-            for b in [g.dev_box, g.path_box, g.port_box] {
-                round_box(hdc, rect_of(b), 16, Some(INPUT_BG), Some(BORDER), 1);
-            }
-            let cy = (g.done_box.y + g.done_box.bottom()) / 2;
-            round_box(
-                hdc,
-                RECT {
-                    left: g.done_box.x,
-                    top: cy - 9,
-                    right: g.done_box.x + 18,
-                    bottom: cy + 9,
-                },
-                18,
-                Some(ACCENT_SOFT),
-                None,
-                0,
-            );
-            polyline(
-                hdc,
-                &[
-                    (g.done_box.x + 4, cy),
-                    (g.done_box.x + 8, cy + 4),
-                    (g.done_box.x + 14, cy - 4),
-                ],
-                ACCENT_DARK,
-                2,
-            );
-        } else {
-            round_box(
-                hdc,
-                rect_of(g.detail_box),
-                20,
-                Some(PANEL_BG),
-                Some(BORDER),
-                1,
-            );
-        }
     }
 
     unsafe fn paint_settings_cards(&self, hdc: HDC, g: &Geometry) {
-        round_box(hdc, rect_of(g.set_card), 28, Some(CARD), Some(BORDER), 1);
-        accent_bar(hdc, g.set_card.x, g.set_card.y + 18);
-        round_box(
+        let gp = gfx(hdc);
+        if !gp.is_null() {
+            gp_card(gp, rect_of(g.set_card));
+            gp_card(gp, rect_of(g.tips_card));
+            gp_round_rect(
+                gp,
+                rect_of(g.set_path_box),
+                9.0,
+                Some((CARD, 255)),
+                Some((FIELD_BORDER, 255, 1.0)),
+            );
+            gp_round_rect(
+                gp,
+                rect_of(g.set_port_box),
+                9.0,
+                Some((CARD, 255)),
+                Some((FIELD_BORDER, 255, 1.0)),
+            );
+            GdipDeleteGraphics(gp);
+        }
+        draw_text(
             hdc,
-            rect_of(g.set_path_box),
-            16,
-            Some(INPUT_BG),
-            Some(BORDER),
-            1,
+            "MuMu 模拟器的 ADB 路径与本机连接端口。",
+            RECT {
+                left: g.set_card.x + 24,
+                top: g.set_card.y + 46,
+                right: g.set_card.right() - 24,
+                bottom: g.set_card.y + 68,
+            },
+            MUTED,
+            self.fonts.small,
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE,
         );
-        round_box(
-            hdc,
-            rect_of(g.set_port_box),
-            16,
-            Some(INPUT_BG),
-            Some(BORDER),
-            1,
-        );
-        round_box(hdc, rect_of(g.tips_card), 28, Some(CARD), Some(BORDER), 1);
-        accent_bar(hdc, g.tips_card.x, g.tips_card.y + 18);
     }
 
     unsafe fn draw_own_item(&self, item: *const DRAWITEMSTRUCT) {
@@ -1459,51 +1622,46 @@ impl App {
             _ => self.tab.get() == 1,
         };
         let label = self.text(id);
+        fill_rect_r(hdc, rect, CARD);
         if selected {
-            round_box(hdc, rect, 28, Some(ACCENT_SOFT), Some(ACCENT_LINE), 1);
-            let cy = (rect.top + rect.bottom) / 2;
-            round_box(
-                hdc,
-                RECT {
-                    left: rect.left + 12,
-                    top: cy - 3,
-                    right: rect.left + 18,
-                    bottom: cy + 3,
-                },
-                6,
-                Some(ACCENT),
-                None,
-                0,
-            );
-            let text_rect = RECT {
-                left: rect.left + 22,
-                top: rect.top,
-                right: rect.right - 6,
-                bottom: rect.bottom,
-            };
-            draw_text(
-                hdc,
-                &label,
-                text_rect,
-                ACCENT_DARK,
-                self.fonts.semibold,
-                DT_LEFT | DT_VCENTER | DT_SINGLELINE,
-            );
-        } else {
-            let color = if (ds.itemState & ODS_SELECTED_RAW) != 0 {
-                INK
-            } else {
-                MUTED
-            };
-            draw_text(
-                hdc,
-                &label,
-                rect,
-                color,
-                self.fonts.regular,
-                DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-            );
+            let gp = gfx(hdc);
+            if !gp.is_null() {
+                let cx = (rect.left + rect.right) / 2;
+                let bar = RECT {
+                    left: cx - 12,
+                    top: rect.bottom - 6,
+                    right: cx + 12,
+                    bottom: rect.bottom - 3,
+                };
+                gp_round_rect(gp, bar, 1.5, Some((ACCENT, 255)), None);
+                GdipDeleteGraphics(gp);
+            }
         }
+        let color = if selected {
+            INK
+        } else if (ds.itemState & ODS_SELECTED_RAW) != 0 {
+            INK_2
+        } else {
+            MUTED
+        };
+        let face = if selected {
+            self.fonts.semibold
+        } else {
+            self.fonts.regular
+        };
+        draw_text(
+            hdc,
+            &label,
+            RECT {
+                left: rect.left,
+                top: rect.top,
+                right: rect.right,
+                bottom: rect.bottom - 6,
+            },
+            color,
+            face,
+            DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+        );
     }
 
     unsafe fn draw_button_item(&self, ds: &DRAWITEMSTRUCT, id: usize) {
@@ -1513,171 +1671,201 @@ impl App {
         let pressed = (ds.itemState & ODS_SELECTED_RAW) != 0;
         let label = self.text(id);
         let primary = id == LOGIN;
-        let soft = matches!(id, ALL | NONE | CLEAR);
+        let soft = matches!(id, ALL | CONNECT);
+        let ghost = matches!(id, CLEAR);
         let (bg, border, fg) = if primary && !enabled {
-            (ACCENT_SOFT, Some(ACCENT_LINE), MUTED)
+            (ACCENT_SOFT, Some(ACCENT_LINE), rgb(150, 202, 178))
         } else if !enabled {
-            (INPUT_BG, Some(BORDER), DISABLED_TEXT)
+            (PILL_BG, None, DISABLED_TEXT)
         } else if primary {
-            (
-                if pressed { ACCENT_DARK } else { ACCENT },
-                Some(if pressed { ACCENT_DARK } else { ACCENT }),
-                CARD,
-            )
-        } else if soft && id == ALL {
+            (if pressed { ACCENT_DARK } else { ACCENT }, None, CARD)
+        } else if soft {
             (
                 if pressed { ACCENT_LINE } else { ACCENT_SOFT },
                 None,
-                ACCENT_DARK,
+                ACCENT_DEEP,
             )
-        } else if soft {
-            (if pressed { BORDER } else { PILL_BG }, None, INK)
         } else {
-            (
-                if pressed { PANEL_BG } else { CARD },
-                Some(if pressed { ACCENT_LINE } else { BORDER }),
-                INK,
-            )
+            (if pressed { LOG_BG } else { CARD }, Some(BORDER), INK_2)
         };
-        round_box(hdc, rect, 16, Some(bg), border, 1);
-        let text_rect = RECT {
+        fill_rect_r(hdc, rect, CARD);
+        let cy = (rect.top + rect.bottom) / 2;
+        let face = if primary {
+            self.fonts.semibold
+        } else if soft || id != NONE {
+            self.fonts.label_bold
+        } else {
+            self.fonts.label
+        };
+        let mut text_rect = RECT {
             left: rect.left + 4,
             top: rect.top,
             right: rect.right - 4,
             bottom: rect.bottom,
         };
-        let font = if primary || matches!(id, ALL | NONE) {
-            self.fonts.semibold
-        } else {
-            self.fonts.regular
-        };
-        draw_text(
-            hdc,
-            &label,
-            text_rect,
-            fg,
-            font,
-            DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
-        );
+        let mut flags = DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS;
+        if primary || ghost {
+            let tw = text_width(hdc, &label, face);
+            let icon_w = if primary { 8 } else { 12 };
+            let gap = if primary { 8 } else { 6 };
+            let total = icon_w + gap + tw;
+            let sx = rect.left + (((rect.right - rect.left) - total) / 2).max(6);
+            let gp = gfx(hdc);
+            if !gp.is_null() {
+                if primary {
+                    gp_polygon(
+                        gp,
+                        &[
+                            (sx as f32, (cy - 5) as f32),
+                            (sx as f32, (cy + 5) as f32),
+                            ((sx + 8) as f32, cy as f32),
+                        ],
+                        fg,
+                        255,
+                    );
+                } else {
+                    gp_trash(gp, sx, cy - 7, fg);
+                }
+                GdipDeleteGraphics(gp);
+            }
+            text_rect = RECT {
+                left: sx + icon_w + gap,
+                top: rect.top,
+                right: rect.right - 2,
+                bottom: rect.bottom,
+            };
+            flags = DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS;
+        }
+        let gp = gfx(hdc);
+        if !gp.is_null() {
+            let radius = if rect.bottom - rect.top <= 32 {
+                9.0
+            } else {
+                8.0
+            };
+            gp_round_rect(
+                gp,
+                rect,
+                radius,
+                Some((bg, 255)),
+                border.map(|c| (c, 255, 1.0)),
+            );
+            if primary && enabled {
+                // soft highlight along the top edge for a crisp modern primary button
+                gp_round_rect(
+                    gp,
+                    RECT {
+                        left: rect.left + 10,
+                        top: rect.top + 1,
+                        right: rect.right - 10,
+                        bottom: rect.top + 2,
+                    },
+                    0.5,
+                    Some((rgb(255, 255, 255), 40)),
+                    None,
+                );
+            }
+            GdipDeleteGraphics(gp);
+        }
+        draw_text(hdc, &label, text_rect, fg, face, flags);
     }
 
     unsafe fn draw_check_item(&self, ds: &DRAWITEMSTRUCT, id: usize) {
         let hdc = ds.hDC;
         let rect = ds.rcItem;
         let enabled = (ds.itemState & ODS_DISABLED_RAW) == 0;
-        let login_checked = id == CHECK_LOGIN && check_state(CHECK_LOGIN);
+        let checked = id == CHECK_LOGIN && check_state(CHECK_LOGIN);
         let focused = task_index(id) == Some(self.focus_task.get());
         let full = self.text(id);
         let (base, badge) = full.split_once(" · ").unwrap_or((full.as_str(), ""));
-        let (bg, border, fg) = if !enabled {
-            (CARD, None, DISABLED_TEXT)
-        } else if login_checked {
-            (ACCENT_SOFT, Some(ACCENT_LINE), INK)
-        } else if focused {
-            (PANEL_BG, Some(ACCENT_LINE), INK)
+        let badge_text = if id == CHECK_LOGIN {
+            "已接入"
         } else {
-            (CARD, Some(BORDER), INK)
+            badge
         };
-        round_box(hdc, rect, 18, Some(bg), border, 1);
+        let bw = if badge_text.is_empty() {
+            0
+        } else {
+            (text_width(hdc, badge_text, self.fonts.small_bold) + 18).clamp(46, 72)
+        };
+        let bx = rect.right - 10 - bw;
+        let pill = RECT {
+            left: bx,
+            top: (rect.top + rect.bottom) / 2 - 11,
+            right: bx + bw,
+            bottom: (rect.top + rect.bottom) / 2 + 11,
+        };
+        let text_right = if bw > 0 { bx - 4 } else { rect.right - 10 };
+        let (bg, border) = if focused {
+            (ACCENT_SOFT2, Some(ACCENT_LINE))
+        } else {
+            (CARD, Some(BORDER_SOFT))
+        };
+        let fg = if !enabled { MUTED } else { INK };
         let cy = (rect.top + rect.bottom) / 2;
-        let sx = rect.left + 12;
-        let sy = cy - 9;
-        if login_checked {
-            round_box(
-                hdc,
-                RECT {
-                    left: sx,
-                    top: sy,
-                    right: sx + 18,
-                    bottom: sy + 18,
-                },
-                10,
-                Some(ACCENT),
-                None,
-                0,
-            );
-            polyline(
-                hdc,
-                &[(sx + 4, cy), (sx + 8, cy + 4), (sx + 14, cy - 4)],
-                CARD,
-                2,
-            );
+        let (pill_bg, pill_fg) = if id == CHECK_LOGIN {
+            (ACCENT_SOFT, ACCENT_DARK)
         } else {
-            let edge = if !enabled {
-                BORDER
-            } else if focused {
-                ACCENT_LINE
-            } else {
-                BORDER
-            };
-            round_box(
-                hdc,
-                RECT {
-                    left: sx,
-                    top: sy,
-                    right: sx + 18,
-                    bottom: sy + 18,
-                },
-                10,
-                Some(CARD),
-                Some(edge),
-                1,
-            );
-        }
-        let badge_text = if !enabled && !badge.is_empty() {
-            badge
-        } else if id == CHECK_LOGIN {
-            "可执行"
-        } else {
-            badge
+            (PILL_BG, if enabled { MUTED } else { DISABLED_TEXT })
         };
-        let mut text_right = rect.right - 10;
-        if !badge_text.is_empty() {
-            let bw = (text_width(hdc, badge_text, self.fonts.small) + 18).clamp(40, 64);
-            let bx = rect.right - 10 - bw;
-            let (pill_bg, pill_fg) = if !enabled {
-                (PILL_BG, DISABLED_TEXT)
-            } else if id == CHECK_LOGIN {
-                (if login_checked { CARD } else { PILL_BG }, ACCENT_DARK)
+        fill_rect_r(hdc, rect, CARD);
+        let gp = gfx(hdc);
+        if !gp.is_null() {
+            gp_round_rect(
+                gp,
+                rect,
+                10.0,
+                Some((bg, 255)),
+                border.map(|c| (c, 255, 1.0)),
+            );
+            let sx = rect.left + 12;
+            let sy = cy - 9;
+            let cb = RECT {
+                left: sx,
+                top: sy,
+                right: sx + 18,
+                bottom: sy + 18,
+            };
+            if checked && enabled {
+                gp_round_rect(gp, cb, 5.0, Some((ACCENT, 255)), None);
+                gp_check(gp, (sx + 4) as f32, (sy + 4) as f32, 9.5, CARD, 1.9);
             } else {
-                (PILL_BG, MUTED)
-            };
-            let pill = RECT {
-                left: bx,
-                top: cy - 10,
-                right: bx + bw,
-                bottom: cy + 10,
-            };
-            round_box(hdc, pill, 18, Some(pill_bg), None, 0);
+                let edge = if focused { ACCENT } else { FAINT };
+                gp_round_rect(gp, cb, 5.0, Some((CARD, 255)), Some((edge, 255, 1.3)));
+            }
+            if bw > 0 {
+                gp_round_rect(gp, pill, 11.0, Some((pill_bg, 255)), None);
+            }
+            GdipDeleteGraphics(gp);
+        }
+        let face = if focused || checked {
+            self.fonts.semibold
+        } else {
+            self.fonts.medium
+        };
+        draw_text(
+            hdc,
+            base,
+            RECT {
+                left: rect.left + 44,
+                top: rect.top,
+                right: text_right.max(rect.left + 48),
+                bottom: rect.bottom,
+            },
+            fg,
+            face,
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+        );
+        if bw > 0 {
             draw_text(
                 hdc,
                 badge_text,
                 pill,
                 pill_fg,
-                self.fonts.small,
+                self.fonts.small_bold,
                 DT_CENTER | DT_VCENTER | DT_SINGLELINE,
             );
-            text_right = bx - 4;
         }
-        let tr = RECT {
-            left: rect.left + 42,
-            top: rect.top,
-            right: text_right.max(rect.left + 46),
-            bottom: rect.bottom,
-        };
-        let font = if enabled && (login_checked || focused) {
-            self.fonts.semibold
-        } else {
-            self.fonts.regular
-        };
-        draw_text(
-            hdc,
-            base,
-            tr,
-            fg,
-            font,
-            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
-        );
     }
 
     unsafe fn draw_list_item(&self, ds: &DRAWITEMSTRUCT) {
@@ -1685,22 +1873,6 @@ impl App {
         let rect = ds.rcItem;
         let selected = (ds.itemState & ODS_SELECTED_RAW) != 0;
         let text = list_item_text(ds.hwndItem, ds.itemID);
-        fill_rect_r(hdc, rect, INPUT_BG);
-        if selected {
-            round_box(
-                hdc,
-                RECT {
-                    left: rect.left + 2,
-                    top: rect.top + 2,
-                    right: rect.right - 2,
-                    bottom: rect.bottom - 2,
-                },
-                14,
-                Some(ACCENT_SOFT),
-                None,
-                0,
-            );
-        }
         let (serial, state, model) = text
             .split_once("   [")
             .and_then(|(serial, rest)| {
@@ -1708,76 +1880,90 @@ impl App {
                     .map(|(state, model)| (serial, state, model))
             })
             .unwrap_or((text.as_str(), "", ""));
+        fill_rect_r(hdc, rect, CARD);
         let cy = (rect.top + rect.bottom) / 2;
-        let dot = if state == "device" {
-            ACCENT
-        } else {
-            rgb(186, 128, 62)
-        };
-        round_box(
-            hdc,
-            RECT {
-                left: rect.left + 11,
-                top: cy - 4,
-                right: rect.left + 19,
-                bottom: cy + 4,
-            },
-            8,
-            Some(dot),
-            None,
-            0,
-        );
-        let mut serial_right = rect.right - 8;
+        let gp = gfx(hdc);
+        if !gp.is_null() {
+            if selected {
+                gp_round_rect(
+                    gp,
+                    RECT {
+                        left: rect.left + 4,
+                        top: rect.top + 3,
+                        right: rect.right - 4,
+                        bottom: rect.bottom - 3,
+                    },
+                    8.0,
+                    Some((ACCENT_SOFT2, 255)),
+                    Some((ACCENT_LINE, 255, 1.0)),
+                );
+            }
+            let dot = if state == "device" { ACCENT } else { WARN_DOT };
+            gp_ellipse(
+                gp,
+                RECT {
+                    left: rect.left + 16,
+                    top: cy - 4,
+                    right: rect.left + 24,
+                    bottom: cy + 4,
+                },
+                Some((dot, 255)),
+                None,
+            );
+            GdipDeleteGraphics(gp);
+        }
+        let mut serial_right = rect.right - 10;
         if !state.is_empty() {
-            let sw = (text_width(hdc, state, self.fonts.small) + 14).clamp(40, 76);
-            let bx = rect.right - 8 - sw;
-            let sy = rect.top + 10;
+            let sw = (text_width(hdc, state, self.fonts.small_bold) + 16).clamp(44, 120);
+            let bx = rect.right - 10 - sw;
+            let pill = RECT {
+                left: bx,
+                top: rect.top + 10,
+                right: bx + sw,
+                bottom: rect.top + 30,
+            };
             let (sb, sf) = if state == "device" {
                 (ACCENT_SOFT, ACCENT_DARK)
             } else {
-                (PILL_BG, MUTED)
+                (WARN_SOFT, WARN)
             };
-            let pill = RECT {
-                left: bx,
-                top: sy,
-                right: bx + sw,
-                bottom: sy + 20,
-            };
-            round_box(hdc, pill, 18, Some(sb), None, 0);
+            let gp = gfx(hdc);
+            if !gp.is_null() {
+                gp_round_rect(gp, pill, 10.0, Some((sb, 255)), None);
+                GdipDeleteGraphics(gp);
+            }
             draw_text(
                 hdc,
                 state,
                 pill,
                 sf,
-                self.fonts.small,
+                self.fonts.small_bold,
                 DT_CENTER | DT_VCENTER | DT_SINGLELINE,
             );
-            serial_right = bx - 4;
+            serial_right = bx - 6;
         }
-        let sr = RECT {
-            left: rect.left + 24,
-            top: rect.top + 4,
-            right: serial_right.max(rect.left + 30),
-            bottom: rect.top + 22,
-        };
         draw_text(
             hdc,
             serial,
-            sr,
+            RECT {
+                left: rect.left + 30,
+                top: rect.top + 5,
+                right: serial_right.max(rect.left + 40),
+                bottom: rect.top + 23,
+            },
             INK,
             self.fonts.semibold,
             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
         );
-        let mr = RECT {
-            left: rect.left + 24,
-            top: rect.top + 21,
-            right: rect.right - 8,
-            bottom: rect.bottom - 2,
-        };
         draw_text(
             hdc,
             model,
-            mr,
+            RECT {
+                left: rect.left + 30,
+                top: rect.top + 21,
+                right: rect.right - 10,
+                bottom: rect.bottom - 3,
+            },
             MUTED,
             self.fonts.small,
             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
@@ -1839,15 +2025,41 @@ impl App {
             (idle && ready && login_checked && self.tab.get() == 0 && self.focus_task.get() == 0)
                 as i32,
         );
+        for id in [
+            LOGIN,
+            CONNECT,
+            REFRESH,
+            DIAGNOSE,
+            BROWSE,
+            ALL,
+            NONE,
+            CLEAR,
+            CHECK_LOGIN,
+            CHECK_GUILD,
+            CHECK_PET,
+            CHECK_SORTIE,
+            CHECK_WORK,
+            CHECK_SUMMON,
+            CHECK_QUEST,
+            CHECK_MARKET,
+        ] {
+            let child = self.control(id);
+            if !child.is_null() {
+                InvalidateRect(child, ptr::null(), 0);
+            }
+        }
+        InvalidateRect(self.hwnd, ptr::null(), 0);
     }
 
     unsafe fn reset_devices(&self) {
         self.discard.set(true);
         self.devices.borrow_mut().clear();
         SendMessageW(self.control(DEVICES), LB_RESETCONTENT, 0, 0);
-        if self.tab.get() == 0 && self.focus_task.get() == 0 && !self.control(DEV_EMPTY).is_null() {
-            ShowWindow(self.control(DEV_EMPTY), SW_SHOW);
+        if self.tab.get() == 0 && self.focus_task.get() == 0 {
+            self.show(DEVICES, true);
+            self.show(DEV_EMPTY, true);
         }
+        InvalidateRect(self.hwnd, ptr::null(), 0);
         self.enable_actions();
     }
 
@@ -1960,6 +2172,7 @@ impl App {
             }
             _ => {}
         }
+        InvalidateRect(self.hwnd, ptr::null(), 0);
     }
 
     unsafe fn start(&self, request: Request) {
@@ -2135,6 +2348,7 @@ impl App {
             };
             self.append_log(hint);
         }
+        self.layout();
     }
 }
 
@@ -2147,20 +2361,297 @@ fn rect_of(b: B4) -> RECT {
     }
 }
 
-unsafe fn accent_bar(hdc: HDC, card_x: i32, title_y: i32) {
-    round_box(
-        hdc,
-        RECT {
-            left: card_x + 10,
-            top: title_y + 4,
-            right: card_x + 14,
-            bottom: title_y + 24,
-        },
-        8,
-        Some(ACCENT),
-        None,
-        0,
+unsafe fn gfx(hdc: HDC) -> *mut windows_sys::Win32::Graphics::GdiPlus::GpGraphics {
+    let mut g: *mut windows_sys::Win32::Graphics::GdiPlus::GpGraphics = ptr::null_mut();
+    if GdipCreateFromHDC(hdc, &mut g) != 0 {
+        return ptr::null_mut();
+    }
+    let _ = GdipSetSmoothingMode(g, SmoothingModeAntiAlias);
+    let _ = GdipSetPixelOffsetMode(g, PixelOffsetModeHighQuality);
+    let _ = GdipSetCompositingQuality(g, CompositingQualityHighQuality);
+    g
+}
+
+fn gp_argb(color: u32, alpha: u8) -> u32 {
+    ((alpha as u32) << 24)
+        | ((color & 0xFF) << 16)
+        | (((color >> 8) & 0xFF) << 8)
+        | ((color >> 16) & 0xFF)
+}
+
+unsafe fn gp_fill_path(
+    g: *mut windows_sys::Win32::Graphics::GdiPlus::GpGraphics,
+    path: *mut windows_sys::Win32::Graphics::GdiPlus::GpPath,
+    color: u32,
+    alpha: u8,
+) {
+    let mut brush: *mut windows_sys::Win32::Graphics::GdiPlus::GpSolidFill = ptr::null_mut();
+    if GdipCreateSolidFill(gp_argb(color, alpha), &mut brush) != 0 {
+        return;
+    }
+    let _ = GdipFillPath(g, brush.cast(), path);
+    GdipDeleteBrush(brush.cast());
+}
+
+unsafe fn gp_stroke_path(
+    g: *mut windows_sys::Win32::Graphics::GdiPlus::GpGraphics,
+    path: *mut windows_sys::Win32::Graphics::GdiPlus::GpPath,
+    color: u32,
+    alpha: u8,
+    width: f32,
+) {
+    let mut pen: *mut windows_sys::Win32::Graphics::GdiPlus::GpPen = ptr::null_mut();
+    if GdipCreatePen1(gp_argb(color, alpha), width.max(1.0), UnitPixel, &mut pen) != 0 {
+        return;
+    }
+    let _ = GdipSetPenStartCap(pen, LineCapRound);
+    let _ = GdipSetPenEndCap(pen, LineCapRound);
+    let _ = GdipSetPenLineJoin(pen, LineJoinRound);
+    let _ = GdipDrawPath(g, pen, path);
+    GdipDeletePen(pen);
+}
+
+unsafe fn gp_round_path(
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    radius: f32,
+) -> *mut windows_sys::Win32::Graphics::GdiPlus::GpPath {
+    let mut path: *mut windows_sys::Win32::Graphics::GdiPlus::GpPath = ptr::null_mut();
+    if w <= 0.0 || h <= 0.0 || GdipCreatePath(FillModeWinding, &mut path) != 0 {
+        return ptr::null_mut();
+    }
+    let r = radius.max(0.0).min(w / 2.0).min(h / 2.0);
+    if r <= 0.0 {
+        GdipAddPathLine(path, x, y, x + w, y);
+        GdipAddPathLine(path, x + w, y, x + w, y + h);
+        GdipAddPathLine(path, x + w, y + h, x, y + h);
+        GdipAddPathLine(path, x, y + h, x, y);
+        GdipClosePathFigure(path);
+        return path;
+    }
+    let d = r * 2.0;
+    GdipAddPathLine(path, x + r, y, x + w - r, y);
+    GdipAddPathArc(path, x + w - d, y, d, d, -90.0, 90.0);
+    GdipAddPathLine(path, x + w, y + r, x + w, y + h - r);
+    GdipAddPathArc(path, x + w - d, y + h - d, d, d, 0.0, 90.0);
+    GdipAddPathLine(path, x + w - r, y + h, x + r, y + h);
+    GdipAddPathArc(path, x, y + h - d, d, d, 90.0, 90.0);
+    GdipAddPathLine(path, x, y + h - r, x, y + r);
+    GdipAddPathArc(path, x, y, d, d, 180.0, 90.0);
+    GdipClosePathFigure(path);
+    path
+}
+
+unsafe fn gp_round_rect(
+    g: *mut windows_sys::Win32::Graphics::GdiPlus::GpGraphics,
+    rect: RECT,
+    radius: f32,
+    fill: Option<(u32, u8)>,
+    border: Option<(u32, u8, f32)>,
+) {
+    if g.is_null() || rect.right <= rect.left || rect.bottom <= rect.top {
+        return;
+    }
+    let w = (rect.right - rect.left) as f32;
+    let h = (rect.bottom - rect.top) as f32;
+    if let Some((color, alpha)) = fill {
+        let path = gp_round_path(rect.left as f32, rect.top as f32, w, h, radius);
+        if !path.is_null() {
+            gp_fill_path(g, path, color, alpha);
+            GdipDeletePath(path);
+        }
+    }
+    if let Some((color, alpha, width)) = border {
+        let inset = width / 2.0;
+        let path = gp_round_path(
+            rect.left as f32 + inset,
+            rect.top as f32 + inset,
+            w - width,
+            h - width,
+            (radius - inset).max(0.0),
+        );
+        if !path.is_null() {
+            gp_stroke_path(g, path, color, alpha, width);
+            GdipDeletePath(path);
+        }
+    }
+}
+
+unsafe fn gp_ellipse(
+    g: *mut windows_sys::Win32::Graphics::GdiPlus::GpGraphics,
+    rect: RECT,
+    fill: Option<(u32, u8)>,
+    border: Option<(u32, u8, f32)>,
+) {
+    if g.is_null() || rect.right <= rect.left || rect.bottom <= rect.top {
+        return;
+    }
+    let w = (rect.right - rect.left) as f32;
+    let h = (rect.bottom - rect.top) as f32;
+    if let Some((color, alpha)) = fill {
+        let mut brush: *mut windows_sys::Win32::Graphics::GdiPlus::GpSolidFill = ptr::null_mut();
+        if GdipCreateSolidFill(gp_argb(color, alpha), &mut brush) == 0 {
+            let _ = GdipFillEllipse(g, brush.cast(), rect.left as f32, rect.top as f32, w, h);
+            GdipDeleteBrush(brush.cast());
+        }
+    }
+    if let Some((color, alpha, width)) = border {
+        let mut pen: *mut windows_sys::Win32::Graphics::GdiPlus::GpPen = ptr::null_mut();
+        if GdipCreatePen1(gp_argb(color, alpha), width.max(1.0), UnitPixel, &mut pen) == 0 {
+            let half = width / 2.0;
+            let _ = GdipDrawArc(
+                g,
+                pen,
+                rect.left as f32 + half,
+                rect.top as f32 + half,
+                (w - width).max(0.0),
+                (h - width).max(0.0),
+                0.0,
+                360.0,
+            );
+            GdipDeletePen(pen);
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+unsafe fn gp_line(
+    g: *mut windows_sys::Win32::Graphics::GdiPlus::GpGraphics,
+    x1: f32,
+    y1: f32,
+    x2: f32,
+    y2: f32,
+    color: u32,
+    alpha: u8,
+    width: f32,
+) {
+    if g.is_null() {
+        return;
+    }
+    let mut path: *mut windows_sys::Win32::Graphics::GdiPlus::GpPath = ptr::null_mut();
+    if GdipCreatePath(FillModeWinding, &mut path) != 0 {
+        return;
+    }
+    GdipAddPathLine(path, x1, y1, x2, y2);
+    gp_stroke_path(g, path, color, alpha, width);
+    GdipDeletePath(path);
+}
+
+unsafe fn gp_polyline(
+    g: *mut windows_sys::Win32::Graphics::GdiPlus::GpGraphics,
+    points: &[(f32, f32)],
+    color: u32,
+    alpha: u8,
+    width: f32,
+) {
+    if g.is_null() || points.len() < 2 {
+        return;
+    }
+    let mut path: *mut windows_sys::Win32::Graphics::GdiPlus::GpPath = ptr::null_mut();
+    if GdipCreatePath(FillModeWinding, &mut path) != 0 {
+        return;
+    }
+    for pair in points.windows(2) {
+        GdipAddPathLine(path, pair[0].0, pair[0].1, pair[1].0, pair[1].1);
+    }
+    gp_stroke_path(g, path, color, alpha, width);
+    GdipDeletePath(path);
+}
+
+unsafe fn gp_polygon(
+    g: *mut windows_sys::Win32::Graphics::GdiPlus::GpGraphics,
+    points: &[(f32, f32)],
+    color: u32,
+    alpha: u8,
+) {
+    if g.is_null() || points.len() < 3 {
+        return;
+    }
+    let mut path: *mut windows_sys::Win32::Graphics::GdiPlus::GpPath = ptr::null_mut();
+    if GdipCreatePath(FillModeWinding, &mut path) != 0 {
+        return;
+    }
+    let last = points.len() - 1;
+    for i in 0..points.len() {
+        let a = points[i];
+        let b = points[(i + 1) % (last + 1)];
+        GdipAddPathLine(path, a.0, a.1, b.0, b.1);
+    }
+    GdipClosePathFigure(path);
+    gp_fill_path(g, path, color, alpha);
+    GdipDeletePath(path);
+}
+
+unsafe fn gp_check(
+    g: *mut windows_sys::Win32::Graphics::GdiPlus::GpGraphics,
+    x: f32,
+    y: f32,
+    size: f32,
+    color: u32,
+    width: f32,
+) {
+    let pts = [
+        (x + size * 0.02, y + size * 0.52),
+        (x + size * 0.36, y + size * 0.86),
+        (x + size * 0.98, y + size * 0.14),
+    ];
+    gp_polyline(g, &pts, color, 255, width);
+}
+
+unsafe fn gp_trash(
+    g: *mut windows_sys::Win32::Graphics::GdiPlus::GpGraphics,
+    x: i32,
+    y: i32,
+    color: u32,
+) {
+    if g.is_null() {
+        return;
+    }
+    let xf = x as f32;
+    let yf = y as f32;
+    gp_line(g, xf, yf + 3.5, xf + 12.0, yf + 3.5, color, 255, 1.3);
+    gp_polyline(
+        g,
+        &[
+            (xf + 4.2, yf + 3.5),
+            (xf + 4.7, yf + 1.2),
+            (xf + 7.3, yf + 1.2),
+            (xf + 7.8, yf + 3.5),
+        ],
+        color,
+        255,
+        1.3,
     );
+    gp_round_rect(
+        g,
+        RECT {
+            left: x + 2,
+            top: y + 3,
+            right: x + 10,
+            bottom: y + 13,
+        },
+        1.6,
+        None,
+        Some((color, 255, 1.3)),
+    );
+    gp_line(g, xf + 5.0, yf + 5.8, xf + 5.0, yf + 10.4, color, 255, 1.2);
+    gp_line(g, xf + 7.0, yf + 5.8, xf + 7.0, yf + 10.4, color, 255, 1.2);
+}
+
+unsafe fn gp_card(g: *mut windows_sys::Win32::Graphics::GdiPlus::GpGraphics, rect: RECT) {
+    if g.is_null() {
+        return;
+    }
+    let shadow = RECT {
+        left: rect.left,
+        top: rect.top + 3,
+        right: rect.right,
+        bottom: rect.bottom + 3,
+    };
+    gp_round_rect(g, shadow, 15.0, Some((rgb(16, 24, 40), 14)), None);
+    gp_round_rect(g, rect, 14.0, Some((CARD, 255)), Some((BORDER, 255, 1.0)));
 }
 
 unsafe fn fill_rect_r(hdc: HDC, rect: RECT, color: u32) {
@@ -2169,72 +2660,6 @@ unsafe fn fill_rect_r(hdc: HDC, rect: RECT, color: u32) {
         let _ = FillRect(hdc, &rect, brush);
         DeleteObject(brush);
     }
-}
-
-unsafe fn round_box(
-    hdc: HDC,
-    rect: RECT,
-    diameter: i32,
-    fill: Option<u32>,
-    border: Option<u32>,
-    border_width: i32,
-) {
-    let brush: HGDIOBJ = match fill {
-        Some(color) => CreateSolidBrush(color),
-        None => GetStockObject(HOLLOW_BRUSH),
-    };
-    let pen: HGDIOBJ = match border {
-        Some(color) => CreatePen(PS_SOLID, border_width.max(1), color),
-        None => GetStockObject(NULL_PEN),
-    };
-    let old_brush = SelectObject(hdc, brush);
-    let old_pen = SelectObject(hdc, pen);
-    RoundRect(
-        hdc,
-        rect.left,
-        rect.top,
-        rect.right,
-        rect.bottom,
-        diameter,
-        diameter,
-    );
-    SelectObject(hdc, old_brush);
-    SelectObject(hdc, old_pen);
-    if fill.is_some() {
-        DeleteObject(brush);
-    }
-    if border.is_some() {
-        DeleteObject(pen);
-    }
-}
-
-unsafe fn draw_line(hdc: HDC, x1: i32, y1: i32, x2: i32, y2: i32, color: u32, width: i32) {
-    let pen = CreatePen(PS_SOLID, width.max(1), color);
-    if pen.is_null() {
-        return;
-    }
-    let old = SelectObject(hdc, pen);
-    MoveToEx(hdc, x1, y1, ptr::null_mut());
-    let _ = LineTo(hdc, x2, y2);
-    SelectObject(hdc, old);
-    DeleteObject(pen);
-}
-
-unsafe fn polyline(hdc: HDC, points: &[(i32, i32)], color: u32, width: i32) {
-    if points.len() < 2 {
-        return;
-    }
-    let pen = CreatePen(PS_SOLID, width.max(1), color);
-    if pen.is_null() {
-        return;
-    }
-    let old = SelectObject(hdc, pen);
-    MoveToEx(hdc, points[0].0, points[0].1, ptr::null_mut());
-    for p in &points[1..] {
-        let _ = LineTo(hdc, p.0, p.1);
-    }
-    SelectObject(hdc, old);
-    DeleteObject(pen);
 }
 
 unsafe fn draw_text(hdc: HDC, text: &str, mut rect: RECT, color: u32, font: HFONT, flags: u32) {
@@ -2304,6 +2729,10 @@ unsafe extern "system" fn button_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
         let id = GetDlgCtrlID(hwnd) as usize;
         set_check_state(id, wp == BST_CHECKED as WPARAM);
         let _ = InvalidateRect(hwnd, ptr::null(), 1);
+        let parent = GetParent(hwnd);
+        if !parent.is_null() {
+            let _ = InvalidateRect(parent, ptr::null(), 0);
+        }
         return 0;
     }
     let old = OLD_PROCS
