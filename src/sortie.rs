@@ -1,7 +1,7 @@
 //! Sortie (出击) automated flow for XXL on an explicitly selected local emulator.
 //!
 //! The 活动 branch (出击 → 活动 → the bottom activity ticket → 出发, finds the 出包-4 level card
-//! in the level list (pulling the list down once when needed), opens its
+//! in the level list, scrolling to both ends when it is not on the current screen), opens its
 //! preparation page, uses 速通 once, returns to the lobby and tops the energy
 //! back up to full (items first, then diamonds). Every click position is
 //! derived from a template match first; a failed match stops with an error.
@@ -184,6 +184,30 @@ const SWIPE_FROM: (u32, u32) = (729, 604);
 const SWIPE_TO: (u32, u32) = (729, 1084);
 const SWIPE_MS: u32 = 900;
 
+/// While looking for the 出包-4 event level: scroll the list in one direction up to
+/// this many gestures, then reverse and scroll to the other end. Only report the
+/// level as missing once both ends have been reached.
+const EVENT_SCROLL_MAX_SWIPES: usize = 30;
+/// Comparison window for the scrolling level list (1080x1920 canvas, excluding the
+/// header and bottom buttons). Sub-sampled with EVENT_SCROLL_STEP.
+const EVENT_SCROLL_AREA: [u32; 4] = [40, 170, 1000, 1590];
+const EVENT_SCROLL_STEP: u32 = 8;
+/// Mean absolute RGB difference above which two frames count as different (real
+/// scroll steps measure ~35-47; a still list with the side arrow animation ~0.3).
+const EVENT_SCROLL_MAX_DIFF: f64 = 2.0;
+#[cfg(test)]
+const EVENT_SETTLE_WAIT: Duration = Duration::from_millis(1);
+#[cfg(not(test))]
+const EVENT_SETTLE_WAIT: Duration = Duration::from_millis(350);
+#[cfg(test)]
+const EVENT_STABLE_WINDOW: Duration = Duration::from_secs(60);
+#[cfg(not(test))]
+const EVENT_STABLE_WINDOW: Duration = Duration::from_secs(4);
+#[cfg(test)]
+const EVENT_SCROLL_POLL: Duration = Duration::from_millis(5);
+#[cfg(not(test))]
+const EVENT_SCROLL_POLL: Duration = Duration::from_millis(150);
+
 /// Lobby energy number region and yellow-pixel test for "energy is full".
 const ENERGY_AREA: [u32; 4] = [495, 1785, 120, 30];
 const ENERGY_FULL_MIN_PIXELS: u64 = 150;
@@ -192,8 +216,6 @@ const POLL: Duration = Duration::from_millis(350);
 const STEP_TIMEOUT: Duration = Duration::from_secs(15);
 const FLOW_TIMEOUT: Duration = Duration::from_secs(150);
 const POST_TAP_SETTLE: Duration = Duration::from_millis(900);
-const POST_SWIPE_SETTLE: Duration = Duration::from_millis(900);
-const SWIPE_SCAN_WINDOW: Duration = Duration::from_secs(3);
 const MAX_REFILLS: u32 = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -446,6 +468,76 @@ fn find_event_row(tpl: &Templates, image: &Frame) -> Option<u32> {
     }
 }
 
+/// Whether the event level list content moved between two frames. The comparison
+/// ignores the side arrows and top/bottom chrome so their animation never looks
+/// like a scroll.
+fn event_list_changed(before: &Frame, after: &Frame) -> bool {
+    if before.width != after.width || before.height != after.height {
+        return true;
+    }
+    if before.width == 0 || before.height == 0 {
+        return true;
+    }
+    let expected = before.width as usize * before.height as usize * 4;
+    if before.bgra.len() < expected || after.bgra.len() < expected {
+        return true;
+    }
+    let [ax, ay, aw, ah] = EVENT_SCROLL_AREA;
+    let mut total = 0.0_f64;
+    let mut compared = 0_u64;
+    let mut dy = 0;
+    while dy < ah {
+        let mut dx = 0;
+        while dx < aw {
+            let (x1, y1) = map_point(before, ax + dx, ay + dy);
+            let (x2, y2) = map_point(after, ax + dx, ay + dy);
+            let i = ((y1 as usize) * before.width as usize + x1 as usize) * 4;
+            let j = ((y2 as usize) * after.width as usize + x2 as usize) * 4;
+            for k in 0..3 {
+                total += (before.bgra[i + k] as f64 - after.bgra[j + k] as f64).abs();
+                compared += 1;
+            }
+            dx += EVENT_SCROLL_STEP;
+        }
+        dy += EVENT_SCROLL_STEP;
+    }
+    compared == 0 || total / compared as f64 > EVENT_SCROLL_MAX_DIFF
+}
+
+/// Wait until the level list stops moving: two consecutive screenshots have
+/// the same list content. `before` is the reference frame from before the
+/// swipe (or the frame where the level page was first recognised).
+fn wait_event_list_stable<T: Transport>(
+    adb: &Adb<T>,
+    device: &Device,
+    deadline: Instant,
+    before: Frame,
+) -> Result<Frame, String> {
+    let until = (Instant::now() + EVENT_STABLE_WINDOW).min(deadline);
+    let mut prev = before;
+    loop {
+        let now = Instant::now();
+        if now >= deadline {
+            return Err(format!(
+                "出击流程超过 {} 秒仍未完成，等待活动关卡列表稳定时已停止。请确认 XXL 停留在正确画面后重试。",
+                FLOW_TIMEOUT.as_secs()
+            ));
+        }
+        if now >= until {
+            return Err(format!(
+                "活动关卡列表画面在 {} 秒内持续变化，未能确认滑动后的位置。已停止，未点击任何关卡。",
+                EVENT_STABLE_WINDOW.as_secs()
+            ));
+        }
+        thread::sleep(EVENT_SCROLL_POLL.min(until - now));
+        let next = adb.screenshot(device)?;
+        if !event_list_changed(&prev, &next) {
+            return Ok(next);
+        }
+        prev = next;
+    }
+}
+
 pub(crate) fn tap_canvas<T: Transport>(
     adb: &Adb<T>,
     device: &Device,
@@ -680,46 +772,7 @@ pub fn sortie<T: Transport>(
         is_event_level(tpl, f)
     })?;
 
-    // 出包-4：先在当前画面全图查找；列表可能还在渲染，短暂等待后再查。
-    let mut row_y = find_event_row(tpl, &frame);
-    if row_y.is_none() {
-        let settle_until = (Instant::now() + POST_SWIPE_SETTLE).min(deadline);
-        loop {
-            let now = Instant::now();
-            if now >= settle_until {
-                break;
-            }
-            thread::sleep(POLL.min(settle_until - now));
-            let f = adb.screenshot(device)?;
-            frame = f;
-            if let Some(y) = find_event_row(tpl, &frame) {
-                row_y = Some(y);
-                break;
-            }
-        }
-    }
-    if row_y.is_none() {
-        // 列表不在底部完整显示时，向下轻拉一次再查找。
-        swipe_canvas(adb, device, &frame, SWIPE_FROM, SWIPE_TO, SWIPE_MS)?;
-        thread::sleep(Duration::from_millis(350));
-        let scan_until = (Instant::now() + SWIPE_SCAN_WINDOW).min(deadline);
-        loop {
-            let f = adb.screenshot(device)?;
-            frame = f;
-            if let Some(y) = find_event_row(tpl, &frame) {
-                row_y = Some(y);
-                break;
-            }
-            let now = Instant::now();
-            if now >= scan_until {
-                break;
-            }
-            thread::sleep(POLL.min(scan_until - now));
-        }
-    }
-    let Some(y) = row_y else {
-        return Err("未能在活动关卡列表中找到完整的「出包-4」关卡卡片（未点击任何关卡）。请确认游戏已进入当前活动关卡页后重试。".into());
-    };
+    let y = find_event_level_row(adb, device, tpl, deadline, &mut frame)?;
     tap_canvas(adb, device, &frame, (ROW_TAP_X, y + ROW_TAP_DY))?;
 
     // 准备页 → 速通弹窗 → 确定 → 速通结果 → 完成 → 回到准备页 → 回大厅
@@ -765,6 +818,53 @@ pub fn sortie<T: Transport>(
         story_difficulty: None,
         story_target: None,
     })
+}
+
+/// Find the 出包-4 row in the activity level list. Wait for the list to settle
+/// after opening or swiping, search the full frame, and if the row is absent
+/// scroll in one direction to the end, then reverse to the other end. Only
+/// report the row missing once both ends have been confirmed.
+fn find_event_level_row<T: Transport>(
+    adb: &Adb<T>,
+    device: &Device,
+    tpl: &Templates,
+    deadline: Instant,
+    frame: &mut Frame,
+) -> Result<u32, String> {
+    thread::sleep(EVENT_SETTLE_WAIT.min(deadline.saturating_duration_since(Instant::now())));
+    *frame = wait_event_list_stable(adb, device, deadline, frame.clone())?;
+    let mut row_y = find_event_row(tpl, frame);
+    let mut reached_ends = [false; 2];
+    if row_y.is_none() {
+        let directions = [(SWIPE_FROM, SWIPE_TO), (SWIPE_TO, SWIPE_FROM)];
+        'scan: for (dir, (from, to)) in directions.into_iter().enumerate() {
+            for _ in 0..EVENT_SCROLL_MAX_SWIPES {
+                let before = frame.clone();
+                swipe_canvas(adb, device, frame, from, to, SWIPE_MS)?;
+                let settle =
+                    EVENT_SETTLE_WAIT.min(deadline.saturating_duration_since(Instant::now()));
+                thread::sleep(settle);
+                let settled = wait_event_list_stable(adb, device, deadline, before.clone())?;
+                let moved = event_list_changed(&before, &settled);
+                *frame = settled;
+                if let Some(y) = find_event_row(tpl, frame) {
+                    row_y = Some(y);
+                    break 'scan;
+                }
+                if !moved {
+                    reached_ends[dir] = true;
+                    break;
+                }
+            }
+        }
+    }
+    let Some(y) = row_y else {
+        if reached_ends == [true, true] {
+            return Err("已将活动关卡列表向上、向下都滑到尽头，仍未找到完整的「出包-4」关卡卡片（未点击任何关卡）。请确认当前活动与游戏版本包含该关卡后重试。".into());
+        }
+        return Err("未能在活动关卡列表中找到完整的「出包-4」关卡卡片，且未确认到达列表两端（未点击任何关卡）。请确认游戏已进入当前活动关卡页后重试。".into());
+    };
+    Ok(y)
 }
 
 #[cfg(test)]
@@ -927,6 +1027,27 @@ mod tests {
     }
 
     #[test]
+    fn event_list_change_ignores_arrow_motion_and_detects_scrolled_pages() {
+        let base = opaque_frame(CANVAS.0, CANVAS.1);
+        let mut arrow = base.clone();
+        for y in 890..990 {
+            for x in 10..92 {
+                let i = ((y * arrow.width + x) * 4) as usize;
+                arrow.bgra[i..i + 4].copy_from_slice(&[230, 230, 230, 255]);
+            }
+        }
+        assert!(!event_list_changed(&base, &arrow));
+        let mut scrolled = base.clone();
+        for y in 400..800 {
+            for x in 100..900 {
+                let i = ((y * scrolled.width + x) * 4) as usize;
+                scrolled.bgra[i..i + 4].copy_from_slice(&[150, 150, 150, 255]);
+            }
+        }
+        assert!(event_list_changed(&base, &scrolled));
+    }
+
+    #[test]
     fn row_scan_rejects_absent_or_clipped_rows_and_finds_shifted_ones() {
         let tpl = templates().unwrap();
         let header_only = page(tpl, &[(&tpl.event_level_header, EVENT_HEADER_AREA)]);
@@ -977,6 +1098,7 @@ mod tests {
         EventLobby,
         EventLevelBottom,
         EventLevelAfterSwipe,
+        EventLevelScan,
         Prepare,
         SweepDialog,
         SweepResult,
@@ -989,6 +1111,9 @@ mod tests {
         energy_full: bool,
         item_available: bool,
         gem_refills_needed: u32,
+        event_pages: usize,
+        event_page: usize,
+        event_row_page: Option<usize>,
         item_refills: u32,
         gem_refills: u32,
         taps: Vec<(u32, u32)>,
@@ -1005,6 +1130,9 @@ mod tests {
                 energy_full,
                 item_available,
                 gem_refills_needed,
+                event_pages: 0,
+                event_page: 0,
+                event_row_page: None,
                 item_refills: 0,
                 gem_refills: 0,
                 taps: Vec::new(),
@@ -1045,6 +1173,29 @@ mod tests {
                         ),
                     ],
                 ),
+                Stage::EventLevelScan => {
+                    let mut shot = page(tpl, &[(&tpl.event_level_header, EVENT_HEADER_AREA)]);
+                    let base = match scene.event_page % 3 {
+                        0 => 60,
+                        1 => 120,
+                        _ => 190,
+                    };
+                    for y in 300..900 {
+                        for x in 100..900 {
+                            let i = ((y * shot.width + x) * 4) as usize;
+                            let color = if ((x / 40) + (y / 40)) % 2 == 0 {
+                                base
+                            } else {
+                                255 - base
+                            };
+                            shot.bgra[i..i + 4].copy_from_slice(&[color, color, color, 255]);
+                        }
+                    }
+                    if scene.event_row_page == Some(scene.event_page) {
+                        paste(&mut shot, &tpl.event_level_row, ROW_SCAN_X, 980);
+                    }
+                    shot
+                }
                 Stage::Prepare => page(tpl, &[(&tpl.prepare_sweep, PREPARE_SWEEP_AREA)]),
                 Stage::SweepDialog => page(
                     tpl,
@@ -1070,8 +1221,20 @@ mod tests {
                 Stage::Lobby if hit(LOBBY_SORTIE_POINT) => Stage::SortieMenu,
                 Stage::SortieMenu if hit(MENU_EVENT_POINT) => Stage::EventList,
                 Stage::EventList if hit(EVENT_TICKET_POINT) => Stage::EventLobby,
-                Stage::EventLobby if hit(EVENT_GO_POINT) => Stage::EventLevelBottom,
+                Stage::EventLobby if hit(EVENT_GO_POINT) => {
+                    if scene.event_pages > 0 {
+                        Stage::EventLevelScan
+                    } else {
+                        Stage::EventLevelBottom
+                    }
+                }
                 Stage::EventLevelAfterSwipe if hit((ROW_TAP_X, 980 + ROW_TAP_DY)) => Stage::Prepare,
+                Stage::EventLevelScan
+                    if scene.event_row_page == Some(scene.event_page)
+                        && hit((ROW_TAP_X, 980 + ROW_TAP_DY)) =>
+                {
+                    Stage::Prepare
+                }
                 Stage::Prepare if hit(SWEEP_POINT) => Stage::SweepDialog,
                 Stage::SweepDialog if hit(SWEEP_CONFIRM_POINT) => Stage::SweepResult,
                 Stage::SweepResult if hit(SWEEP_DONE_POINT) => Stage::Prepare,
@@ -1143,6 +1306,13 @@ mod tests {
                     scene.swipes.push((x1, y1, x2, y2, duration));
                     if scene.stage == Stage::EventLevelBottom {
                         scene.stage = Stage::EventLevelAfterSwipe;
+                    } else if scene.stage == Stage::EventLevelScan {
+                        let last = scene.event_pages.saturating_sub(1);
+                        if y2 > y1 {
+                            scene.event_page = (scene.event_page + 1).min(last);
+                        } else if y2 < y1 {
+                            scene.event_page = scene.event_page.saturating_sub(1);
+                        }
                     }
                     Ok(Vec::new())
                 }
@@ -1260,5 +1430,63 @@ mod tests {
         assert!(scene.unexpected.is_empty(), "{:?}", scene.unexpected);
         assert!(!scene.taps.contains(&ENERGY_PLUS_POINT));
         assert_eq!(scene.taps.last(), Some(&HOME_POINT));
+    }
+
+    #[test]
+    fn activity_scan_reaches_both_list_ends_before_reporting_missing_row() {
+        let adb = Adb(Fake::new(true, false, 0));
+        {
+            let mut scene = adb.0 .0.borrow_mut();
+            scene.event_pages = 3;
+            scene.event_page = 0;
+            scene.event_row_page = None;
+        }
+        let err = sortie(&adb, &device(), SortieSettings::default()).unwrap_err();
+        assert!(err.contains("未找到"), "{err}");
+        assert!(err.contains("尽头"), "{err}");
+        let scene = adb.0 .0.borrow();
+        assert!(scene.unexpected.is_empty(), "{:?}", scene.unexpected);
+        assert_eq!(scene.stage, Stage::EventLevelScan);
+        let mut expected = vec![(SWIPE_FROM.0, SWIPE_FROM.1, SWIPE_TO.0, SWIPE_TO.1, SWIPE_MS); 3];
+        expected.extend(vec![
+            (
+                SWIPE_TO.0,
+                SWIPE_TO.1,
+                SWIPE_FROM.0,
+                SWIPE_FROM.1,
+                SWIPE_MS
+            );
+            3
+        ]);
+        assert_eq!(scene.swipes, expected);
+        assert!(!scene.taps.contains(&SWEEP_POINT));
+        assert!(!scene.taps.contains(&(ROW_TAP_X, 980 + ROW_TAP_DY)));
+    }
+
+    #[test]
+    fn activity_scan_finds_row_when_first_direction_hits_end_then_reverses() {
+        let adb = Adb(Fake::new(true, false, 0));
+        {
+            let mut scene = adb.0 .0.borrow_mut();
+            scene.event_pages = 3;
+            scene.event_page = 2;
+            scene.event_row_page = Some(0);
+        }
+        let out = sortie(&adb, &device(), SortieSettings::default()).unwrap();
+        assert_eq!(out.mode, SortieMode::Activity);
+        let scene = adb.0 .0.borrow();
+        assert!(scene.unexpected.is_empty(), "{:?}", scene.unexpected);
+        assert_eq!(scene.stage, Stage::Lobby);
+        assert_eq!(
+            scene.swipes,
+            vec![
+                (SWIPE_FROM.0, SWIPE_FROM.1, SWIPE_TO.0, SWIPE_TO.1, SWIPE_MS),
+                (SWIPE_TO.0, SWIPE_TO.1, SWIPE_FROM.0, SWIPE_FROM.1, SWIPE_MS),
+                (SWIPE_TO.0, SWIPE_TO.1, SWIPE_FROM.0, SWIPE_FROM.1, SWIPE_MS),
+            ]
+        );
+        assert!(scene.taps.contains(&LOBBY_SORTIE_POINT));
+        assert!(scene.taps.contains(&(ROW_TAP_X, 980 + ROW_TAP_DY)));
+        assert!(scene.taps.contains(&SWEEP_POINT));
     }
 }
