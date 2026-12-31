@@ -1,13 +1,13 @@
 # 玩法说明弹窗识别与素材说明（离线版 1.7.3）
 
-[返回使用说明](../README.md) · [开发与验收指南](DEVELOPMENT.md) · [登录弹窗识别与素材说明](LOGIN_POPUPS.md) · [XXL 素材库](https://github.com/fenghuo6183/MaaXXL-Assets)
+[返回使用说明](../README.md) · [开发与验收指南](DEVELOPMENT.md) · [登录弹窗识别与素材说明](LOGIN_POPUPS.md) · [XXL素材库](https://github.com/fenghuo6183/MaaXXL-Assets)
 
 记录日期：2027-01-01（真机实测 2026-12-31 23:47–23:48）。对应版本：XXL 离线版 `ver.1.7.3` / `IAR17308`，资源目录号 `BD202612292006`；实拍环境 MuMu 模拟器 Android 15，竖屏 1080×1920。
 
 ## 素材放在哪里
 
 - 运行时模板：`assets/help/right_arrow.png`（74×88）与 `assets/help/left_arrow.png`（75×88），随程序编译进 EXE，由 `src/help.rs` 解码使用。
-- 模板裁剪自本机真机实拍画面 `work/auto-relay-v2/lead-tutorial/nav5.png`（第 1 页右箭头）与 `nav6.png`（最后一页左箭头），只保留箭头本体，不包含账号信息或其它界面内容。原始截图只保存在本地，未提交 Git。
+- 模板裁剪自本机真机实拍画面 `work/auto-relay-v2/lead-tutorial/nav5.png`（第 1 页右箭头）与 `nav6.png`（最后一页左箭头），只保留箭头本体。原始截图只保存在本地，未提交 Git。
 - 另一份真机末页帧 `work/sausage-energy/shots/status3.png`（打工说明最后一页）用于离线复核检测结果。
 
 ## 弹窗结构与来源

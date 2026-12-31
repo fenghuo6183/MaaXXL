@@ -62,8 +62,8 @@ Copy-Item -LiteralPath "$env:CARGO_TARGET_DIR\release\maa-xxl.exe" -Destination 
 
 - 运行时模板位于 `assets/`（登录弹窗、出击、任务、市集、打工、香肠伯、玩法说明等），随程序编译进 EXE。
 - 玩法说明弹窗（`UI_Help`）在截图入口统一自动处理：进入任意模式弹出「怎么玩」提示时，有右箭头就逐页点击右箭头翻页，最后一页（只剩左箭头）点击面板外空白关闭，再继续原任务；各模块无需单独接入。
-- 游戏贴图、素材索引、公开参考项目模板与错误文案整理在独立仓库 [MaaXXL-Assets](https://github.com/fenghuo6183/MaaXXL-Assets)。游戏美术版权归原权利方所有，仅供个人学习与自动化研究，请勿商用或二次分发；素材库不包含个人登录截图、账号凭据或游戏本体。
-- 本仓库只包含代码与模板素材，不包含原始游戏截图、账号信息、APK 或解包贴图。
+- 游戏贴图、素材索引、公开参考项目模板与错误文案整理在独立仓库 [XXL素材库](https://github.com/fenghuo6183/MaaXXL-Assets)。游戏美术版权归原权利方所有，仅供个人学习与自动化研究，请勿商用或二次分发。
+- 本仓库包含程序源码与识别模板素材。
 
 ## 文档
 
@@ -72,7 +72,7 @@ Copy-Item -LiteralPath "$env:CARGO_TARGET_DIR\release\maa-xxl.exe" -Destination 
 - [玩法说明弹窗识别与素材说明](docs/HELP_POPUPS.md)
 - [逐步执行计划](docs/PLAN.md) · [原始设计草案](docs/ROADMAP.md)
 - [日常演练](docs/DAILY_REHEARSAL.md) · [日常样例](docs/DAILY_SAMPLES.md) · [模块化点击](docs/MODULAR_CLICK.md)
-- [XXL 素材库](https://github.com/fenghuo6183/MaaXXL-Assets)
+- [XXL素材库](https://github.com/fenghuo6183/MaaXXL-Assets)
 
 ## 说明
 
