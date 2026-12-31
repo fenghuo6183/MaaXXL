@@ -485,7 +485,8 @@ def test(adb):
         preview = grab()
         preview.save(ART / f"lang{i}.png")
         total = count(preview, color)
-        assert total > 10000 and count(preview, (255,255,255)) > 45, (text, total, preview.size)
+        # The portrait preview is smaller in the tabbed layout, so fewer pure-white text pixels survive scaling.
+        assert total > 10000 and count(preview, (255,255,255)) > 10, (text, total, preview.size)
         assert all(count(preview, old) == 0 for old in colors[:-1])
         if i == 0:
             ImageGrab.grab(window=window).save(ART / "mock-window.png")
@@ -810,6 +811,8 @@ with tempfile.TemporaryDirectory(prefix="Mock SDK ", dir=ART) as tmp:
     window = None
     try:
         window = wait(find, "main window")
+        # The default view is the task home; existing recognition checks live in the Tools tab.
+        click(130)
         test(adb)
     finally:
         if window:
