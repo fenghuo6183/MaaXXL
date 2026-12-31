@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>MaaXXL — 松岚 Pine Mist — 风格板</title>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 1200px; height: 1360px; overflow: hidden; }
+body { font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif; background: #F2F5F2; color: #131C17; font-size: 13px; line-height: 1.6; -webkit-font-smoothing: antialiased; }
+.board { width: 1200px; height: 1360px; padding: 30px 36px 24px; display: flex; flex-direction: column; gap: 14px; }
+.top { display: flex; align-items: flex-end; justify-content: space-between; }
+.brandline { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.mark { width: 26px; height: 26px; border-radius: 8px; background: #0E6B4C; display: grid; place-items: center; }
+.wordmark { font-family: "Segoe UI Variable Display", "Segoe UI", "Microsoft YaHei UI", sans-serif; font-size: 16px; font-weight: 600; letter-spacing: -0.01em; }
+.wordmark-sub { font-size: 11px; color: #5E6D65; padding-left: 10px; border-left: 1px solid #D9E1DC; height: 13px; display: flex; align-items: center; margin-left: 2px; }
+h1 { font-size: 30px; font-weight: 600; letter-spacing: 0.01em; line-height: 1.2; color: #131C17; }
+h1 span { color: #0E6B4C; font-weight: 500; margin-left: 10px; font-size: 19px; letter-spacing: 0.02em; }
+.top-meta { text-align: right; font-size: 11.5px; color: #5E6D65; line-height: 1.7; }
+.card { background: #FFFFFF; border: 1px solid #E0E7E2; border-radius: 16px; padding: 16px 20px 18px; }
+.card h2 { font-size: 12px; font-weight: 600; color: #0E6B4C; letter-spacing: 0.04em; margin-bottom: 10px; }
+.card h2 em { font-style: normal; color: #637269; font-weight: 400; margin-left: 8px; letter-spacing: 0; }
+.row { display: flex; gap: 14px; }
+.swatches { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; }
+.sw { min-width: 0; }
+.swatch { height: 54px; border-radius: 10px; border: 1px solid #E0E7E2; margin-bottom: 6px; }
+.sw-name { font-size: 12.5px; font-weight: 600; color: #131C17; }
+.sw-code { font-family: "Cascadia Mono", "Consolas", monospace; font-size: 10.5px; color: #5E6D65; margin-top: 1px; }
+.sw-use { font-size: 11px; color: #637269; margin-top: 2px; }
+.sub { display: grid; grid-template-columns: repeat(7, 1fr); gap: 10px; margin-top: 10px; padding-top: 10px; border-top: 1px solid #EEF2EF; }
+.sub .swatch { height: 26px; border-radius: 7px; margin-bottom: 5px; }
+.sub .sw-name { font-size: 11.5px; font-weight: 500; }
+.sub .sw-use { font-size: 10.5px; margin-top: 0; }
+.duo { width: 1200px; }
+.type-row { display: flex; align-items: baseline; gap: 16px; padding: 8px 0; border-top: 1px solid #EEF2EF; }
+.type-row:first-of-type { border-top: none; padding-top: 0; }
+.type-label { flex: 0 0 112px; font-size: 11px; color: #637269; line-height: 1.5; }
+.type-label b { display: block; font-weight: 500; color: #46554D; font-size: 11.5px; }
+.type-sample-wm { font-family: "Segoe UI Variable Display", "Segoe UI", "Microsoft YaHei UI", sans-serif; font-size: 19px; font-weight: 600; letter-spacing: -0.01em; line-height: 1.2; }
+.type-sample-title { font-size: 15px; font-weight: 600; letter-spacing: 0.01em; line-height: 1.3; }
+.type-sample-body { font-size: 13px; color: #4C5A53; line-height: 1.7; }
+.type-sample-ui { font-size: 13px; font-weight: 500; color: #22302A; }
+.type-sample-meta { font-size: 12px; color: #5E6D65; }
+.type-sample-log { font-family: "Cascadia Mono", "Consolas", monospace; font-size: 11px; color: #637269; }
+.type-spec { font-family: "Cascadia Mono", "Consolas", monospace; font-size: 10.5px; color: #637269; white-space: nowrap; }
+.spacing-line { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.sb { background: #E8F3EE; border: 1px solid #C7E0D4; border-radius: 3px; height: 18px; }
+.sl { font-family: "Cascadia Mono", "Consolas", monospace; font-size: 10px; color: #5E6D65; width: 26px; }
+.radii { display: flex; gap: 10px; margin-top: 4px; }
+.rad { flex: 1; height: 52px; border: 1.5px solid #B9D7C8; background: #F6FAF8; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 2px; }
+.rad b { font-size: 12px; font-weight: 600; color: #17402F; }
+.rad span { font-size: 10px; color: #5E6D65; }
+.hr { height: 1px; background: #EEF2EF; margin: 10px 0; }
+.btn { height: 34px; border-radius: 9px; padding: 0 14px; font-family: inherit; font-size: 12.5px; font-weight: 500; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 1px solid #D7DFD9; background: #FFFFFF; color: #22302A; white-space: nowrap; }
+.btn.tonal { background: #E8F3EE; border-color: transparent; color: #0E6B4C; }
+.btn.ghost { background: transparent; border-color: transparent; color: #5E6D65; }
+.btn.primary { background: #0E6B4C; border-color: #0E6B4C; color: #FFFFFF; font-weight: 600; }
+.btn.disabled { background: #E7EFEA; border-color: #E7EFEA; color: #9FB2A8; }
+.btn.run { height: 40px; padding: 0 22px 0 18px; border-radius: 10px; font-size: 13.5px; font-weight: 600; gap: 8px; }
+.btn.run svg { width: 11px; height: 11px; }
+.btns { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.caption { font-size: 11.5px; color: #637269; margin-top: 8px; }
+.comp-cols { display: grid; grid-template-columns: 1.05fr 0.95fr; gap: 20px; }
+.input { height: 34px; border-radius: 9px; border: 1px solid #D7DFD9; background: #FFFFFF; padding: 0 11px; font-size: 12.5px; color: #22302A; display: flex; align-items: center; }
+.input.focus { border-color: #0E6B4C; box-shadow: 0 0 0 3px #DDEFE6; }
+.input.path { font-family: "Cascadia Mono", "Consolas", monospace; font-size: 11.5px; color: #3B4A43; white-space: nowrap; overflow: hidden; }
+.flabel { font-size: 12px; font-weight: 500; color: #46554D; margin-bottom: 5px; display: block; }
+.cbs { display: flex; align-items: center; gap: 18px; }
+.cbwrap { display: flex; align-items: center; gap: 7px; font-size: 12.5px; color: #22302A; }
+.cb { width: 18px; height: 18px; border-radius: 6px; border: 1.5px solid #BCC7C0; background: #FFFFFF; display: grid; place-items: center; }
+.cb.on { background: #0E6B4C; border-color: #0E6B4C; }
+.cb.off { background: #F6F8F6; border-color: #DFE6E1; }
+.chips { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.chip { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 6px; font-size: 11.5px; font-weight: 500; }
+.chip.ok { background: #E7F2EC; color: #0E6B4C; }
+.chip.warn { background: #FBF0D9; color: #8A5300; }
+.chip.err { background: #FBE8E4; color: #A33A27; }
+.chip.neutral { background: #EEF2EF; color: #56645C; }
+.sign-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 14px; }
+.sign-item { border: 1px solid #E7EDE9; border-radius: 12px; padding: 12px; background: #FBFCFB; }
+.sign-title { font-size: 11.5px; font-weight: 600; color: #46554D; margin-bottom: 9px; }
+.sign-title span { font-weight: 400; color: #637269; margin-left: 6px; }
+.demo-task { position: relative; height: 44px; display: flex; align-items: center; gap: 9px; padding: 0 9px 0 14px; border-radius: 9px; background: #EAF4EF; border: 1px solid #C7E0D4; font-size: 13px; font-weight: 500; color: #131C17; }
+.demo-task::before { content: ""; position: absolute; left: 4px; top: 11px; bottom: 11px; width: 3px; border-radius: 2px; background: #0E6B4C; }
+.demo-task .st { margin-left: auto; font-size: 11px; font-weight: 500; color: #0E6B4C; }
+.demo-log { background: #F8FAF8; border: 1px solid #E8EEEA; border-radius: 10px; padding: 5px 0; }
+.lg { display: flex; align-items: flex-start; }
+.lg .t { flex: 0 0 50px; text-align: right; padding-right: 7px; font-family: "Cascadia Mono", "Consolas", monospace; font-size: 10px; line-height: 19px; color: #637269; }
+.lg .m { flex: 1; border-left: 1px solid #E4EAE6; padding: 0 10px 0 9px; font-size: 11.5px; line-height: 19px; color: #3B4A43; }
+.lg.ok .m { color: #0E6B4C; }
+.note { font-size: 11.5px; color: #637269; line-height: 1.7; }
+.foot { display: flex; justify-content: space-between; align-items: center; font-size: 10.5px; color: #5E6D65; margin-top: auto; }
+.foot b { color: #46554D; font-weight: 500; }
+</style>
+</head>
+<body>
+<div class="board">
+  <div class="top">
+    <div>
+      <div class="brandline"><span class="mark"><svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="#FFFFFF" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 10.5 8.2 14l7.3-8"/></svg></span><span class="wordmark">MaaXXL</span><span class="wordmark-sub">XXL 日常助手</span></div>
+      <h1>松岚<span>Pine Mist</span></h1>
+      <div class="note" style="margin-top:6px; font-size:12px; color:#52625A;">瓷雾底、松墨绿与一条安静的仪表刻度：冷静、可信、精确的桌面操作台。</div>
+    </div>
+    <div class="top-meta">MaaXXL 视觉语言规范 v1.0<br>2026-12-31 · 逻辑坐标 1200×800 · 最小 1040×640<br>Win32 / GDI+ / Per-Monitor V2 DPI</div>
+  </div>
+
+  <div class="card">
+    <h2>色彩<em>六枚基础色；语义色只用于状态，不做装饰</em></h2>
+    <div class="swatches">
+      <div class="sw"><div class="swatch" style="background:#F2F5F2"></div><div class="sw-name">瓷雾</div><div class="sw-code">Mist · #F2F5F2</div><div class="sw-use">画布底色</div></div>
+      <div class="sw"><div class="swatch" style="background:#FFFFFF"></div><div class="sw-name">纸白</div><div class="sw-code">Paper · #FFFFFF</div><div class="sw-use">面板与输入框</div></div>
+      <div class="sw"><div class="swatch" style="background:#0E6B4C"></div><div class="sw-name">松墨</div><div class="sw-code">Pine · #0E6B4C</div><div class="sw-use">主操作、选中、进度</div></div>
+      <div class="sw"><div class="swatch" style="background:#0B5B40"></div><div class="sw-name">松压</div><div class="sw-code">Pine Deep · #0B5B40</div><div class="sw-use">主按钮悬停/按下</div></div>
+      <div class="sw"><div class="swatch" style="background:#E8F3EE"></div><div class="sw-name">松雾</div><div class="sw-code">Pine Tint · #E8F3EE</div><div class="sw-use">选中行、轻量动作</div></div>
+      <div class="sw"><div class="swatch" style="background:#131C17"></div><div class="sw-name">墨</div><div class="sw-code">Ink · #131C17</div><div class="sw-use">标题、正文强调</div></div>
+    </div>
+    <div class="sub">
+      <div class="sw"><div class="swatch" style="background:#46554D"></div><div class="sw-name">石墨 · 标签</div><div class="sw-code">Graphite · #46554D</div></div>
+      <div class="sw"><div class="swatch" style="background:#5E6D65"></div><div class="sw-name">次级 · 说明文字</div><div class="sw-code">Secondary · #5E6D65</div></div>
+      <div class="sw"><div class="swatch" style="background:#637269"></div><div class="sw-name">雾灰 · 时间/提示</div><div class="sw-code">Mist Gray · #637269</div></div>
+      <div class="sw"><div class="swatch" style="background:#D7DFD9"></div><div class="sw-name">细线 · 控件描边</div><div class="sw-code">Border · #D7DFD9</div></div>
+      <div class="sw"><div class="swatch" style="background:#FBF0D9; border-color:#EBD7AE"></div><div class="sw-name">琥珀 · 警告 #8A5300</div><div class="sw-code">Amber · #8A5300 / #FBF0D9</div></div>
+      <div class="sw"><div class="swatch" style="background:#FBE8E4; border-color:#EFC9BF"></div><div class="sw-name">陶红 · 错误/停止 #A33A27</div><div class="sw-code">Clay · #A33A27 / #FBE8E4</div></div>
+      <div class="sw"><div class="swatch" style="background:#E7EFEA"></div><div class="sw-name">禁用底 · #9FB2A8</div><div class="sw-code">Disabled · #E7EFEA / #9FB2A8</div></div>
+    </div>
+  </div>
+
+  <div class="row">
+    <div class="card" style="flex: 1.12; min-width: 0;">
+      <h2>字体<em>Segoe UI Variable 负责西文与数字，Microsoft YaHei UI 负责中文；日志时间用 Cascadia Mono</em></h2>
+      <div class="type-row"><div class="type-label"><b>词标</b>19 / 600</div><div class="type-sample-wm">MaaXXL</div><div class="type-spec">Segoe UI Variable Display · -1% 字距</div></div>
+      <div class="type-row"><div class="type-label"><b>面板标题</b>15 / 600</div><div class="type-sample-title">任务设置：登录</div><div class="type-spec">YaHei UI Semibold</div></div>
+      <div class="type-row"><div class="type-label"><b>正文 / 说明</b>13 / 400 · 行高 1.7</div><div class="type-sample-body">打开 XXL，等待开场动画结束；点击标题画面 TAP TO START 进入游戏大厅。</div></div>
+      <div class="type-row"><div class="type-label"><b>控件</b>13 / 500</div><div class="type-sample-ui">连接端口　保存　运行任务</div><div class="type-sample-meta">辅助 12 / 400，次级 #5E6D65</div></div>
+      <div class="type-row"><div class="type-label"><b>日志时间</b>10.5 / 400</div><div class="type-sample-log">[23:35:45]</div><div class="type-sample-meta">等宽数字（tnum），雾灰 #637269，固定在 62px 时间栏右对齐</div></div>
+    </div>
+    <div class="card" style="flex: 0.88; min-width: 0;">
+      <h2>空间与圆角<em>4 点栅格；阴影统一为无，层级靠留白、细线与浅色块</em></h2>
+      <div class="spacing-line"><span class="sl">4</span><div class="sb" style="width:4px"></div><span class="sl">8</span><div class="sb" style="width:8px"></div><span class="sl">12</span><div class="sb" style="width:12px"></div><span class="sl">16</span><div class="sb" style="width:16px"></div><span class="sl">20</span><div class="sb" style="width:20px"></div><span class="sl">24</span><div class="sb" style="width:24px"></div></div>
+      <div class="note">页边 16 · 栏距 16 · 面板内边距 20 · 面板标题区 16/12 · 控件间距 8–10 · 控件高 36 · 主按钮 42 · 任务行 50 · 设备行 42</div>
+      <div class="hr"></div>
+      <div class="note" style="margin-bottom:6px; color:#46554D; font-weight:500;">圆角</div>
+      <div class="radii">
+        <div class="rad" style="border-radius:16px"><b>16</b><span>面板</span></div>
+        <div class="rad" style="border-radius:12px"><b>12</b><span>内嵌区</span></div>
+        <div class="rad" style="border-radius:10px"><b>10</b><span>任务行/主按钮</span></div>
+        <div class="rad" style="border-radius:9px"><b>9</b><span>输入/按钮</span></div>
+        <div class="rad" style="border-radius:6px"><b>6</b><span>复选/状态签</span></div>
+      </div>
+      <div class="hr"></div>
+      <div class="note"><b style="color:#46554D;">图标</b>　20×20 线性图标，1.6px 描边，圆头圆角，单色（默认石墨灰，选中/激活转松墨），禁用转为 #B4BFB9；不使用 emoji、彩色图标或双色图标。描边可缩放，不随 DPI 变细。</div>
+    </div>
+  </div>
+
+  <div class="row">
+    <div class="card" style="flex: 1.25; min-width: 0;">
+      <h2>控件与层级<em>一个区域只有一个实心松墨主操作；其余为松雾、描边或幽灵</em></h2>
+      <div class="btn-row btns" style="margin-bottom: 14px;">
+        <button class="btn primary run"><svg viewBox="0 0 12 12" fill="#FFFFFF"><path d="M2.5 1.4v9.2a.6.6 0 0 0 .92.5l7.2-4.6a.6.6 0 0 0 0-1L3.42.9a.6.6 0 0 0-.92.5z"/></svg>运行任务</button>
+        <button class="btn tonal">连接端口</button>
+        <button class="btn">刷新</button>
+        <button class="btn ghost">清空日志</button>
+        <button class="btn primary run disabled"><svg viewBox="0 0 12 12" fill="#9FB2A8"><path d="M2.5 1.4v9.2a.6.6 0 0 0 .92.5l7.2-4.6a.6.6 0 0 0 0-1L3.42.9a.6.6 0 0 0-.92.5z"/></svg>运行任务</button>
+      </div>
+      <div class="comp-cols">
+        <div>
+          <span class="flabel">ADB 路径（中段省略，保留文件名）</span>
+          <div class="input path" style="margin-bottom: 10px;">D:\code\XXL MAA\local\…\platform-tools\adb.exe</div>
+          <span class="flabel">连接地址（聚焦：1px 松墨描边 + 3px 松雾外环）</span>
+          <div class="input focus">127.0.0.1:15556</div>
+        </div>
+        <div>
+          <span class="flabel">任务行（选中 / 禁用）</span>
+          <div class="demo-task" style="margin-bottom: 8px;"><span class="cb on" style="width:18px;height:18px;border-radius:6px;background:#0E6B4C;border:1.5px solid #0E6B4C;display:grid;place-items:center;"><svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="#FFFFFF" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2.2 6.3 4.9 9l4.9-5.6"/></svg></span><span>登录</span><span class="st">已接入</span></div>
+          <div style="display:flex; align-items:center; gap:9px; height:40px; padding:0 9px; border-radius:9px; color:#5E6D65;"><span class="cb off"></span><span style="font-size:13px;">公会</span><span style="margin-left:auto; font-size:11px; color:#5E6D65;">待开发</span></div>
+        </div>
+      </div>
+      <div class="caption">主按钮 42px 高、10px 圆角、内边距 24/19；常规按钮 36px 高、9px 圆角；小号按钮 28–32px。禁用主按钮退为 #E7EFEA 底与 #9FB2A8 字，不保留实心绿。按下主按钮 #094A34。</div>
+    </div>
+    <div class="card" style="flex: 0.75; min-width: 0;">
+      <h2>复选与状态<em>自绘复选框 18×18 / 6px 圆角；状态签 6px 圆角浅底</em></h2>
+      <div class="cbs" style="margin-bottom: 12px;">
+        <span class="cbwrap"><span class="cb on"><svg viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="#FFFFFF" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2.2 6.3 4.9 9l4.9-5.6"/></svg></span>已选</span>
+        <span class="cbwrap"><span class="cb"></span>未选</span>
+        <span class="cbwrap" style="color:#5E6D65;"><span class="cb off"></span>禁用</span>
+      </div>
+      <div class="chips">
+        <span class="chip ok">已接入</span>
+        <span class="chip neutral">待开发</span>
+        <span class="chip ok">device</span>
+        <span class="chip warn">unauthorized</span>
+        <span class="chip neutral">offline</span>
+        <span class="chip err">失败</span>
+      </div>
+      <div class="hr"></div>
+      <div class="note"><b style="color:#46554D;">状态语义</b>　松墨=完成/就绪/已接入；琥珀=警告/待授权（#8A5300 文字，#FBF0D9 底）；陶红=失败/停止（#A33A27 文字，#FBE8E4 底）；中性灰=未开始/未实现。状态永不同时依赖颜色和文字以外的线索：文字标签必须保留。</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>设计签名<em>两处可辨认的细节，其余保持安静守纪</em></h2>
+    <div class="sign-grid">
+      <div class="sign-item">
+        <div class="sign-title">左侧状态轨<span>选中任务行</span></div>
+        <div class="demo-task"><span class="cb on" style="width:18px;height:18px;border-radius:6px;background:#0E6B4C;border:1.5px solid #0E6B4C;display:grid;place-items:center;"><svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="#FFFFFF" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2.2 6.3 4.9 9l4.9-5.6"/></svg></span><span>出击</span><span class="st">已接入</span></div>
+        <div class="note" style="margin-top:8px;">8px 圆角底 + 1px 松绿描边 + 左侧 3×26px 松墨竖轨，一眼锁定当前查看的任务。</div>
+      </div>
+      <div class="sign-item">
+        <div class="sign-title">日志刻度栏<span>62px 右对齐时间 + 1px 分隔线</span></div>
+        <div class="demo-log">
+          <div class="lg"><span class="t">23:35:44</span><span class="m">点击 TAP TO START</span></div>
+          <div class="lg ok"><span class="t">23:35:45</span><span class="m">登录任务完成（4.2 秒）</span></div>
+        </div>
+        <div class="note" style="margin-top:8px;">时间用 Cascadia Mono 10.5px、雾灰 #637269；正文 12.5px/20px 悬垂在 1px 分隔线右侧，换行自然对齐。</div>
+      </div>
+      <div class="sign-item">
+        <div class="sign-title">底部实心锚点<span>全屏唯一的实心主按钮</span></div>
+        <div style="display:flex; justify-content:flex-end;"><button class="btn primary run"><svg viewBox="0 0 12 12" fill="#FFFFFF"><path d="M2.5 1.4v9.2a.6.6 0 0 0 .92.5l7.2-4.6a.6.6 0 0 0 0-1L3.42.9a.6.6 0 0 0-.92.5z"/></svg>运行任务</button></div>
+        <div class="note" style="margin-top:8px;">底栏 64px 白底 + 顶部细线；左侧只保留“完成后：…”一句提示，视觉重量全部交给按钮。</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="foot">
+    <span>方法来源：Anthropic <b>frontend-design</b> (Apache-2.0) · superdesign system-prompt（方法参考）· Leonxlnx <b>taste-skill</b> (MIT)。配色、图形与文案为本项目原创。</span>
+    <span>MaaXXL · 松岚 Pine Mist · 规范文档见 docs/design/</span>
+  </div>
+</div>
+</body>
+</html>

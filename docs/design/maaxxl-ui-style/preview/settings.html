@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>MaaXXL — 松岚 Pine Mist — 设置</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="brand">
+      <span class="mark"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="#FFFFFF" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 10.5 8.2 14l7.3-8"/></svg></span>
+      <span class="wordmark">MaaXXL</span>
+      <span class="brand-sub">XXL 日常助手</span>
+    </div>
+    <nav class="tabs">
+      <span class="tab">日常</span>
+      <span class="tab active">设置</span>
+    </nav>
+    <div class="conn"><span class="led"></span>已连接<span class="ip">127.0.0.1:16384</span></div>
+  </header>
+
+  <main class="cols">
+    <div class="col-left">
+      <section class="panel connect-panel">
+        <div class="panel-head"><span class="panel-title">连接设置</span></div>
+        <div class="panel-body">
+          <p class="desc">MuMu 模拟器的 ADB 路径与本机连接端口。</p>
+          <div class="igroup">
+            <span class="flabel">ADB 路径</span>
+            <div class="fieldrow">
+              <div class="input path">D:\code\XXL MAA\local\…\platform-tools\adb.exe</div>
+              <button class="btn">选择</button>
+              <button class="btn">刷新</button>
+            </div>
+          </div>
+          <div class="igroup">
+            <span class="flabel">连接地址</span>
+            <div class="fieldrow">
+              <div class="addr"><span>127.0.0.1</span><span class="sep">:</span><span class="port">15556</span></div>
+              <span class="spacer"></span>
+              <button class="btn tonal">连接端口</button>
+              <button class="btn">诊断</button>
+            </div>
+            <span class="setting-note">端口留空时，自动匹配正在运行的 MuMu 实例。</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel help-panel">
+        <div class="panel-head"><span class="panel-title">使用说明</span></div>
+        <div class="help-body scroll">
+          <div class="step"><span class="n">1.</span><span>在 MuMu 中开启本机 ADB 调试。</span></div>
+          <div class="step"><span class="n">2.</span><span>保持 ADB 路径为 MuMu 自带的 adb.exe。</span></div>
+          <div class="step"><span class="n">3.</span><span>端口默认留空，自动匹配正在运行的实例；多开时可手动填写后点击“连接端口”。</span></div>
+          <div class="step"><span class="n">4.</span><span>回到“日常”页，选中要运行的任务（登录、出击或市集）并确认其已勾选（市集付费项按需勾选）；出击需在任务设置中选择模式（主线可选普通/困难并填写目标章节与关卡），选择设备后点击右下角“运行任务”。</span></div>
+          <div class="step"><span class="n">5.</span><span>执行过程与结果会记录在右侧“运行日志”中，可随时清空。</span></div>
+          <div class="step"><span class="n">6.</span><span>在“日常”页的“登录”任务下可填写平台账号与密码并点击“保存”（使用 Windows DPAPI 加密保存在本机，仅当前用户可解密）；遇到平台会员登录表单或滑块验证时会自动用保存的账号密码登录（拖动滑块需模拟器已开启 root）；出现已登入提示时仍会暂停。</span></div>
+        </div>
+      </section>
+    </div>
+
+    <section class="panel right">
+      <div class="panel-head">
+        <span class="panel-title">运行日志</span>
+        <div class="log-head-right">
+          <span class="status"><span class="led"></span>就绪</span>
+          <button class="btn ghost sm">清空日志</button>
+        </div>
+      </div>
+      <div class="logframe">
+        <div class="logscroll">
+        <div class="lg"><span class="t">23:35:30</span><span class="m">MaaXXL 已启动。</span></div>
+        <div class="lg"><span class="t">23:35:30</span><span class="m">已载入保存的登录账号。</span></div>
+        <div class="lg"><span class="t">23:35:31</span><span class="m">已加载 ADB 路径 D:\code\XXL MAA\local\…\platform-tools\adb.exe</span></div>
+        <div class="lg"><span class="t">23:35:31</span><span class="m">已刷新 ADB 设备列表：3 台。</span></div>
+        <div class="lg"><span class="t">23:35:31</span><span class="m">已取消勾选“登录”；运行任务已禁用。</span></div>
+        <div class="lg"><span class="t">23:35:32</span><span class="m">已勾选“登录”；运行任务已启用。</span></div>
+        <div class="lg"><span class="t">23:35:32</span><span class="m">已勾选任务：登录。</span></div>
+        <div class="lg"><span class="t">23:35:33</span><span class="m">已清空任务勾选。</span></div>
+        <div class="lg ok"><span class="t">23:35:33</span><span class="m">已全选可执行任务（登录、市集、出击）。</span></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="bottombar">
+    <span class="finish-note">设置连接后回到“日常”页，选择设备后运行任务</span>
+    <div class="right">
+      <button class="btn primary run disabled"><svg viewBox="0 0 12 12" fill="#9FB2A8"><path d="M2.5 1.4v9.2a.6.6 0 0 0 .92.5l7.2-4.6a.6.6 0 0 0 0-1L3.42.9a.6.6 0 0 0-.92.5z"/></svg>运行任务</button>
+    </div>
+  </footer>
+</div>
+</body>
+</html>
