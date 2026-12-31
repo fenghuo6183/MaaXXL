@@ -8,6 +8,7 @@ pub mod quest;
 pub mod sortie;
 pub mod story;
 mod story_ocr;
+pub mod work;
 
 #[cfg(test)]
 mod tests;
