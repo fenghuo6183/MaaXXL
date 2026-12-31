@@ -1660,7 +1660,7 @@ mod tests {
     }
 
     struct SortieTpl {
-        lobby_avatar: Frame,
+        lobby_sortie: Frame,
         prepare_sweep: Frame,
         sweep_title: Frame,
         sweep_confirm: Frame,
@@ -1672,7 +1672,7 @@ mod tests {
     fn sortie_tpl() -> &'static SortieTpl {
         static TPL: OnceLock<SortieTpl> = OnceLock::new();
         TPL.get_or_init(|| SortieTpl {
-            lobby_avatar: decode(include_bytes!("../assets/sortie/lobby_avatar.png")).unwrap(),
+            lobby_sortie: decode(include_bytes!("../assets/sortie/lobby_sortie.png")).unwrap(),
             prepare_sweep: decode(include_bytes!("../assets/sortie/prepare_sweep.png")).unwrap(),
             sweep_title: decode(include_bytes!("../assets/sortie/sweep_dialog_title.png")).unwrap(),
             sweep_confirm: decode(include_bytes!("../assets/sortie/sweep_dialog_confirm.png"))
@@ -1685,10 +1685,10 @@ mod tests {
         })
     }
 
-    const LOBBY_AVATAR_AREA: (u32, u32) = (60, 60);
+    const LOBBY_SORTIE_AREA: (u32, u32) = (472, 1681);
     const SORTIE_PREPARE_SWEEP_AREA: (u32, u32) = (275, 1785);
     const SWEEP_TITLE_AREA: (u32, u32) = (470, 570);
-    const SWEEP_CONFIRM_AREA: (u32, u32) = (580, 1160);
+    const SWEEP_CONFIRM_AREA: (u32, u32) = (650, 1160);
     const SWEEP_DONE_AREA: (u32, u32) = (425, 1425);
     const ENERGY_ITEM_TITLE_AREA: (u32, u32) = (430, 430);
     const ENERGY_ITEM_CONFIRM_AREA: (u32, u32) = (570, 1285);
@@ -1838,7 +1838,7 @@ mod tests {
             };
             let shot = match scene.stage {
                 Stage::StoryLobby | Stage::SideLobby => {
-                    let mut shot = page(&[(&st.lobby_avatar, LOBBY_AVATAR_AREA)]);
+                    let mut shot = page(&[(&st.lobby_sortie, LOBBY_SORTIE_AREA)]);
                     if scene.energy_full {
                         fill_yellow_energy(&mut shot);
                     }
