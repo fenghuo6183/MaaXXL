@@ -6,6 +6,7 @@ compile_error!("MaaXXL requires a Windows x64 target.");
 use maa_xxl::adb::{find_adb, Adb, Device, Program, Version, MIN_API};
 use maa_xxl::login::{self, LoginOutcome};
 use maa_xxl::ports::{self, Discovery};
+use maa_xxl::sortie::{self, SortieMode, SortieOutcome, SortieSettings};
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -87,6 +88,10 @@ const SETTINGS_TITLE: usize = 148;
 const SETTINGS_HELP_TITLE: usize = 150;
 const SETTINGS_HELP: usize = 151;
 const DETAIL_BODY: usize = 152;
+const SORTIE_MODE_STORY: usize = 154;
+const SORTIE_MODE_ACTIVITY: usize = 155;
+const SORTIE_MODE_CHALLENGE: usize = 156;
+const SORTIE_ACTION: usize = 157;
 const TASK_CONTROLS: [usize; 8] = [
     CHECK_LOGIN,
     CHECK_GUILD,
@@ -185,11 +190,11 @@ const TASKS: [Task; 8] = [
     },
     Task {
         name: "出击",
-        desc: "按配置的关卡与次数执行出击，消耗体力前先确认剩余次数。",
+        desc: "选择主线、活动或挑战模式；活动模式已接入「出包-4」速通，并自动补充能量至满。",
         plan: &[
-            "读取剩余体力与可用次数",
-            "按配置选择关卡与次数",
-            "执行出击并记录结果",
+            "在任务设置中选择出击模式（主线 / 活动 / 挑战）",
+            "活动模式：出击 → 活动 → 出发 → 出包-4 → 速通",
+            "返回大厅后使用道具或钻石补充能量至满",
         ],
     },
     Task {
@@ -249,6 +254,36 @@ fn detail_text(task: &Task) -> String {
         text.push_str(&format!("  {}. {step}\r\n", index + 1));
     }
     text.push_str("\r\n当前状态\r\n  此页仅为任务规划预览，不会向模拟器发送任何操作。\r\n  接入真实流程后，这里会显示可调整的选项。");
+    text
+}
+
+const SORTIE_MODE_CONTROLS: [usize; 3] = [
+    SORTIE_MODE_STORY,
+    SORTIE_MODE_ACTIVITY,
+    SORTIE_MODE_CHALLENGE,
+];
+
+fn mode_from_control(id: usize) -> Option<SortieMode> {
+    match id {
+        SORTIE_MODE_STORY => Some(SortieMode::Story),
+        SORTIE_MODE_ACTIVITY => Some(SortieMode::Activity),
+        SORTIE_MODE_CHALLENGE => Some(SortieMode::Challenge),
+        _ => None,
+    }
+}
+
+fn sortie_detail(mode: SortieMode) -> String {
+    let mut text = format!("当前模式：{}\r\n", mode.label());
+    if mode.available() {
+        text.push_str(
+            "状态：已接入\r\n\r\n执行路径\r\n  出击 → 活动 → 最下方活动票根 → 出发 → 出包-4 → 速通（1 次）→ 完成 → 返回大厅 → 补充能量至满\r\n  优先消耗能量道具；没有可用道具时使用钻石。\r\n\r\n操作\r\n  点击下方“出发”立即执行；或在任务列表勾选“出击”后点击底部“运行任务”。",
+        );
+    } else {
+        text.push_str(&format!(
+            "状态：尚未接入\r\n\r\n{}\r\n\r\n请改选“活动”后执行。",
+            sortie::unsupported_reason(mode)
+        ));
+    }
     text
 }
 
@@ -665,12 +700,20 @@ enum Request {
     Refresh,
     Connect(String),
     Diagnose(Device),
-    Login(Device),
+    Run {
+        device: Device,
+        login: bool,
+        sortie: Option<SortieSettings>,
+    },
 }
 enum Response {
     Devices(Discovery, bool),
     Version(Device, Version),
-    Login(Device, LoginOutcome),
+    Run {
+        device: Device,
+        login: Option<LoginOutcome>,
+        sortie: Result<Option<SortieOutcome>, String>,
+    },
 }
 type Outcome = Result<Response, String>;
 
@@ -683,9 +726,28 @@ impl Request {
                 let version = adb.diagnose(&device)?;
                 Ok(Response::Version(device, version))
             }
-            Self::Login(device) => {
-                let outcome = login::login(&adb, &device)?;
-                Ok(Response::Login(device, outcome))
+            Self::Run {
+                device,
+                login: do_login,
+                sortie: sortie_settings,
+            } => {
+                let login_outcome = if do_login {
+                    Some(login::login(&adb, &device)?)
+                } else {
+                    None
+                };
+                let sortie_outcome = match sortie_settings {
+                    Some(settings) if settings.mode.available() => {
+                        sortie::sortie(&adb, &device, settings).map(Some)
+                    }
+                    Some(settings) => Err(sortie::unsupported_reason(settings.mode)),
+                    None => Ok(None),
+                };
+                Ok(Response::Run {
+                    device,
+                    login: login_outcome,
+                    sortie: sortie_outcome,
+                })
             }
         }
     }
@@ -697,11 +759,13 @@ struct App {
     scale: Cell<f32>,
     tab: Cell<u8>,
     focus_task: Cell<usize>,
+    sortie_mode: Cell<SortieMode>,
     devices: RefCell<Vec<Device>>,
     pending: RefCell<Option<Receiver<Outcome>>>,
     discard: Cell<bool>,
     login_started: Cell<Option<Instant>>,
     login_shown_secs: Cell<u64>,
+    run_max_secs: Cell<u64>,
     log_lines: RefCell<Vec<String>>,
 }
 
@@ -770,11 +834,13 @@ pub fn run() -> Result<(), String> {
             scale: Cell::new(scale),
             tab: Cell::new(0),
             focus_task: Cell::new(0),
+            sortie_mode: Cell::new(SortieMode::Activity),
             devices: RefCell::default(),
             pending: RefCell::default(),
             discard: Cell::new(false),
             login_started: Cell::new(None),
             login_shown_secs: Cell::new(0),
+            run_max_secs: Cell::new(120),
             log_lines: RefCell::default(),
         };
         if let Err(e) = app.create_controls() {
@@ -1037,7 +1103,7 @@ impl App {
             (CHECK_LOGIN, w!("BUTTON"), "登录", button),
             (CHECK_GUILD, w!("BUTTON"), "公会 · 待开发", button),
             (CHECK_PET, w!("BUTTON"), "培欲 · 待开发", button),
-            (CHECK_SORTIE, w!("BUTTON"), "出击 · 待开发", button),
+            (CHECK_SORTIE, w!("BUTTON"), "出击", button),
             (CHECK_WORK, w!("BUTTON"), "打工 · 待开发", button),
             (CHECK_SUMMON, w!("BUTTON"), "召唤 · 待开发", button),
             (CHECK_QUEST, w!("BUTTON"), "任务 · 待开发", button),
@@ -1054,7 +1120,7 @@ impl App {
             (
                 SETTINGS_HELP,
                 w!("STATIC"),
-                "1. 在 MuMu 中开启本机 ADB 调试。\r\n2. 保持 ADB 路径为 MuMu 自带的 adb.exe。\r\n3. 端口默认留空，自动匹配正在运行的实例；多开时可手动填写后点击“连接端口”。\r\n4. 回到“日常”页，确认已勾选“登录”，选择设备后点击底部“运行任务”。\r\n5. 执行过程与结果会记录在右侧“运行日志”中，可随时清空。\r\n6. 登录遇到平台会员登录表单、滑块验证或已登入提示时会报错并暂停，不会自动登录；请先在模拟器中手动处理后重试。",
+                "1. 在 MuMu 中开启本机 ADB 调试。\r\n2. 保持 ADB 路径为 MuMu 自带的 adb.exe。\r\n3. 端口默认留空，自动匹配正在运行的实例；多开时可手动填写后点击“连接端口”。\r\n4. 回到“日常”页，确认已勾选“登录”（需要出击时同时勾选“出击”），选择设备后点击底部“运行任务”。\r\n5. 执行过程与结果会记录在右侧“运行日志”中，可随时清空。\r\n6. 登录遇到平台会员登录表单、滑块验证或已登入提示时会报错并暂停，不会自动登录；请先在模拟器中手动处理后重试。",
                 SS_NOPREFIX,
             ),
             (DETAIL_BODY, w!("EDIT"), "", memo),
@@ -1064,6 +1130,10 @@ impl App {
                 "未发现设备，点击“刷新”重试",
                 0x0001 | SS_NOPREFIX, // SS_CENTER | SS_NOPREFIX
             ),
+            (SORTIE_MODE_STORY, w!("BUTTON"), "主线", button),
+            (SORTIE_MODE_ACTIVITY, w!("BUTTON"), "活动", button),
+            (SORTIE_MODE_CHALLENGE, w!("BUTTON"), "挑战", button),
+            (SORTIE_ACTION, w!("BUTTON"), "出发", button),
         ];
         for (id, class, text, style) in items {
             let child = CreateWindowExW(
@@ -1133,6 +1203,12 @@ impl App {
                 visible[DEV_EMPTY] = self.devices.borrow().is_empty();
             } else {
                 visible[DETAIL_BODY] = true;
+                if self.focus_task.get() == 3 {
+                    for id in SORTIE_MODE_CONTROLS {
+                        visible[id] = true;
+                    }
+                    visible[SORTIE_ACTION] = true;
+                }
             }
         } else {
             for id in [
@@ -1174,7 +1250,12 @@ impl App {
         self.set(PANEL_TITLE, &format!("任务设置 · {}", task.name));
         self.set(PANEL_DESC, task.desc);
         if index > 0 {
-            self.set(DETAIL_BODY, &detail_text(task));
+            let detail = if index == 3 {
+                sortie_detail(self.sortie_mode.get())
+            } else {
+                detail_text(task)
+            };
+            self.set(DETAIL_BODY, &detail);
         }
         for id in TASK_CONTROLS {
             InvalidateRect(self.control(id), ptr::null(), 1);
@@ -1345,6 +1426,44 @@ impl App {
                     y: g.done_box.y + 11,
                     w: (g.done_box.w - 52).max(60),
                     h: 20,
+                },
+            );
+        } else if self.focus_task.get() == 3 {
+            let panel = g.detail_box;
+            let pad = 12;
+            let gap = 8;
+            let mode_y = panel.y + 14;
+            let mode_w = ((panel.w - pad * 2 - gap * 2) / 3).max(48);
+            let mode_h = 36;
+            for (index, id) in SORTIE_MODE_CONTROLS.into_iter().enumerate() {
+                self.place(
+                    id,
+                    B4 {
+                        x: panel.x + pad + (mode_w + gap) * index as i32,
+                        y: mode_y,
+                        w: mode_w,
+                        h: mode_h,
+                    },
+                );
+            }
+            let action_y = mode_y + mode_h + 10;
+            self.place(
+                SORTIE_ACTION,
+                B4 {
+                    x: panel.x + pad,
+                    y: action_y,
+                    w: 132,
+                    h: 38,
+                },
+            );
+            let body_y = action_y + 38 + 12;
+            self.place(
+                DETAIL_BODY,
+                B4 {
+                    x: panel.x + pad,
+                    y: body_y,
+                    w: panel.w - pad * 2,
+                    h: (panel.bottom() - body_y - 12).max(80),
                 },
             );
         } else {
@@ -1635,6 +1754,7 @@ impl App {
 
     unsafe fn paint_daily_cards(&self, hdc: HDC, g: &Geometry) {
         let focus = self.focus_task.get();
+        let supported = focus == 0 || focus == 3;
         let chip = RECT {
             left: g.middle.right() - 22 - 64,
             top: g.panel_title_y + 2,
@@ -1645,7 +1765,7 @@ impl App {
         if !gp.is_null() {
             gp_card(gp, rect_of(g.left));
             gp_card(gp, rect_of(g.middle));
-            let chip_bg = if focus == 0 { ACCENT_SOFT } else { PILL_BG };
+            let chip_bg = if supported { ACCENT_SOFT } else { PILL_BG };
             gp_round_rect(gp, chip, 12.0, Some((chip_bg, 255)), None);
             if focus == 0 {
                 gp_round_rect(
@@ -1721,7 +1841,7 @@ impl App {
             self.fonts().small_bold,
             DT_RIGHT | DT_VCENTER | DT_SINGLELINE,
         );
-        let (fg, label) = if focus == 0 {
+        let (fg, label) = if supported {
             (ACCENT_DARK, "已接入")
         } else {
             (MUTED, "待开发")
@@ -1907,8 +2027,9 @@ impl App {
         let enabled = (ds.itemState & ODS_DISABLED_RAW) == 0;
         let pressed = (ds.itemState & ODS_SELECTED_RAW) != 0;
         let label = self.text(id);
-        let primary = id == LOGIN;
-        let soft = matches!(id, ALL | CONNECT);
+        let primary = id == LOGIN || id == SORTIE_ACTION;
+        let mode_selected = mode_from_control(id) == Some(self.sortie_mode.get());
+        let soft = matches!(id, ALL | CONNECT) || mode_selected;
         let ghost = matches!(id, CLEAR);
         let (bg, border, fg) = if primary && !enabled {
             (ACCENT_SOFT, Some(ACCENT_LINE), rgb(150, 202, 178))
@@ -1989,16 +2110,16 @@ impl App {
         let hdc = ds.hDC;
         let rect = ds.rcItem;
         let enabled = (ds.itemState & ODS_DISABLED_RAW) == 0;
-        let checked = id == CHECK_LOGIN && check_state(CHECK_LOGIN);
+        let is_supported = id == CHECK_LOGIN || id == CHECK_SORTIE;
+        let checked = is_supported && check_state(id);
         let focused = task_index(id) == Some(self.focus_task.get());
-        let is_login = id == CHECK_LOGIN;
         let full = self.text(id);
         let (base, badge) = full.split_once(" · ").unwrap_or((full.as_str(), ""));
-        let badge_text = if is_login { "已接入" } else { badge };
+        let badge_text = if is_supported { "已接入" } else { badge };
         let badge_face = self.fonts().small_bold;
         let bw = if badge_text.is_empty() {
             0
-        } else if is_login {
+        } else if is_supported {
             (text_width(hdc, badge_text, badge_face) + 18).clamp(46, 72)
         } else {
             text_width(hdc, badge_text, badge_face) + 4
@@ -2046,7 +2167,7 @@ impl App {
                 let edge = if focused { ACCENT } else { FAINT };
                 gp_round_rect(gp, cb, 5.0, Some((CARD, 255)), Some((edge, 255, 1.3)));
             }
-            if is_login && bw > 0 {
+            if is_supported && bw > 0 {
                 gp_round_rect(gp, pill, 11.0, Some((ACCENT_SOFT, 255)), None);
             }
             GdipDeleteGraphics(gp);
@@ -2070,7 +2191,7 @@ impl App {
             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
         );
         if bw > 0 {
-            if is_login {
+            if is_supported {
                 draw_text(
                     hdc,
                     badge_text,
@@ -2248,11 +2369,23 @@ impl App {
         let selected = self.selected();
         EnableWindow(self.control(DIAGNOSE), (idle && selected.is_some()) as i32);
         let ready = selected.is_some_and(|d| d.state == "device");
+        let on_daily = self.tab.get() == 0;
+        let sortie_mode = self.sortie_mode.get();
         let login_checked = check_state(CHECK_LOGIN);
+        let sortie_checked = check_state(CHECK_SORTIE);
+        let runnable_selection =
+            (login_checked || sortie_checked) && (!sortie_checked || sortie_mode.available());
         EnableWindow(
             self.control(LOGIN),
-            (idle && ready && login_checked && self.tab.get() == 0 && self.focus_task.get() == 0)
-                as i32,
+            (idle && ready && runnable_selection && on_daily && self.focus_task.get() == 0) as i32,
+        );
+        let editing_sortie = on_daily && self.focus_task.get() == 3;
+        for id in SORTIE_MODE_CONTROLS {
+            EnableWindow(self.control(id), (idle && editing_sortie) as i32);
+        }
+        EnableWindow(
+            self.control(SORTIE_ACTION),
+            (idle && ready && editing_sortie && sortie_mode.available()) as i32,
         );
         for id in [
             LOGIN,
@@ -2271,6 +2404,10 @@ impl App {
             CHECK_SUMMON,
             CHECK_QUEST,
             CHECK_MARKET,
+            SORTIE_MODE_STORY,
+            SORTIE_MODE_ACTIVITY,
+            SORTIE_MODE_CHALLENGE,
+            SORTIE_ACTION,
         ] {
             let child = self.control(id);
             if !child.is_null() {
@@ -2326,29 +2463,73 @@ impl App {
             (TAB_DAILY, 0) => self.set_tab(0),
             (TAB_SETTINGS, 0) => self.set_tab(1),
             (id, 0) if id == CHECK_LOGIN || CHECK_TASKS.contains(&id) => {
-                if id == CHECK_LOGIN {
-                    let checked = !check_state(CHECK_LOGIN);
-                    set_check_state(CHECK_LOGIN, checked);
-                    InvalidateRect(self.control(CHECK_LOGIN), ptr::null(), 1);
-                    self.append_log(if checked {
-                        "已勾选“登录”。"
+                if id == CHECK_LOGIN || id == CHECK_SORTIE {
+                    let checked = !check_state(id);
+                    set_check_state(id, checked);
+                    InvalidateRect(self.control(id), ptr::null(), 1);
+                    let name = TASKS[task_index(id).unwrap_or(0)].name;
+                    if checked {
+                        self.append_log(&format!("已勾选“{name}”。"));
                     } else {
-                        "已取消勾选“登录”；运行任务已禁用。"
-                    });
+                        let runnable = check_state(CHECK_LOGIN)
+                            || (check_state(CHECK_SORTIE) && self.sortie_mode.get().available());
+                        if runnable {
+                            self.append_log(&format!("已取消勾选“{name}”。"));
+                        } else {
+                            self.append_log(&format!("已取消勾选“{name}”；运行任务已禁用。"));
+                        }
+                    }
                 }
                 self.set_focus_task(task_index(id).unwrap_or(0));
             }
             (ALL, 0) => {
                 set_check_state(CHECK_LOGIN, true);
+                set_check_state(CHECK_SORTIE, true);
                 InvalidateRect(self.control(CHECK_LOGIN), ptr::null(), 1);
-                self.append_log("已全选可执行任务（当前仅“登录”）。");
+                InvalidateRect(self.control(CHECK_SORTIE), ptr::null(), 1);
+                self.append_log("已全选可执行任务（“登录”“出击”）。");
                 self.enable_actions();
             }
             (NONE, 0) => {
                 set_check_state(CHECK_LOGIN, false);
+                set_check_state(CHECK_SORTIE, false);
                 InvalidateRect(self.control(CHECK_LOGIN), ptr::null(), 1);
+                InvalidateRect(self.control(CHECK_SORTIE), ptr::null(), 1);
                 self.append_log("已清空任务勾选。");
                 self.enable_actions();
+            }
+            (id, 0) if mode_from_control(id).is_some() => {
+                if let Some(mode) = mode_from_control(id) {
+                    self.sortie_mode.set(mode);
+                    if self.focus_task.get() == 3 {
+                        self.set(DETAIL_BODY, &sortie_detail(mode));
+                    }
+                    self.append_log(&format!("出击模式已选择“{}”。", mode.label()));
+                    if !mode.available() {
+                        self.append_log(&sortie::unsupported_reason(mode));
+                    }
+                    for control in SORTIE_MODE_CONTROLS {
+                        InvalidateRect(self.control(control), ptr::null(), 1);
+                    }
+                    InvalidateRect(self.control(SORTIE_ACTION), ptr::null(), 1);
+                    self.enable_actions();
+                }
+            }
+            (SORTIE_ACTION, 0) => {
+                if let Some(d) = self.selected() {
+                    if d.state == "device" {
+                        let mode = self.sortie_mode.get();
+                        if mode.available() {
+                            self.start(Request::Run {
+                                device: d,
+                                login: false,
+                                sortie: Some(SortieSettings { mode }),
+                            });
+                        } else {
+                            self.append_log(&format!("失败：{}", sortie::unsupported_reason(mode)));
+                        }
+                    }
+                }
             }
             (PATH, EN_CHANGE) => {
                 self.set(PORT, "");
@@ -2391,7 +2572,20 @@ impl App {
             (LOGIN, 0) => {
                 if let Some(d) = self.selected() {
                     if d.state == "device" {
-                        self.start(Request::Login(d));
+                        let do_login = check_state(CHECK_LOGIN);
+                        let mode = self.sortie_mode.get();
+                        let do_sortie = check_state(CHECK_SORTIE) && mode.available();
+                        if do_login || do_sortie {
+                            self.start(Request::Run {
+                                device: d,
+                                login: do_login,
+                                sortie: if do_sortie {
+                                    Some(SortieSettings { mode })
+                                } else {
+                                    None
+                                },
+                            });
+                        }
                     }
                 }
             }
@@ -2408,13 +2602,38 @@ impl App {
         if self.pending.borrow().is_some() {
             return;
         }
-        let login_run = matches!(request, Request::Login(_));
+        let (run_wait, max_secs) = match &request {
+            Request::Run { login, sortie, .. } => {
+                let max_secs = match (*login, sortie.is_some()) {
+                    (true, true) => 270,
+                    (false, true) => 150,
+                    _ => 120,
+                };
+                (*login || sortie.is_some(), max_secs)
+            }
+            _ => (false, 120),
+        };
         let start_msg = match &request {
             Request::Refresh => "正在刷新设备列表…".to_string(),
             Request::Connect(port) => format!("正在连接端口 {}…", port.trim()),
             Request::Diagnose(d) => format!("正在诊断 {}…", d.serial),
-            Request::Login(d) => {
-                format!("运行任务“登录”：{}（最长等待 120 秒）", d.serial)
+            Request::Run {
+                device,
+                login,
+                sortie,
+            } => {
+                let mut names = Vec::new();
+                if *login {
+                    names.push("登录");
+                }
+                if sortie.is_some() {
+                    names.push("出击（活动）");
+                }
+                format!(
+                    "运行任务“{}”：{}（最长等待 {max_secs} 秒）",
+                    names.join(" + "),
+                    device.serial
+                )
             }
         };
         if matches!(request, Request::Refresh) {
@@ -2438,12 +2657,10 @@ impl App {
             return;
         }
         self.discard.set(false);
-        self.login_started.set(if login_run {
-            Some(Instant::now())
-        } else {
-            None
-        });
+        self.login_started
+            .set(if run_wait { Some(Instant::now()) } else { None });
         self.login_shown_secs.set(0);
+        self.run_max_secs.set(max_secs);
         self.pending.replace(Some(receive));
         self.enable_actions();
         // A dropped receiver discards the result. No HWND or pointer crosses threads.
@@ -2488,18 +2705,41 @@ impl App {
                         d.serial, v.release, v.api
                     ));
                 }
-                Ok(Response::Login(d, outcome)) if self.selected().as_ref() == Some(&d) => {
-                    self.append_log(&format!(
-                        "登录流程完成：已进入 XXL 游戏大厅（{}×{}）。",
-                        outcome.frame.width, outcome.frame.height
-                    ));
-                    self.append_log(&format!(
-                        "用时 {:.1} 秒，更新确认点击 {} 次，点击 TAP TO START {} 次，主页推荐弹窗点击 {} 次。",
-                        outcome.elapsed.as_secs_f64(),
-                        outcome.update_taps,
-                        outcome.title_taps,
-                        outcome.popup_taps
-                    ));
+                Ok(Response::Run {
+                    device,
+                    login,
+                    sortie,
+                }) if self.selected().as_ref() == Some(&device) => {
+                    if let Some(outcome) = login {
+                        self.append_log(&format!(
+                            "登录流程完成：已进入 XXL 游戏大厅（{}×{}）。",
+                            outcome.frame.width, outcome.frame.height
+                        ));
+                        self.append_log(&format!(
+                            "用时 {:.1} 秒，更新确认点击 {} 次，点击 TAP TO START {} 次，主页推荐弹窗点击 {} 次。",
+                            outcome.elapsed.as_secs_f64(),
+                            outcome.update_taps,
+                            outcome.title_taps,
+                            outcome.popup_taps
+                        ));
+                    }
+                    match sortie {
+                        Ok(Some(outcome)) => {
+                            self.append_log(&format!(
+                                "出击流程完成：活动关卡「出包-4」已速通 1 次并返回大厅（{}×{}）。",
+                                outcome.frame.width, outcome.frame.height
+                            ));
+                            self.append_log(&format!(
+                                "用时 {:.1} 秒，补充能量 {} 次（道具 {} 次、钻石 {} 次）。",
+                                outcome.elapsed.as_secs_f64(),
+                                outcome.refills,
+                                outcome.item_refills,
+                                outcome.gem_refills
+                            ));
+                        }
+                        Ok(None) => {}
+                        Err(error) => self.append_log(&format!("失败：{error}")),
+                    }
                 }
                 _ => self.append_log("选择已变化，上一条结果已丢弃。"),
             }
@@ -2516,9 +2756,13 @@ impl App {
         let bucket = secs / 5;
         if bucket > self.login_shown_secs.get() {
             self.login_shown_secs.set(bucket);
-            self.append_log(&format!(
-                "仍在等待 XXL 标题画面或游戏大厅…（已等待 {secs} 秒，最长 120 秒）"
-            ));
+            let max = self.run_max_secs.get();
+            let message = if max <= 120 {
+                format!("仍在等待 XXL 标题画面或游戏大厅…（已等待 {secs} 秒，最长 {max} 秒）")
+            } else {
+                format!("仍在执行任务…（已等待 {secs} 秒，最长 {max} 秒）")
+            };
+            self.append_log(&message);
         }
     }
 

@@ -316,6 +316,31 @@ impl<T: Transport> Adb<T> {
         Ok(())
     }
 
+    /// Swipe once on the selected device with an explicit duration in
+    /// milliseconds. Used for the short downward pull inside a level list.
+    pub fn swipe(
+        &self,
+        d: &Device,
+        x1: u32,
+        y1: u32,
+        x2: u32,
+        y2: u32,
+        duration_ms: u32,
+    ) -> Result<(), String> {
+        self.check(d)?;
+        let (x1s, y1s, x2s, y2s, dur) = (
+            x1.to_string(),
+            y1.to_string(),
+            x2.to_string(),
+            y2.to_string(),
+            duration_ms.to_string(),
+        );
+        self.0.run(&[
+            "-s", &d.serial, "shell", "input", "swipe", &x1s, &y1s, &x2s, &y2s, &dur,
+        ])?;
+        Ok(())
+    }
+
     /// Dump the Android accessibility hierarchy, read it, and remove the
     /// temporary on-device file. Unity surfaces expose no in-game text nodes.
     pub fn dump_ui(&self, d: &Device) -> Result<String, String> {

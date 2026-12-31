@@ -57,10 +57,11 @@ callback = C.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
  CHECK_LOGIN, CHECK_GUILD, CHECK_PET, CHECK_SORTIE, CHECK_WORK, CHECK_SUMMON,
  CHECK_QUEST, CHECK_MARKET, ALL, NONE, DONE_LABEL, TASKS_TITLE, TASK_NOTE,
  PANEL_TITLE, PANEL_DESC, DEV_LABEL, SETTINGS_TITLE, SETTINGS_BODY,
- SETTINGS_HELP_TITLE, SETTINGS_HELP, DETAIL_BODY, DEV_EMPTY) = (
+ SETTINGS_HELP_TITLE, SETTINGS_HELP, DETAIL_BODY, DEV_EMPTY,
+ SORTIE_MODE_STORY, SORTIE_MODE_ACTIVITY, SORTIE_MODE_CHALLENGE, SORTIE_ACTION) = (
  100, 101, 102, 103, 104, 106, 108, 109, 111, 112, 113, 114, 115, 127, 128,
  129, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144,
- 145, 146, 147, 148, 149, 150, 151, 152, 153)
+ 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157)
 TASKS = [CHECK_LOGIN, CHECK_GUILD, CHECK_PET, CHECK_SORTIE, CHECK_WORK,
          CHECK_SUMMON, CHECK_QUEST, CHECK_MARKET]
 TASK_NAMES = ["登录", "公会", "培欲", "出击", "打工", "召唤", "任务", "市集"]
@@ -376,12 +377,42 @@ def test(adb):
     assert send(CHECK_LOGIN, BM_GETCHECK) == 1
     log_has("已勾选“登录”。")
     click(NONE)
-    assert send(CHECK_LOGIN, BM_GETCHECK) == 0
+    assert send(CHECK_LOGIN, BM_GETCHECK) == 0 and send(CHECK_SORTIE, BM_GETCHECK) == 0
     log_has("已清空任务勾选。")
     click(ALL)
+    assert send(CHECK_LOGIN, BM_GETCHECK) == 1 and send(CHECK_SORTIE, BM_GETCHECK) == 1
+    log_has("已全选可执行任务（“登录”“出击”）。")
+
+    click(CHECK_SORTIE)
+    assert read(PANEL_TITLE) == "任务设置 · 出击"
+    assert send(CHECK_SORTIE, BM_GETCHECK) == 0
+    log_has("已取消勾选“出击”。")
+    for i in [SORTIE_MODE_STORY, SORTIE_MODE_ACTIVITY, SORTIE_MODE_CHALLENGE, SORTIE_ACTION]:
+        assert visible(i), i
+    assert ctrl_text(SORTIE_MODE_STORY) == "主线" and ctrl_text(SORTIE_MODE_ACTIVITY) == "活动"
+    assert ctrl_text(SORTIE_MODE_CHALLENGE) == "挑战" and ctrl_text(SORTIE_ACTION) == "出发"
+    detail = read(DETAIL_BODY)
+    assert "当前模式：活动" in detail and "出包-4" in detail and "速通" in detail
+    assert visible(LOGIN) and not enabled(LOGIN)
+    assert not enabled(SORTIE_ACTION), "no device selected yet"
+    check_visible_layout("daily-sortie")
+    screenshot("ui-daily-sortie.png")
+    click(SORTIE_MODE_STORY)
+    detail = read(DETAIL_BODY)
+    assert "当前模式：主线" in detail and "尚未接入" in detail
+    log_has("出击模式已选择“主线”。")
+    click(SORTIE_MODE_CHALLENGE)
+    assert "当前模式：挑战" in read(DETAIL_BODY) and "尚未接入" in read(DETAIL_BODY)
+    click(SORTIE_MODE_ACTIVITY)
+    assert "当前模式：活动" in read(DETAIL_BODY)
+    click(CHECK_GUILD)
+    assert not visible(SORTIE_MODE_STORY) and not visible(SORTIE_ACTION) and visible(DETAIL_BODY)
+    click(CHECK_LOGIN)
+    assert send(CHECK_LOGIN, BM_GETCHECK) == 0
+    click(CHECK_LOGIN)
     assert send(CHECK_LOGIN, BM_GETCHECK) == 1
-    log_has("已全选可执行任务（当前仅“登录”）。")
-    passed("task rows: focus preview, login toggle, only-login check state, ALL/NONE")
+    assert read(PANEL_TITLE) == "任务设置 · 登录"
+    passed("task rows: focus preview, login/sortie toggles, sortie modes, ALL/NONE")
 
     # Settings tab shares connection controls and keeps the log; focus persists.
     click(CHECK_GUILD)
@@ -389,7 +420,8 @@ def test(adb):
     click(TAB_SETTINGS)
     assert visible(SETTINGS_TITLE) and visible(SETTINGS_HELP) and ctrl_text(SETTINGS_TITLE) == "连接设置"
     assert "回到“日常”页，确认已勾选“登录”" in ctrl_text(SETTINGS_HELP)
-    for i in TASKS + [ALL, NONE, TASKS_TITLE, PANEL_TITLE, PANEL_DESC, DETAIL_BODY, DEV_LABEL, DEVICES]:
+    for i in TASKS + [ALL, NONE, TASKS_TITLE, PANEL_TITLE, PANEL_DESC, DETAIL_BODY, DEV_LABEL, DEVICES,
+                      SORTIE_MODE_STORY, SORTIE_MODE_ACTIVITY, SORTIE_MODE_CHALLENGE, SORTIE_ACTION]:
         assert not visible(i), (i, "should be hidden on settings tab")
     assert visible(LOGIN) and not enabled(LOGIN), "run task stays visible but disabled on settings"
     for i in [PATH_LABEL, PATH, BROWSE, PORT_LABEL, PORT, CONNECT, REFRESH, DIAGNOSE]:
@@ -436,6 +468,15 @@ def test(adb):
     click(DIAGNOSE)
     log_has("127.0.0.1:16384 · Android 15 · API 35 · 连接检查通过。")
     wait(lambda: enabled(LOGIN) and enabled(REFRESH), "diagnose idle")
+    # Sortie mode selection with a ready device enables 出发; restore login-only selection.
+    click(CHECK_SORTIE)
+    assert read(PANEL_TITLE) == "任务设置 · 出击" and send(CHECK_SORTIE, BM_GETCHECK) == 1
+    assert visible(SORTIE_ACTION) and enabled(SORTIE_ACTION)
+    click(CHECK_SORTIE)
+    click(CHECK_LOGIN)
+    assert send(CHECK_LOGIN, BM_GETCHECK) == 0
+    click(CHECK_LOGIN)
+    assert send(CHECK_LOGIN, BM_GETCHECK) == 1 and read(PANEL_TITLE) == "任务设置 · 登录"
     select_device(2)
     assert read(PORT) == "15555" and not enabled(LOGIN)
     click(DIAGNOSE)
