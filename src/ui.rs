@@ -8,7 +8,9 @@ use maa_xxl::credentials::{self, Credentials};
 use maa_xxl::login::{self, LoginOutcome};
 use maa_xxl::market::{self, MarketOptions, MarketOutcome};
 use maa_xxl::ports::{self, Discovery};
-use maa_xxl::sortie::{self, SortieMode, SortieOutcome, SortieSettings};
+use maa_xxl::sortie::{
+    self, SortieMode, SortieOutcome, SortieSettings, StoryDifficulty, StoryTarget,
+};
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -120,6 +122,14 @@ const SORTIE_MODE_CONTROLS: [usize; 4] = [
     SORTIE_MODE_ACTIVITY,
     SORTIE_MODE_CHALLENGE,
 ];
+const SORTIE_DIFF_NORMAL: usize = 165;
+const SORTIE_DIFF_HARD: usize = 166;
+const SORTIE_TARGET_CAPTION: usize = 167;
+const SORTIE_CHAPTER: usize = 168;
+const SORTIE_STAGE: usize = 169;
+const SORTIE_DIFF_CONTROLS: [usize; 2] = [SORTIE_DIFF_NORMAL, SORTIE_DIFF_HARD];
+const SORTIE_TARGET_CONTROLS: [usize; 3] = [SORTIE_TARGET_CAPTION, SORTIE_CHAPTER, SORTIE_STAGE];
+const CONTROL_LIMIT: usize = 180;
 const TASK_CONTROLS: [usize; 8] = [
     CHECK_LOGIN,
     CHECK_GUILD,
@@ -243,7 +253,7 @@ const TASKS: [Task; 8] = [
     },
     Task {
         name: "出击",
-        desc: "选择主线、支线、活动或挑战模式；主线困难刷取角色碎片与突破材料等，支线素材关刷取升级材料，活动模式速通「出包-4」。",
+        desc: "选择主线、支线、活动或挑战；主线普通刷升级材料、困难刷碎片与突破材料等，可指定章节关卡；支线刷升级材料，活动速通「出包-4」。",
         plan: &[
             "在任务设置中选择出击模式（主线 / 支线 / 活动 / 挑战）",
             "主线：出击 → STORY → 困难难度 → 已解锁三星关卡 → 速通",
@@ -322,11 +332,58 @@ fn mode_from_control(id: usize) -> Option<SortieMode> {
     }
 }
 
-fn sortie_detail(mode: SortieMode) -> String {
-    let mut text = format!("当前模式：{}\r\n", mode.label());
+fn diff_from_control(id: usize) -> Option<StoryDifficulty> {
+    match id {
+        SORTIE_DIFF_NORMAL => Some(StoryDifficulty::Normal),
+        SORTIE_DIFF_HARD => Some(StoryDifficulty::Hard),
+        _ => None,
+    }
+}
+
+fn parse_story_target(chapter_text: &str, stage_text: &str) -> Result<Option<StoryTarget>, String> {
+    let chapter = chapter_text.trim();
+    let stage = stage_text.trim();
+    if chapter.is_empty() && stage.is_empty() {
+        return Ok(None);
+    }
+    if chapter.is_empty() || stage.is_empty() {
+        return Err(
+            "指定关卡需要同时填写章节和关卡编号（例如章节 2、关卡 4）；两者都留空则自动选择已解锁关卡。"
+                .into(),
+        );
+    }
+    let chapter: u16 = chapter
+        .parse()
+        .map_err(|_| "章节编号无效：请输入 1-99 的数字。".to_string())?;
+    let stage: u16 = stage
+        .parse()
+        .map_err(|_| "关卡编号无效：请输入 1-999 的数字。".to_string())?;
+    let target = StoryTarget { chapter, stage };
+    target.validate()?;
+    Ok(Some(target))
+}
+
+fn sortie_detail(mode: SortieMode, difficulty: StoryDifficulty, target_desc: &str) -> String {
+    let mut text = format!("当前模式：{}", mode.label());
+    if mode == SortieMode::Story {
+        text.push_str(&format!(
+            "（{}难度 · 刷取{}）\r\n目标关卡：{}\r\n",
+            difficulty.label(),
+            difficulty.reward_label(),
+            target_desc
+        ));
+    } else {
+        text.push_str("\r\n");
+    }
     if mode.available() {
         let path = match mode {
-            SortieMode::Story => "执行路径\r\n  出击 → STORY 主线 → 切换困难难度 → 最上方已解锁章节 → 已解锁困难三星关卡 → 核对 20 体力与 1 次本关次数 → 速通（1 次）→ 完成 → 返回大厅 → 补充能量至满\r\n  困难关卡可刷取角色碎片与突破材料等；速通缺票、无已解锁困难关卡或费用校验失败时会停止并报错。",
+            SortieMode::Story => {
+                if difficulty == StoryDifficulty::Hard {
+                    "执行路径\r\n  出击 → STORY 主线 → 困难难度 → 指定关卡（留空则自动选择最上方已解锁的困难三星关卡）→ 核对 20 体力与 1 次本关次数 → 速通（1 次）→ 完成 → 返回大厅 → 补充能量至满\r\n  困难关卡可刷取角色碎片与突破材料等；可指定章节与关卡，速通缺票、关卡未解锁或费用校验失败时会停止并报错。"
+                } else {
+                    "执行路径\r\n  出击 → STORY 主线 → 普通难度 → 指定关卡（留空则自动选择最上方已解锁的普通三星关卡）→ 核对 10 体力 → 速通（1 次）→ 完成 → 返回大厅 → 补充能量至满\r\n  普通关卡可刷取升级材料；可指定章节与关卡，速通缺票、关卡未解锁或费用校验失败时会停止并报错。"
+                }
+            }
             SortieMode::Side => "执行路径\r\n  出击 → 挑战 → 观光工坊 → 果冻工坊 → LV1 → 准备页（速通可用则速通 1 次，否则出击并自动战斗直到结算）→ 返回大厅 → 补充能量至满\r\n  准备页校验费用与次数；战斗失败会提示并返回大厅，不再补充能量。",
             SortieMode::Activity => "执行路径\r\n  出击 → 活动 → 最下方活动票根 → 出发 → 出包-4 → 速通（1 次）→ 完成 → 返回大厅 → 补充能量至满\r\n  优先消耗能量道具；没有可用道具时使用钻石。",
             SortieMode::Challenge => "",
@@ -345,7 +402,19 @@ fn sortie_detail(mode: SortieMode) -> String {
 
 fn sortie_summary(outcome: &SortieOutcome) -> String {
     match (outcome.mode, outcome.method) {
-        (SortieMode::Story, _) => "主线困难关卡已速通 1 次并返回大厅".to_string(),
+        (SortieMode::Story, _) => {
+            let difficulty = outcome.story_difficulty.unwrap_or(StoryDifficulty::Hard);
+            let target = match outcome.story_target {
+                Some(target) => format!("关卡 {}", target.label()),
+                None => "自动选择".to_string(),
+            };
+            format!(
+                "主线{}难度（刷取{}）已速通 {} 1 次并返回大厅",
+                difficulty.label(),
+                difficulty.reward_label(),
+                target
+            )
+        }
         (SortieMode::Side, sortie::SortieMethod::Sweep) => {
             "支线素材关「果冻工坊 LV1」已速通 1 次并返回大厅".to_string()
         }
@@ -865,6 +934,7 @@ struct App {
     tab: Cell<u8>,
     focus_task: Cell<usize>,
     sortie_mode: Cell<SortieMode>,
+    sortie_difficulty: Cell<StoryDifficulty>,
     devices: RefCell<Vec<Device>>,
     pending: RefCell<Option<Receiver<Outcome>>>,
     discard: Cell<bool>,
@@ -940,6 +1010,7 @@ pub fn run() -> Result<(), String> {
             tab: Cell::new(0),
             focus_task: Cell::new(0),
             sortie_mode: Cell::new(SortieMode::Activity),
+            sortie_difficulty: Cell::new(StoryDifficulty::Normal),
             devices: RefCell::default(),
             pending: RefCell::default(),
             discard: Cell::new(false),
@@ -1113,7 +1184,7 @@ impl App {
 
     unsafe fn apply_fonts(&self) {
         let f = self.fonts.get();
-        for id in 100usize..170 {
+        for id in 100usize..CONTROL_LIMIT {
             let child = self.control(id);
             if child.is_null() {
                 continue;
@@ -1142,7 +1213,16 @@ impl App {
         if !list.is_null() {
             SendMessageW(list, LB_SETITEMHEIGHT, 0, (42.0 * s).round() as isize);
         }
-        for id in [PATH, PORT, LOG, DETAIL_BODY, ACCOUNT, PASSWORD] {
+        for id in [
+            PATH,
+            PORT,
+            LOG,
+            DETAIL_BODY,
+            ACCOUNT,
+            PASSWORD,
+            SORTIE_CHAPTER,
+            SORTIE_STAGE,
+        ] {
             let hwnd = self.control(id);
             if hwnd.is_null() {
                 continue;
@@ -1153,7 +1233,7 @@ impl App {
                 8.0
             } else if id == PORT {
                 2.0
-            } else if id == LOG {
+            } else if id == LOG || id == SORTIE_CHAPTER || id == SORTIE_STAGE {
                 8.0
             } else {
                 12.0
@@ -1249,7 +1329,7 @@ impl App {
             (
                 SETTINGS_HELP,
                 w!("STATIC"),
-                "1. 在 MuMu 中开启本机 ADB 调试。\r\n2. 保持 ADB 路径为 MuMu 自带的 adb.exe。\r\n3. 端口默认留空，自动匹配正在运行的实例；多开时可手动填写后点击“连接端口”。\r\n4. 回到“日常”页，选中要运行的任务（登录、出击或市集）并确认其已勾选（市集付费项按需勾选）；出击需在任务设置中选择模式，选择设备后点击右上角“运行任务”。\r\n5. 执行过程与结果会记录在右侧“运行日志”中，可随时清空。\r\n6. 在“日常”页的“登录”任务下可填写平台账号与密码并点击“保存”（使用 Windows DPAPI 加密保存在本机，仅当前用户可解密）；遇到平台会员登录表单或滑块验证时会自动用保存的账号密码登录（拖动滑块需模拟器已开启 root）；出现已登入提示时仍会暂停。\r\n7. 出击模式：主线刷取困难三星关卡（角色碎片与突破材料等）、支线刷取观光工坊果冻工坊 LV1（升级材料）、活动速通「出包-4」；挑战中的其他入口仍在开发。",
+                "1. 在 MuMu 中开启本机 ADB 调试。\r\n2. 保持 ADB 路径为 MuMu 自带的 adb.exe。\r\n3. 端口默认留空，自动匹配正在运行的实例；多开时可手动填写后点击“连接端口”。\r\n4. 回到“日常”页，选中要运行的任务（登录、出击或市集）并确认其已勾选（市集付费项按需勾选）；出击需在任务设置中选择模式（主线可选普通/困难并填写目标章节与关卡），选择设备后点击右上角“运行任务”。\r\n5. 执行过程与结果会记录在右侧“运行日志”中，可随时清空。\r\n6. 在“日常”页的“登录”任务下可填写平台账号与密码并点击“保存”（使用 Windows DPAPI 加密保存在本机，仅当前用户可解密）；遇到平台会员登录表单或滑块验证时会自动用保存的账号密码登录（拖动滑块需模拟器已开启 root）；出现已登入提示时仍会暂停。\r\n7. 出击模式：主线普通难度刷取升级材料、困难难度刷取角色碎片与突破材料等（均可指定章节与关卡，留空自动选最上方已解锁的三星关卡）；支线刷取观光工坊果冻工坊 LV1（升级材料）；活动速通「出包-4」；挑战中的其他入口仍在开发。",
                 SS_NOPREFIX,
             ),
             (DETAIL_BODY, w!("EDIT"), "", memo),
@@ -1264,6 +1344,11 @@ impl App {
             (SORTIE_MODE_ACTIVITY, w!("BUTTON"), "活动", button),
             (SORTIE_MODE_CHALLENGE, w!("BUTTON"), "挑战", button),
             (SORTIE_ACTION, w!("BUTTON"), "出发", button),
+            (SORTIE_DIFF_NORMAL, w!("BUTTON"), "普通 · 升级材料", button),
+            (SORTIE_DIFF_HARD, w!("BUTTON"), "困难 · 角色碎片", button),
+            (SORTIE_TARGET_CAPTION, w!("STATIC"), "指定关卡：左为章节，右为关卡（都留空自动）", SS_NOPREFIX),
+            (SORTIE_CHAPTER, w!("EDIT"), "", edit | WS_BORDER),
+            (SORTIE_STAGE, w!("EDIT"), "", edit | WS_BORDER),
         ];
         for (id, class, text, style) in items {
             let child = CreateWindowExW(
@@ -1305,7 +1390,7 @@ impl App {
     }
 
     unsafe fn apply_visibility(&self) {
-        let mut visible = [false; 170];
+        let mut visible = [false; CONTROL_LIMIT];
         visible[HEADER] = true;
         visible[TAB_DAILY] = true;
         visible[TAB_SETTINGS] = true;
@@ -1356,6 +1441,14 @@ impl App {
                         visible[id] = true;
                     }
                     visible[SORTIE_ACTION] = true;
+                    if self.sortie_mode.get() == SortieMode::Story {
+                        for id in SORTIE_DIFF_CONTROLS {
+                            visible[id] = true;
+                        }
+                        for id in SORTIE_TARGET_CONTROLS {
+                            visible[id] = true;
+                        }
+                    }
                 }
             }
         } else {
@@ -1389,6 +1482,43 @@ impl App {
         self.enable_actions();
     }
 
+    unsafe fn sortie_target_desc(&self) -> String {
+        match parse_story_target(&self.text(SORTIE_CHAPTER), &self.text(SORTIE_STAGE)) {
+            Ok(Some(target)) => format!("{}-{}", target.chapter, target.stage),
+            Ok(None) => "自动（最上方已解锁的三星战斗关卡）".to_string(),
+            Err(_) => "输入未完成或无效（请同时填写有效的章节与关卡，或都留空）".to_string(),
+        }
+    }
+
+    unsafe fn refresh_sortie_detail(&self) {
+        if self.focus_task.get() == 3 {
+            let desc = self.sortie_target_desc();
+            self.set(
+                DETAIL_BODY,
+                &sortie_detail(self.sortie_mode.get(), self.sortie_difficulty.get(), &desc),
+            );
+        }
+    }
+
+    unsafe fn sortie_settings(&self) -> Result<SortieSettings, String> {
+        let mode = self.sortie_mode.get();
+        let story_difficulty = if mode == SortieMode::Story {
+            self.sortie_difficulty.get()
+        } else {
+            StoryDifficulty::Normal
+        };
+        let story_target = if mode == SortieMode::Story {
+            parse_story_target(&self.text(SORTIE_CHAPTER), &self.text(SORTIE_STAGE))?
+        } else {
+            None
+        };
+        Ok(SortieSettings {
+            mode,
+            story_difficulty,
+            story_target,
+        })
+    }
+
     unsafe fn set_focus_task(&self, index: usize) {
         if index >= TASKS.len() {
             return;
@@ -1401,7 +1531,7 @@ impl App {
             if index == 7 {
                 self.set(DETAIL_BODY, MARKET_NOTE);
             } else if index == 3 {
-                self.set(DETAIL_BODY, &sortie_detail(self.sortie_mode.get()));
+                self.refresh_sortie_detail();
             } else {
                 self.set(DETAIL_BODY, &detail_text(task));
             }
@@ -1626,7 +1756,53 @@ impl App {
                         },
                     );
                 }
-                let action_y = mode_y + mode_h + 10;
+                let mut y = mode_y + mode_h + 10;
+                if self.sortie_mode.get() == SortieMode::Story {
+                    let diff_w = ((inner.w - gap) / 2 - 1).max(60);
+                    for (i, id) in SORTIE_DIFF_CONTROLS.iter().enumerate() {
+                        self.place(
+                            *id,
+                            B4 {
+                                x: inner.x + (diff_w + gap) * i as i32,
+                                y,
+                                w: diff_w,
+                                h: 34,
+                            },
+                        );
+                    }
+                    y += 34 + 10;
+                    self.place(
+                        SORTIE_TARGET_CAPTION,
+                        B4 {
+                            x: inner.x,
+                            y,
+                            w: inner.w,
+                            h: 18,
+                        },
+                    );
+                    y += 22;
+                    let field_w = ((inner.w - gap) / 2 - 1).max(60);
+                    self.place(
+                        SORTIE_CHAPTER,
+                        B4 {
+                            x: inner.x,
+                            y,
+                            w: field_w,
+                            h: 30,
+                        },
+                    );
+                    self.place(
+                        SORTIE_STAGE,
+                        B4 {
+                            x: inner.x + field_w + gap,
+                            y,
+                            w: field_w,
+                            h: 30,
+                        },
+                    );
+                    y += 30 + 10;
+                }
+                let action_y = y;
                 self.place(
                     SORTIE_ACTION,
                     B4 {
@@ -1747,14 +1923,22 @@ impl App {
                 LOG | DETAIL_BODY => (LOG_BG, INK_2),
                 HEADER | TASKS_TITLE | PANEL_TITLE | SETTINGS_TITLE | SETTINGS_HELP_TITLE
                 | REPORT_TITLE => (CARD, INK),
-                PATH_LABEL | PORT_LABEL | DEV_LABEL | ACCOUNT_LABEL | PASSWORD_LABEL
-                | PANEL_DESC | SETTINGS_HELP => (CARD, INK_2),
+                PATH_LABEL
+                | PORT_LABEL
+                | DEV_LABEL
+                | ACCOUNT_LABEL
+                | PASSWORD_LABEL
+                | PANEL_DESC
+                | SETTINGS_HELP
+                | SORTIE_TARGET_CAPTION => (CARD, INK_2),
                 _ => (CARD, MUTED),
             };
             (fg, bg, true)
         } else if msg == WM_CTLCOLOREDIT {
             match id {
-                PATH | PORT | ACCOUNT | PASSWORD => (INK, CARD, false),
+                PATH | PORT | ACCOUNT | PASSWORD | SORTIE_CHAPTER | SORTIE_STAGE => {
+                    (INK, CARD, false)
+                }
                 LOG | DETAIL_BODY => (INK_2, LOG_BG, false),
                 _ => (INK, CARD, false),
             }
@@ -2227,7 +2411,8 @@ impl App {
         let label = self.text(id);
         let primary = id == LOGIN || id == SORTIE_ACTION;
         let mode_selected = mode_from_control(id) == Some(self.sortie_mode.get());
-        let soft = matches!(id, ALL | CONNECT | SAVE) || mode_selected;
+        let diff_selected = diff_from_control(id) == Some(self.sortie_difficulty.get());
+        let soft = matches!(id, ALL | CONNECT | SAVE) || mode_selected || diff_selected;
         let ghost = matches!(id, CLEAR);
         let (bg, border, fg) = if primary && !enabled {
             (ACCENT_SOFT, Some(ACCENT_LINE), rgb(150, 202, 178))
@@ -2634,6 +2819,13 @@ impl App {
         for id in SORTIE_MODE_CONTROLS {
             EnableWindow(self.control(id), (idle && editing_sortie) as i32);
         }
+        let story_controls = editing_sortie && sortie_mode == SortieMode::Story;
+        for id in SORTIE_DIFF_CONTROLS
+            .into_iter()
+            .chain(SORTIE_TARGET_CONTROLS)
+        {
+            EnableWindow(self.control(id), (idle && story_controls) as i32);
+        }
         EnableWindow(
             self.control(SORTIE_ACTION),
             (idle && ready && editing_sortie && sortie_mode.available()) as i32,
@@ -2661,6 +2853,10 @@ impl App {
             SORTIE_MODE_ACTIVITY,
             SORTIE_MODE_CHALLENGE,
             SORTIE_ACTION,
+            SORTIE_DIFF_NORMAL,
+            SORTIE_DIFF_HARD,
+            SORTIE_CHAPTER,
+            SORTIE_STAGE,
         ] {
             let child = self.control(id);
             if !child.is_null() {
@@ -2776,18 +2972,47 @@ impl App {
             (id, 0) if mode_from_control(id).is_some() => {
                 if let Some(mode) = mode_from_control(id) {
                     self.sortie_mode.set(mode);
-                    if self.focus_task.get() == 3 {
-                        self.set(DETAIL_BODY, &sortie_detail(mode));
-                    }
+                    self.refresh_sortie_detail();
                     self.append_log(&format!("出击模式已选择“{}”。", mode.label()));
+                    if mode == SortieMode::Story {
+                        let diff = self.sortie_difficulty.get();
+                        self.append_log(&format!(
+                            "主线难度：“{}”（刷取{}），目标关卡：{}。",
+                            diff.label(),
+                            diff.reward_label(),
+                            self.sortie_target_desc()
+                        ));
+                    }
                     if !mode.available() {
                         self.append_log(&sortie::unsupported_reason(mode));
                     }
-                    for control in SORTIE_MODE_CONTROLS {
+                    self.layout();
+                    for control in SORTIE_MODE_CONTROLS.into_iter().chain(SORTIE_DIFF_CONTROLS) {
                         InvalidateRect(self.control(control), ptr::null(), 1);
                     }
                     InvalidateRect(self.control(SORTIE_ACTION), ptr::null(), 1);
                     self.enable_actions();
+                }
+            }
+            (id, 0) if diff_from_control(id).is_some() => {
+                if let Some(diff) = diff_from_control(id) {
+                    self.sortie_difficulty.set(diff);
+                    self.refresh_sortie_detail();
+                    self.append_log(&format!(
+                        "主线难度已选择“{}”（刷取{}）。",
+                        diff.label(),
+                        diff.reward_label()
+                    ));
+                    for control in SORTIE_DIFF_CONTROLS {
+                        InvalidateRect(self.control(control), ptr::null(), 1);
+                    }
+                    InvalidateRect(self.control(DETAIL_BODY), ptr::null(), 1);
+                    self.enable_actions();
+                }
+            }
+            (SORTIE_CHAPTER | SORTIE_STAGE, EN_CHANGE) => {
+                if self.focus_task.get() == 3 && self.sortie_mode.get() == SortieMode::Story {
+                    self.refresh_sortie_detail();
                 }
             }
             (SORTIE_ACTION, 0) => {
@@ -2795,7 +3020,10 @@ impl App {
                     if d.state == "device" {
                         let mode = self.sortie_mode.get();
                         if mode.available() {
-                            self.start(Request::Sortie(d, SortieSettings { mode }));
+                            match self.sortie_settings() {
+                                Ok(settings) => self.start(Request::Sortie(d, settings)),
+                                Err(error) => self.append_log(&format!("失败：{error}")),
+                            }
                         } else {
                             self.append_log(&format!("失败：{}", sortie::unsupported_reason(mode)));
                         }
@@ -2863,7 +3091,10 @@ impl App {
                             3 => {
                                 let mode = self.sortie_mode.get();
                                 if mode.available() {
-                                    self.start(Request::Sortie(d, SortieSettings { mode }));
+                                    match self.sortie_settings() {
+                                        Ok(settings) => self.start(Request::Sortie(d, settings)),
+                                        Err(error) => self.append_log(&format!("失败：{error}")),
+                                    }
                                 } else {
                                     self.append_log(&format!(
                                         "失败：{}",
@@ -2951,11 +3182,25 @@ impl App {
                 };
                 format!("运行任务“市集”：{}（免费领取；付费项：{picked}）", d.serial)
             }
-            Request::Sortie(d, settings) => format!(
-                "运行任务“出击（{}）”：{}（最长等待 600 秒）",
-                settings.mode.label(),
-                d.serial
-            ),
+            Request::Sortie(d, settings) => {
+                let mut label = settings.mode.label().to_string();
+                if settings.mode == SortieMode::Story {
+                    let target = match settings.story_target {
+                        Some(target) => format!("关卡 {}", target.label()),
+                        None => "自动选择".to_string(),
+                    };
+                    label.push_str(&format!(
+                        " · {}难度 · 刷取{} · {}",
+                        settings.story_difficulty.label(),
+                        settings.story_difficulty.reward_label(),
+                        target
+                    ));
+                }
+                format!(
+                    "运行任务“出击（{}）”：{}（最长等待 600 秒）",
+                    label, d.serial
+                )
+            }
         };
         if matches!(request, Request::Refresh) {
             self.set(PORT, "");

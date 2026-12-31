@@ -46,20 +46,71 @@ impl SortieMode {
 
 pub fn unsupported_reason(mode: SortieMode) -> String {
     format!(
-        "出击模式「{}」尚未接入：当前支持「主线」（困难三星关卡速通刷取角色碎片）、「支线」（观光工坊果冻工坊 LV1 升级材料）与「活动」（出包-4 速通）；「挑战」中的其他入口仍在开发。",
+        "出击模式「{}」尚未接入：当前支持「主线」（普通三星关卡速通刷取升级材料、困难三星关卡速通刷取角色碎片与突破材料等，可指定章节与关卡）、「支线」（观光工坊果冻工坊 LV1 升级材料）与「活动」（出包-4 速通）；「挑战」中的其他入口仍在开发。",
         mode.label()
     )
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StoryDifficulty {
+    Normal,
+    Hard,
+}
+
+impl StoryDifficulty {
+    pub const ALL: [StoryDifficulty; 2] = [StoryDifficulty::Normal, StoryDifficulty::Hard];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            StoryDifficulty::Normal => "普通",
+            StoryDifficulty::Hard => "困难",
+        }
+    }
+
+    /// What the difficulty is farmed for, shown in the UI and logs.
+    pub fn reward_label(self) -> &'static str {
+        match self {
+            StoryDifficulty::Normal => "升级材料",
+            StoryDifficulty::Hard => "角色碎片与突破材料等",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StoryTarget {
+    pub chapter: u16,
+    pub stage: u16,
+}
+
+impl StoryTarget {
+    pub fn label(self) -> String {
+        format!("{}-{}", self.chapter, self.stage)
+    }
+
+    pub fn validate(self) -> Result<(), String> {
+        if !(1..=99).contains(&self.chapter) || !(1..=999).contains(&self.stage) {
+            return Err(format!(
+                "目标关卡「{}」无效：章节需为 1-99，关卡需为 1-999。",
+                self.label()
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SortieSettings {
     pub mode: SortieMode,
+    pub story_difficulty: StoryDifficulty,
+    pub story_target: Option<StoryTarget>,
 }
 
 impl Default for SortieSettings {
     fn default() -> Self {
         Self {
             mode: SortieMode::Activity,
+            story_difficulty: StoryDifficulty::Normal,
+            story_target: None,
         }
     }
 }
@@ -73,6 +124,10 @@ pub struct SortieOutcome {
     pub refills: u32,
     pub item_refills: u32,
     pub gem_refills: u32,
+    /// Set for story runs: which difficulty was selected.
+    pub story_difficulty: Option<StoryDifficulty>,
+    /// Set for story runs: requested chapter-stage target, if any.
+    pub story_target: Option<StoryTarget>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -579,7 +634,15 @@ pub fn sortie<T: Transport>(
     }
     let started = Instant::now();
     match settings.mode {
-        SortieMode::Story => return crate::story::sortie_story(adb, device, started),
+        SortieMode::Story => {
+            return crate::story::sortie_story(
+                adb,
+                device,
+                started,
+                settings.story_difficulty,
+                settings.story_target,
+            )
+        }
         SortieMode::Side => return crate::story::sortie_side(adb, device, started),
         SortieMode::Challenge => return Err(unsupported_reason(settings.mode)),
         SortieMode::Activity => {}
@@ -699,6 +762,8 @@ pub fn sortie<T: Transport>(
         refills: refill.refills,
         item_refills: refill.item_refills,
         gem_refills: refill.gem_refills,
+        story_difficulty: None,
+        story_target: None,
     })
 }
 
@@ -1100,7 +1165,15 @@ mod tests {
         assert_eq!(SortieSettings::default().mode, SortieMode::Activity);
         let adb = Adb(Fake::new(true, false, 0));
         let mode = SortieMode::Challenge;
-        let err = sortie(&adb, &device(), SortieSettings { mode }).unwrap_err();
+        let err = sortie(
+            &adb,
+            &device(),
+            SortieSettings {
+                mode,
+                ..SortieSettings::default()
+            },
+        )
+        .unwrap_err();
         assert!(err.contains("尚未接入"), "{err}");
         assert!(err.contains(mode.label()), "{err}");
         let scene = adb.0 .0.borrow();
