@@ -1,6 +1,6 @@
 # MaaXXL 开发与验收指南
 
-[返回使用说明](../README.md) · [玩法说明弹窗识别与素材说明](HELP_POPUPS.md) · [登录弹窗识别与素材说明](LOGIN_POPUPS.md) · [逐步执行计划](PLAN.md) · [XXL素材库](https://github.com/fenghuo6183/MaaXXL-Assets) · [窗口测试](../tests/windows_preview.py)
+[返回使用说明](../README.md) · [玩法说明弹窗识别与素材说明](HELP_POPUPS.md) · [登录弹窗识别与素材说明](LOGIN_POPUPS.md) · [逐步执行计划](PLAN.md) · [XXL素材库](https://github.com/fenghuo6183/XXL-Assets) · [窗口测试](../tests/windows_preview.py)
 
 ## 当前界面与入口
 
