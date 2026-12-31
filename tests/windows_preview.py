@@ -69,11 +69,13 @@ callback = C.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
  SETTINGS_BODY, SETTINGS_HELP_TITLE, SETTINGS_HELP, DETAIL_BODY, DEV_EMPTY,
  ACCOUNT, PASSWORD, SAVE, ACCOUNT_LABEL, PASSWORD_LABEL,
  SORTIE_MODE_STORY, SORTIE_MODE_SIDE, SORTIE_MODE_ACTIVITY,
- SORTIE_MODE_CHALLENGE, SORTIE_ACTION) = (
+ SORTIE_MODE_CHALLENGE, SORTIE_ACTION,
+ SORTIE_DIFF_NORMAL, SORTIE_DIFF_HARD, SORTIE_TARGET_CAPTION,
+ SORTIE_CHAPTER, SORTIE_STAGE) = (
  100, 101, 102, 103, 104, 106, 108, 109, 111, 112, 113, 114, 115, 127, 128,
  129, 131, 132, 133, 134, 135, 136, 137, 138, 139, 116, 117, 118, 119, 120,
  121, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153,
-  154, 155, 156, 157, 158, 160, 161, 162, 163, 164)
+  154, 155, 156, 157, 158, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169)
 TASKS = [CHECK_LOGIN, CHECK_GUILD, CHECK_PET, CHECK_SORTIE, CHECK_WORK,
          CHECK_SUMMON, CHECK_QUEST, CHECK_MARKET]
 TASK_NAMES = ["登录", "公会", "培欲", "出击", "打工", "召唤", "任务", "市集"]
@@ -82,10 +84,13 @@ MARKET_OPTIONS = [OPT_SILVER_20, OPT_SILVER_50, OPT_GOLD_20, OPT_GOLD_50,
 SORTIE_MODES = [SORTIE_MODE_STORY, SORTIE_MODE_SIDE, SORTIE_MODE_ACTIVITY,
                 SORTIE_MODE_CHALLENGE]
 SORTIE_LABELS = ["主线", "支线", "活动", "挑战"]
+SORTIE_DIFFS = [SORTIE_DIFF_NORMAL, SORTIE_DIFF_HARD]
+SORTIE_TARGETS = [SORTIE_TARGET_CAPTION, SORTIE_CHAPTER, SORTIE_STAGE]
+SORTIE_PANEL = SORTIE_MODES + [SORTIE_ACTION] + SORTIE_DIFFS + SORTIE_TARGETS
 MARKET_LABELS = ["20%OFF 银酒铃", "50%OFF 银酒铃", "20%OFF 金酒铃",
                  "50%OFF 金酒铃", "金币 银酒铃", "金币 金酒铃"]
 OWNER_BUTTONS = [TAB_DAILY, TAB_SETTINGS, CONNECT, REFRESH, DIAGNOSE, CLEAR,
-                 BROWSE, LOGIN, ALL, NONE, SAVE] + TASKS + MARKET_OPTIONS + SORTIE_MODES + [SORTIE_ACTION]
+                 BROWSE, LOGIN, ALL, NONE, SAVE] + TASKS + MARKET_OPTIONS + SORTIE_MODES + [SORTIE_ACTION] + SORTIE_DIFFS
 REMOVED = [105, 107, 110, 113, 122, 123, 124, 125, 126, 144, 149]
 LB_GETCURSEL, LB_GETTEXT, LB_GETTEXTLEN, LB_GETCOUNT = range(0x188, 0x18c)
 BM_GETCHECK, BM_CLICK = 0xF0, 0xF5
@@ -214,7 +219,7 @@ def all_child_ids():
 
 def check_visible_layout(label):
     cw, ch = client_size()
-    ids = [i for i in range(100, 160) if U.GetDlgItem(window, i) and visible(i)]
+    ids = [i for i in range(100, 180) if U.GetDlgItem(window, i) and visible(i)]
     rects = {i: client_rect(i) for i in ids}
     for i, (x1, y1, x2, y2) in rects.items():
         assert x1 >= 0 and y1 >= 0 and x2 <= cw + 1 and y2 <= ch + 1, (label, i, rects[i], cw, ch)
@@ -632,7 +637,7 @@ def test(adb, appdata):
     click(TAB_SETTINGS)
     assert visible(SETTINGS_TITLE) and visible(SETTINGS_HELP) and ctrl_text(SETTINGS_TITLE) == "连接设置"
     assert "回到“日常”页，选中要运行的任务（登录、出击或市集）" in ctrl_text(SETTINGS_HELP)
-    for i in TASKS + MARKET_OPTIONS + SORTIE_MODES + [SORTIE_ACTION, ALL, NONE, TASKS_TITLE, PANEL_TITLE, PANEL_DESC, DETAIL_BODY, DEV_LABEL, DEVICES,
+    for i in TASKS + MARKET_OPTIONS + SORTIE_PANEL + [ALL, NONE, TASKS_TITLE, PANEL_TITLE, PANEL_DESC, DETAIL_BODY, DEV_LABEL, DEVICES,
                       ACCOUNT_LABEL, ACCOUNT, PASSWORD_LABEL, PASSWORD, SAVE]:
         assert not visible(i), (i, "should be hidden on settings tab")
     assert visible(LOGIN) and not enabled(LOGIN), "run task stays visible but disabled on settings"
@@ -941,29 +946,65 @@ def test(adb, appdata):
     for i, label in zip(SORTIE_MODES, SORTIE_LABELS):
         assert visible(i) and enabled(i) and ctrl_text(i) == label, (i, ctrl_text(i))
     assert visible(SORTIE_ACTION) and ctrl_text(SORTIE_ACTION) == "出发"
+    for i in SORTIE_DIFFS + SORTIE_TARGETS:
+        assert not visible(i), (i, "story controls hidden in activity mode")
     check_visible_layout("daily-sortie-activity")
     screenshot("ui-daily-sortie-activity.png")
     click(SORTIE_MODE_STORY)
     log_has("出击模式已选择“主线”。")
-    assert "当前模式：主线" in read(DETAIL_BODY) and "困难" in read(DETAIL_BODY)
-    assert "角色碎片与突破材料等" in read(DETAIL_BODY)
+    detail = read(DETAIL_BODY)
+    for needle in ["当前模式：主线（普通难度", "升级材料", "10 体力", "目标关卡：自动", "已接入"]:
+        assert needle in detail, needle
+    for i in SORTIE_DIFFS + SORTIE_TARGETS:
+        assert visible(i) and enabled(i), (i, "story controls visible in story mode")
+    for i, label in zip(SORTIE_DIFFS, ["普通 · 升级材料", "困难 · 角色碎片"]):
+        assert ctrl_text(i) == label, (i, ctrl_text(i))
+    assert ctrl_text(SORTIE_TARGET_CAPTION) == "指定关卡：左为章节，右为关卡（都留空自动）"
+    check_visible_layout("daily-sortie-story")
+    screenshot("ui-daily-sortie-story.png")
+    click(SORTIE_DIFF_HARD)
+    log_has("主线难度已选择“困难”（刷取角色碎片与突破材料等）。")
+    detail = read(DETAIL_BODY)
+    for needle in ["困难难度", "角色碎片与突破材料等", "20 体力", "1 次本关次数"]:
+        assert needle in detail, needle
+    click(SORTIE_DIFF_NORMAL)
+    log_has("主线难度已选择“普通”（刷取升级材料）。")
+    edit(SORTIE_CHAPTER, "2")
+    edit(SORTIE_STAGE, "4")
+    wait(lambda: "目标关卡：2-4" in read(DETAIL_BODY), "target detail updates")
+    edit(SORTIE_STAGE, "")
+    wait(lambda: "输入未完成或无效" in read(DETAIL_BODY), "incomplete target flagged")
+    click(SORTIE_ACTION)
+    log_has("失败：指定关卡需要同时填写章节和关卡编号（例如章节 2、关卡 4）；两者都留空则自动选择已解锁关卡。")
+    edit(SORTIE_CHAPTER, "100")
+    edit(SORTIE_STAGE, "4")
+    wait(lambda: "输入未完成或无效" in read(DETAIL_BODY), "invalid target flagged")
+    click(SORTIE_ACTION)
+    log_has("失败：目标关卡「100-4」无效：章节需为 1-99，关卡需为 1-999。")
+    edit(SORTIE_CHAPTER, "")
+    edit(SORTIE_STAGE, "")
+    wait(lambda: "目标关卡：自动" in read(DETAIL_BODY), "target detail resets to auto")
+    click(SORTIE_DIFF_HARD)
+    log_has("主线难度已选择“困难”（刷取角色碎片与突破材料等）。")
     click(SORTIE_MODE_SIDE)
     log_has("出击模式已选择“支线”。")
     assert "当前模式：支线" in read(DETAIL_BODY) and "果冻工坊" in read(DETAIL_BODY)
+    for i in SORTIE_DIFFS + SORTIE_TARGETS:
+        assert not visible(i), (i, "story controls hidden in side mode")
+    check_visible_layout("daily-sortie-side")
+    screenshot("ui-daily-sortie-side.png")
     click(SORTIE_MODE_CHALLENGE)
     log_has("出击模式已选择“挑战”。")
     assert "当前模式：挑战" in read(DETAIL_BODY) and "尚未接入" in read(DETAIL_BODY)
     assert not enabled(LOGIN), "challenge mode keeps run disabled"
     click(SORTIE_MODE_SIDE)
     assert enabled(LOGIN), "supported mode enables run for selected device"
-    check_visible_layout("daily-sortie-side")
-    screenshot("ui-daily-sortie-side.png")
     click(CHECK_SORTIE)
     assert send(CHECK_SORTIE, BM_GETCHECK) == 0
     log_has("已取消勾选“出击”；运行任务已禁用。")
     assert not enabled(LOGIN)
     click(SORTIE_MODE_ACTIVITY)
-    passed("sortie panel: four modes, descriptions, check toggle and supported-mode run enablement")
+    passed("sortie panel: four modes, story difficulty and target controls, descriptions, check toggle and supported-mode run enablement")
 
     # Restore the initial login focus before the remaining shared panel checks.
     for i in MARKET_OPTIONS:

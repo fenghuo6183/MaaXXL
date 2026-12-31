@@ -6,6 +6,7 @@ pub mod market;
 pub mod ports;
 pub mod sortie;
 pub mod story;
+mod story_ocr;
 
 #[cfg(test)]
 mod tests;

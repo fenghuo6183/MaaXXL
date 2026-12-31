@@ -1,9 +1,10 @@
-//! 主线（困难模式）与支线（升级材料）出击流程。
+﻿//! 主线（普通/困难模式，可指定章节关卡）与支线（升级材料）出击流程。
 //!
-//! 主线：大厅 → 出击 → STORY → 切换到困难模式 → 逐章寻找已解锁的困难三星关卡
-//! （找不到时按 Android 返回键回章节列表换下一章）→ 核对准备页与速通弹窗的困难
-//! 费用标识 → 速通一次 → 回大厅并把体力补满。困难关卡每场消耗 20 体力与 1 次
-//! 本关机会，奖励包含角色碎片与突破材料等。
+//! 主线：大厅 → 出击 → STORY → 选择普通（刷升级材料，每场 10 体力）或困难
+//! （刷角色碎片与突破材料等，每场 20 体力与 1 次本关机会）→ 未指定关卡时逐章
+//! 寻找已解锁的三星关卡（找不到时按 Android 返回键回章节列表换下一章）；指定了
+//! 章节/关卡时用 720 基准 OCR 识别列表编号并滑动定位，核对目标行的完整三星卡片
+//! 后点击 → 核对准备页与速通弹窗费用标识 → 速通一次 → 回大厅并把体力补满。
 //!
 //! 支线：大厅 → 出击 → 挑战 → 观光工坊 → 果冻工坊 LV1 → 准备页。若准备页速通
 //! 按钮可用则走速通；否则点击出击并开启自动战斗，结算后返回大厅（成功则补满
@@ -11,7 +12,9 @@
 //! 直接报错，不盲点消耗按钮。
 use crate::adb::{decode, Adb, Device, Frame, Transport};
 use crate::login::match_rms;
-use crate::sortie::{self, SortieMethod, SortieOutcome};
+use crate::sortie::{self, SortieMethod, SortieOutcome, StoryDifficulty, StoryTarget};
+use crate::story_ocr::{self, OcrLabel};
+use std::collections::HashSet;
 use std::sync::OnceLock;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -56,6 +59,7 @@ const HARD_BALANCE_MAX_RMS: f64 = 36.0;
 const HARD_UNIT_MAX_RMS: f64 = 42.0;
 const HARD_TOKEN_MAX_RMS: f64 = 40.0;
 const HARD_TOKEN_AFTER_MAX_RMS: f64 = 40.0;
+const NORMAL_FEE_MAX_NCC: f64 = 0.97;
 const BATTLE_WAVE_MAX_RMS: f64 = 30.0;
 const BATTLE_AUTO_OFF_MAX_RMS: f64 = 25.0;
 const RESULT_FAIL_MAX_RMS: f64 = 30.0;
@@ -65,9 +69,14 @@ const LOBBY_SORTIE_POINT: (u32, u32) = (540, 1720);
 const STORY_ENTRY_POINT: (u32, u32) = (540, 600);
 const CHALLENGE_ENTRY_POINT: (u32, u32) = (820, 1190);
 const HARD_SWITCH_POINT: (u32, u32) = (628, 1818);
+const NORMAL_SWITCH_POINT: (u32, u32) = (463, 1817);
 const STORY_CHAPTER_DX: i64 = 183;
 const STORY_CHAPTER_DY: i64 = -182;
 const HARD_ROW_TAP_OFFSET: (u32, u32) = (259, 104);
+const SWIPE_HIGHER_FROM: (u32, u32) = (553, 817);
+const SWIPE_HIGHER_TO: (u32, u32) = (553, 1396);
+const SWIPE_MS: u32 = 660;
+const TARGET_SCROLL_MAX: usize = 12;
 const SWEEP_POINT: (u32, u32) = (410, 1818);
 const SWEEP_CONFIRM_POINT: (u32, u32) = (690, 1198);
 const SWEEP_DONE_POINT: (u32, u32) = (540, 1457);
@@ -84,6 +93,19 @@ const AUTO_ON_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_CHAPTER_ATTEMPTS: usize = 3;
 
 #[cfg(test)]
+const RENDER_WAIT: Duration = Duration::from_millis(50);
+#[cfg(not(test))]
+const RENDER_WAIT: Duration = Duration::from_secs(6);
+#[cfg(test)]
+const SWIPE_SETTLE_WAIT: Duration = Duration::from_millis(20);
+#[cfg(not(test))]
+const SWIPE_SETTLE_WAIT: Duration = Duration::from_millis(500);
+#[cfg(test)]
+const STABLE_WAIT: Duration = Duration::from_secs(2);
+#[cfg(not(test))]
+const STABLE_WAIT: Duration = Duration::from_secs(8);
+
+#[cfg(test)]
 const HARD_ROW_SCAN_WAIT: Duration = Duration::from_millis(300);
 #[cfg(not(test))]
 const HARD_ROW_SCAN_WAIT: Duration = Duration::from_secs(6);
@@ -97,6 +119,10 @@ struct Templates {
     normal_switch: Frame,
     chapter_star: Frame,
     story_hard_row: Frame,
+    story_normal_row: Frame,
+    story_target_row: Frame,
+    event_ten: Frame,
+    event_ten_red: Frame,
     story_hard_balance: Frame,
     story_hard_unit: Frame,
     story_hard_token: Frame,
@@ -152,6 +178,22 @@ fn templates() -> Result<&'static Templates, String> {
                 story_hard_row: load(
                     include_bytes!("../assets/story/story_hard_row.png"),
                     "困难关卡行",
+                )?,
+                story_normal_row: load(
+                    include_bytes!("../assets/story/story_normal_row.png"),
+                    "普通关卡行",
+                )?,
+                story_target_row: load(
+                    include_bytes!("../assets/story/story_target_row.png"),
+                    "目标关卡行",
+                )?,
+                event_ten: load(
+                    include_bytes!("../assets/story/target/event_ten.png"),
+                    "普通关卡体力消耗",
+                )?,
+                event_ten_red: load(
+                    include_bytes!("../assets/story/target/event_ten_red.png"),
+                    "普通关卡体力不足标识",
                 )?,
                 story_hard_balance: load(
                     include_bytes!("../assets/story/story_hard_balance.png"),
@@ -528,9 +570,19 @@ fn find_chapter_stars(tpl: &Templates, image: &Frame) -> Vec<(u32, u32)> {
     kept.into_iter().map(|(x, y, _)| (x, y)).collect()
 }
 
-/// 寻找当前困难章节页里已解锁的困难关卡行（绿幕遮罩模板），返回匹配左上角。
+/// 寻找当前章节页里已解锁的困难关卡行（绿幕遮罩模板），返回匹配左上角。
+#[cfg(test)]
 fn find_hard_row(tpl: &Templates, image: &Frame) -> Option<(u32, u32)> {
-    let template = &tpl.story_hard_row;
+    find_story_row(tpl, image, true)
+}
+
+/// 寻找当前章节页里已解锁的三星战斗关卡行（普通或困难），返回匹配左上角。
+fn find_story_row(tpl: &Templates, image: &Frame, hard: bool) -> Option<(u32, u32)> {
+    let template = if hard {
+        &tpl.story_hard_row
+    } else {
+        &tpl.story_normal_row
+    };
     let [rx, ry, rw, rh] = HARD_ROW_ROI;
     if rw < template.width || rh < template.height {
         return None;
@@ -604,16 +656,42 @@ fn wait_stage<T: Transport, F: Fn(&Frame) -> bool>(
     }
 }
 
-fn ensure_hard_mode<T: Transport>(
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OcrPage {
+    Chapter,
+    Stage,
+}
+
+fn mode_matches(tpl: &Templates, frame: &Frame, difficulty: StoryDifficulty) -> bool {
+    match difficulty {
+        StoryDifficulty::Normal => is_normal_mode(tpl, frame),
+        StoryDifficulty::Hard => is_hard_mode(tpl, frame),
+    }
+}
+
+fn page_matches(
+    tpl: &Templates,
+    frame: &Frame,
+    page: OcrPage,
+    difficulty: StoryDifficulty,
+) -> bool {
+    match page {
+        OcrPage::Chapter => is_story_list(tpl, frame) && mode_matches(tpl, frame, difficulty),
+        OcrPage::Stage => is_chapter_page(tpl, frame) && mode_matches(tpl, frame, difficulty),
+    }
+}
+
+fn ensure_story_mode<T: Transport>(
     adb: &Adb<T>,
     device: &Device,
     deadline: Instant,
     tpl: &Templates,
+    difficulty: StoryDifficulty,
 ) -> Result<Frame, String> {
     let frame = sortie::wait_for(adb, device, deadline, "主线章节列表", |f| {
         is_story_list(tpl, f)
     })?;
-    if is_hard_mode(tpl, &frame) {
+    if mode_matches(tpl, &frame, difficulty) {
         return Ok(frame);
     }
     if is_normal_mode(tpl, &frame) {
@@ -626,10 +704,388 @@ fn ensure_hard_mode<T: Transport>(
             |f| is_story_list(tpl, f) && is_hard_mode(tpl, f),
         );
     }
+    if is_hard_mode(tpl, &frame) {
+        sortie::tap_canvas(adb, device, &frame, NORMAL_SWITCH_POINT)?;
+        return sortie::wait_for(
+            adb,
+            device,
+            deadline,
+            "普通模式主线章节列表",
+            |f| is_story_list(tpl, f) && is_normal_mode(tpl, f),
+        );
+    }
     Err(
         "主线章节列表未识别到底部难度开关（“普通/困难”）。请确认界面与素材库模板一致后重试。"
             .into(),
     )
+}
+
+/// 普通主线准备页 10 体力消耗标识（公开素材库 event_ten / event_ten_red，720 基准 ROI）。
+fn normal_prepare_fees(tpl: &Templates, frame: &Frame) -> bool {
+    let frame720 = story_ocr::downscale_720(frame);
+    story_ocr::ncc_matches(
+        &frame720,
+        &tpl.event_ten,
+        [459, 1192, 87, 41],
+        NORMAL_FEE_MAX_NCC,
+    ) || story_ocr::ncc_matches(
+        &frame720,
+        &tpl.event_ten_red,
+        [459, 1192, 87, 41],
+        NORMAL_FEE_MAX_NCC,
+    )
+}
+
+fn page_labels(tpl: &Templates, frame: &Frame, page: OcrPage) -> Vec<OcrLabel> {
+    let frame720 = story_ocr::downscale_720(frame);
+    match page {
+        OcrPage::Chapter => {
+            let stars: Vec<(u32, u32)> = find_chapter_stars(tpl, frame)
+                .into_iter()
+                .map(|(x, y)| (((x * 2 + 1) / 3), ((y * 2 + 1) / 3)))
+                .collect();
+            story_ocr::chapters(&frame720, &stars)
+        }
+        OcrPage::Stage => story_ocr::stages(&frame720),
+    }
+}
+
+fn validate_labels(
+    labels: &[OcrLabel],
+    page: OcrPage,
+    target: StoryTarget,
+) -> Result<Vec<u32>, String> {
+    let numbers: Vec<u32> = match page {
+        OcrPage::Chapter => labels.iter().map(|l| l.chapter).collect(),
+        OcrPage::Stage => {
+            if let Some(l) = labels.iter().find(|l| l.chapter != target.chapter as u32) {
+                return Err(format!(
+                    "当前主线关卡列表与指定章节 {} 不一致（识别到 {}）。已停止，未点击任何关卡。",
+                    target.chapter, l.chapter
+                ));
+            }
+            labels.iter().map(|l| l.stage).collect()
+        }
+    };
+    let name = match page {
+        OcrPage::Chapter => "章节",
+        OcrPage::Stage => "关卡",
+    };
+    for pair in numbers.windows(2) {
+        if pair[0] <= pair[1] {
+            return Err(format!(
+                "主线{}列表编号冲突（{} 后出现 {}）。已停止，未点击任何{}。",
+                name, pair[0], pair[1], name
+            ));
+        }
+    }
+    Ok(numbers)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn wait_until_labels<T: Transport>(
+    adb: &Adb<T>,
+    device: &Device,
+    deadline: Instant,
+    tpl: &Templates,
+    mut frame: Frame,
+    page: OcrPage,
+    difficulty: StoryDifficulty,
+    missing_msg: &str,
+) -> Result<(Frame, Vec<OcrLabel>), String> {
+    let page_name = match page {
+        OcrPage::Chapter => "主线章节列表",
+        OcrPage::Stage => "主线章节页",
+    };
+    let until = (Instant::now() + RENDER_WAIT).min(deadline);
+    loop {
+        if !page_matches(tpl, &frame, page, difficulty) {
+            return Err(format!(
+                "{}页面已离开。已停止，未点击任何{}。",
+                page_name,
+                if page == OcrPage::Chapter {
+                    "章节"
+                } else {
+                    "关卡"
+                }
+            ));
+        }
+        let labels = page_labels(tpl, &frame, page);
+        if !labels.is_empty() {
+            return Ok((frame, labels));
+        }
+        let now = Instant::now();
+        if now >= until {
+            return Err(missing_msg.into());
+        }
+        thread::sleep(POLL.min(until.saturating_duration_since(now)));
+        frame = adb.screenshot(device)?;
+    }
+}
+
+fn wait_stable_labels<T: Transport>(
+    adb: &Adb<T>,
+    device: &Device,
+    deadline: Instant,
+    tpl: &Templates,
+    frame: Frame,
+    page: OcrPage,
+    difficulty: StoryDifficulty,
+) -> Result<(Frame, Vec<OcrLabel>), String> {
+    let settle = SWIPE_SETTLE_WAIT.min(deadline.saturating_duration_since(Instant::now()));
+    if !settle.is_zero() {
+        thread::sleep(settle);
+    }
+    let until = (Instant::now() + STABLE_WAIT).min(deadline);
+    let mut prev: Option<Vec<OcrLabel>> = None;
+    let mut frame = frame;
+    let name = match page {
+        OcrPage::Chapter => "章节",
+        OcrPage::Stage => "关卡",
+    };
+    loop {
+        let labels = if page_matches(tpl, &frame, page, difficulty) {
+            page_labels(tpl, &frame, page)
+        } else {
+            Vec::new()
+        };
+        if !labels.is_empty() {
+            if let Some(previous) = &prev {
+                if story_ocr::same_page(previous, &labels) {
+                    return Ok((frame, labels));
+                }
+            }
+            prev = Some(labels);
+        } else {
+            prev = None;
+        }
+        let now = Instant::now();
+        if now >= until {
+            return Err(format!(
+                "滑动后主线{}页面未稳定（编号识别结果持续变化或消失）。已停止，未点击任何{}。",
+                name, name
+            ));
+        }
+        thread::sleep(POLL.min(until.saturating_duration_since(now)));
+        frame = adb.screenshot(device)?;
+    }
+}
+
+/// 在 720 基准将目标关卡编号与 1080 截图中的完整三星卡行对应起来，返回卡片中心点击点。
+///
+/// 对应公开素材库 story.py 的 row_for_label：模板为 story_hard_row（困难）或
+/// story_target_row（普通），绿幕像素不参与比较。
+fn row_for_label(
+    tpl: &Templates,
+    image: &Frame,
+    label: &OcrLabel,
+    hard: bool,
+) -> Option<(u32, u32)> {
+    let template = if hard {
+        &tpl.story_hard_row
+    } else {
+        &tpl.story_target_row
+    };
+    let top720 = label.y as i64 - 78;
+    if top720 < 130 || top720 + 157 > 1090 {
+        return None;
+    }
+    let top1080 = ((top720 * 3 + 1) / 2) as u32;
+    let x_min = 141_u32;
+    let x_max = 433_u32;
+    let y_max = top1080 + 27;
+    let mut coarse = (f64::INFINITY, 0_u32, 0_u32);
+    let mut y = top1080;
+    while y <= y_max {
+        let mut x = x_min;
+        while x <= x_max {
+            let s = sample_rms(image, template, x, y, 2, true);
+            if s < coarse.0 {
+                coarse = (s, x, y);
+            }
+            x += 2;
+        }
+        y += 2;
+    }
+    let mut best = (f64::INFINITY, 0_u32, 0_u32);
+    for yy in coarse.2.saturating_sub(2)..=(coarse.2 + 2).min(y_max) {
+        for xx in coarse.1.saturating_sub(2).max(x_min)..=(coarse.1 + 2).min(x_max) {
+            let s = sample_rms(image, template, xx, yy, 1, true);
+            if s < best.0 {
+                best = (s, xx, yy);
+            }
+        }
+    }
+    if best.0 > HARD_ROW_FINE_MAX_RMS {
+        return None;
+    }
+    let bx = best.1 as f64;
+    let by = best.2 as f64;
+    let lx = label.x as f64 * 1.5;
+    let ly = label.y as f64 * 1.5;
+    if lx < bx + 178.5 - 2.0
+        || lx > bx + 498.0 + 2.0
+        || ly < by + 67.5 - 2.0
+        || ly > by + 127.5 + 2.0
+    {
+        return None;
+    }
+    Some((
+        best.1 + HARD_ROW_TAP_OFFSET.0,
+        best.2 + HARD_ROW_TAP_OFFSET.1,
+    ))
+}
+
+fn swipe_page<T: Transport>(adb: &Adb<T>, device: &Device, higher: bool) -> Result<(), String> {
+    let (from, to) = if higher {
+        (SWIPE_HIGHER_FROM, SWIPE_HIGHER_TO)
+    } else {
+        (SWIPE_HIGHER_TO, SWIPE_HIGHER_FROM)
+    };
+    adb.swipe(device, from.0, from.1, to.0, to.1, SWIPE_MS)
+}
+
+fn open_target_chapter<T: Transport>(
+    adb: &Adb<T>,
+    device: &Device,
+    deadline: Instant,
+    tpl: &Templates,
+    difficulty: StoryDifficulty,
+    target_chapter: u16,
+    mut frame: Frame,
+) -> Result<Frame, String> {
+    let target = StoryTarget {
+        chapter: target_chapter,
+        stage: 1,
+    };
+    let missing = format!(
+        "主线章节列表中未找到目标章节 {}（可能未解锁或已滑到边界）。已停止，未点击任何章节。",
+        target_chapter
+    );
+    let empty_msg = "主线章节列表中未识别到章节编号（可能不在 STORY 主线章节列表，或章节卡片编号被裁切、未解锁）。已停止，未点击任何章节。";
+    let mut seen: HashSet<Vec<(u32, u32)>> = HashSet::new();
+    for _round in 0..=TARGET_SCROLL_MAX {
+        let (next_frame, labels) = wait_until_labels(
+            adb,
+            device,
+            deadline,
+            tpl,
+            frame,
+            OcrPage::Chapter,
+            difficulty,
+            empty_msg,
+        )?;
+        frame = next_frame;
+        let numbers = validate_labels(&labels, OcrPage::Chapter, target)?;
+        if let Some(idx) = numbers.iter().position(|n| *n == target_chapter as u32) {
+            let l = &labels[idx];
+            let tap_x = (((l.x as f64 * 1.5).round() as i64) + STORY_CHAPTER_DX)
+                .clamp(0, CANVAS.0 as i64 - 1) as u32;
+            let tap_y = (((l.y as f64 * 1.5).round() as i64) + STORY_CHAPTER_DY)
+                .clamp(0, CANVAS.1 as i64 - 1) as u32;
+            sortie::tap_canvas(adb, device, &frame, (tap_x, tap_y))?;
+            return sortie::wait_for(adb, device, deadline, "目标主线章节页", |f| {
+                is_chapter_page(tpl, f) && mode_matches(tpl, f, difficulty)
+            });
+        }
+        let key: Vec<(u32, u32)> = labels.iter().map(|l| (l.chapter, l.y / 12)).collect();
+        let first = numbers[0];
+        let last = *numbers.last().unwrap();
+        let target_num = target_chapter as u32;
+        if seen.contains(&key) || (target_num < first && target_num > last) {
+            return Err(missing);
+        }
+        seen.insert(key);
+        let higher = target_num > first;
+        swipe_page(adb, device, higher)?;
+        let (next_frame, _) = wait_stable_labels(
+            adb,
+            device,
+            deadline,
+            tpl,
+            frame,
+            OcrPage::Chapter,
+            difficulty,
+        )?;
+        frame = next_frame;
+    }
+    Err(format!(
+        "已滑动 {} 次仍未找到目标章节 {}（可能未解锁或已滑到边界）。已停止，未点击任何章节。",
+        TARGET_SCROLL_MAX, target_chapter
+    ))
+}
+
+fn open_target_stage<T: Transport>(
+    adb: &Adb<T>,
+    device: &Device,
+    deadline: Instant,
+    tpl: &Templates,
+    difficulty: StoryDifficulty,
+    target: StoryTarget,
+    mut frame: Frame,
+) -> Result<(Frame, (u32, u32)), String> {
+    let missing = format!(
+        "主线第 {} 章关卡列表中未找到目标关卡 {}（可能未解锁、被隐藏或已滑到边界）。已停止，未点击任何关卡。",
+        target.chapter,
+        target.label()
+    );
+    let empty_msg = "主线章节页未识别到关卡编号（可能章节页未加载完成，或关卡列表被裁切、未解锁）。已停止，未点击任何关卡。";
+    let row_missing = format!(
+        "已识别到目标关卡 {}，但未找到对应的完整三星战斗卡（可能未解锁、被裁切、少星或为剧情书本卡）。已停止，未点击任何关卡。",
+        target.label()
+    );
+    let hard = difficulty == StoryDifficulty::Hard;
+    let mut seen: HashSet<Vec<(u32, u32)>> = HashSet::new();
+    for _round in 0..=TARGET_SCROLL_MAX {
+        let (next_frame, labels) = wait_until_labels(
+            adb,
+            device,
+            deadline,
+            tpl,
+            frame,
+            OcrPage::Stage,
+            difficulty,
+            empty_msg,
+        )?;
+        frame = next_frame;
+        let numbers = validate_labels(&labels, OcrPage::Stage, target)?;
+        let target_num = target.stage as u32;
+        let found = numbers.iter().position(|n| *n == target_num);
+        let higher;
+        if let Some(idx) = found {
+            let l = &labels[idx];
+            if (208..=1011).contains(&l.y) {
+                let point = row_for_label(tpl, &frame, l, hard).ok_or(row_missing)?;
+                return Ok((frame, point));
+            }
+            higher = l.y < 208;
+        } else {
+            let first = numbers[0];
+            let last = *numbers.last().unwrap();
+            let key: Vec<(u32, u32)> = labels.iter().map(|l| (l.stage, l.y / 12)).collect();
+            if seen.contains(&key) || (target_num < first && target_num > last) {
+                return Err(missing);
+            }
+            seen.insert(key);
+            higher = target_num > first;
+        }
+        swipe_page(adb, device, higher)?;
+        let (next_frame, _) = wait_stable_labels(
+            adb,
+            device,
+            deadline,
+            tpl,
+            frame,
+            OcrPage::Stage,
+            difficulty,
+        )?;
+        frame = next_frame;
+    }
+    Err(format!(
+        "已滑动 {} 次仍未找到目标关卡 {}（可能未解锁或被隐藏）。已停止，未点击任何关卡。",
+        TARGET_SCROLL_MAX,
+        target.label()
+    ))
 }
 
 fn sweep_and_return_to_lobby<T: Transport>(
@@ -669,7 +1125,12 @@ pub fn sortie_story<T: Transport>(
     adb: &Adb<T>,
     device: &Device,
     started: Instant,
+    difficulty: StoryDifficulty,
+    target: Option<StoryTarget>,
 ) -> Result<SortieOutcome, String> {
+    if let Some(target) = target {
+        target.validate()?;
+    }
     let tpl = templates()?;
     let deadline = started + Duration::from_secs(FLOW_DEADLINE_SECS);
     let lobby = sortie::wait_for(
@@ -688,72 +1149,98 @@ pub fn sortie_story<T: Transport>(
         |f| is_story_entry(tpl, f),
     )?;
     sortie::tap_canvas(adb, device, &menu, STORY_ENTRY_POINT)?;
-    let mut list = ensure_hard_mode(adb, device, deadline, tpl)?;
+    let list = ensure_story_mode(adb, device, deadline, tpl, difficulty)?;
+    let hard = difficulty == StoryDifficulty::Hard;
 
-    let mut unlocked: Option<(Frame, u32, u32)> = None;
-    for attempt in 0..MAX_CHAPTER_ATTEMPTS {
-        let stars = find_chapter_stars(tpl, &list);
-        if stars.is_empty() {
-            return Err("主线章节列表中未识别到章节星标，未点击任何章节。请确认已停留在 STORY 主线章节列表后重试。".into());
-        }
-        if attempt >= stars.len() {
-            break;
-        }
-        let (sx, sy) = stars[attempt];
-        let tap_x = (sx as i64 + STORY_CHAPTER_DX).clamp(0, CANVAS.0 as i64 - 1) as u32;
-        let tap_y = (sy as i64 + STORY_CHAPTER_DY).clamp(0, CANVAS.1 as i64 - 1) as u32;
-        sortie::tap_canvas(adb, device, &list, (tap_x, tap_y))?;
-        let chapter = sortie::wait_for(adb, device, deadline, "困难模式章节页", |f| {
-            is_chapter_page(tpl, f) && is_hard_mode(tpl, f)
-        })?;
-        // 等章节内容渲染；没有已解锁困难行则返回章节列表试下一章。
-        let scan_end = (Instant::now() + HARD_ROW_SCAN_WAIT).min(deadline);
-        let mut found = find_hard_row(tpl, &chapter);
-        let mut last_frame = chapter;
-        while found.is_none() && Instant::now() < scan_end {
-            let remaining = scan_end.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
+    let (chapter_frame, tap_point) = if let Some(target) = target {
+        let chapter =
+            open_target_chapter(adb, device, deadline, tpl, difficulty, target.chapter, list)?;
+        open_target_stage(adb, device, deadline, tpl, difficulty, target, chapter)?
+    } else {
+        let mut unlocked: Option<(Frame, u32, u32)> = None;
+        let mut visible = list;
+        for attempt in 0..MAX_CHAPTER_ATTEMPTS {
+            let stars = find_chapter_stars(tpl, &visible);
+            if stars.is_empty() {
+                return Err("主线章节列表中未识别到章节星标，未点击任何章节。请确认已停留在 STORY 主线章节列表后重试。".into());
+            }
+            if attempt >= stars.len() {
                 break;
             }
-            thread::sleep(POLL.min(remaining));
-            last_frame = adb.screenshot(device)?;
-            found = find_hard_row(tpl, &last_frame);
-        }
-        if let Some((rx, ry)) = found {
-            unlocked = Some((last_frame, rx, ry));
-            break;
-        }
-        if attempt + 1 < MAX_CHAPTER_ATTEMPTS {
-            adb.back(device)?;
-            list = sortie::wait_for(
+            let (sx, sy) = stars[attempt];
+            let tap_x = (sx as i64 + STORY_CHAPTER_DX).clamp(0, CANVAS.0 as i64 - 1) as u32;
+            let tap_y = (sy as i64 + STORY_CHAPTER_DY).clamp(0, CANVAS.1 as i64 - 1) as u32;
+            sortie::tap_canvas(adb, device, &visible, (tap_x, tap_y))?;
+            let chapter = sortie::wait_for(
                 adb,
                 device,
                 deadline,
-                "返回后的困难模式主线章节列表",
-                |f| is_story_list(tpl, f) && is_hard_mode(tpl, f),
+                match difficulty {
+                    StoryDifficulty::Normal => "普通模式章节页",
+                    StoryDifficulty::Hard => "困难模式章节页",
+                },
+                |f| is_chapter_page(tpl, f) && mode_matches(tpl, f, difficulty),
             )?;
+            // 等章节内容渲染；没有已解锁战斗行则返回章节列表试下一章。
+            let scan_end = (Instant::now() + HARD_ROW_SCAN_WAIT).min(deadline);
+            let mut found = find_story_row(tpl, &chapter, hard);
+            let mut last_frame = chapter;
+            while found.is_none() && Instant::now() < scan_end {
+                let remaining = scan_end.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    break;
+                }
+                thread::sleep(POLL.min(remaining));
+                last_frame = adb.screenshot(device)?;
+                found = find_story_row(tpl, &last_frame, hard);
+            }
+            if let Some((rx, ry)) = found {
+                unlocked = Some((last_frame, rx, ry));
+                break;
+            }
+            if attempt + 1 < MAX_CHAPTER_ATTEMPTS {
+                adb.back(device)?;
+                visible = sortie::wait_for(
+                    adb,
+                    device,
+                    deadline,
+                    "返回后的主线章节列表",
+                    |f| is_story_list(tpl, f) && mode_matches(tpl, f, difficulty),
+                )?;
+            }
         }
-    }
-    let Some((chapter_frame, rx, ry)) = unlocked else {
-        return Err("未能在当前可见的主线章节中找到已解锁的困难关卡（困难关卡通常需要先三星通关对应普通关卡）。已停止，未点击任何关卡、未进行任何消耗。请先在游戏内解锁困难关卡后重试。".into());
+        let Some((frame, rx, ry)) = unlocked else {
+            return Err(match difficulty {
+                StoryDifficulty::Normal => "未能在当前可见的主线章节中找到已解锁的普通三星战斗关卡（请先通关对应剧情并解锁带三星星级的战斗关卡）。已停止，未点击任何关卡、未进行任何消耗。请先在游戏内解锁后重试。".into(),
+                StoryDifficulty::Hard => "未能在当前可见的主线章节中找到已解锁的困难关卡（困难关卡通常需要先三星通关对应普通关卡）。已停止，未点击任何关卡、未进行任何消耗。请先在游戏内解锁困难关卡后重试。".into(),
+            });
+        };
+        (
+            frame,
+            (rx + HARD_ROW_TAP_OFFSET.0, ry + HARD_ROW_TAP_OFFSET.1),
+        )
     };
-    sortie::tap_canvas(
-        adb,
-        device,
-        &chapter_frame,
-        (rx + HARD_ROW_TAP_OFFSET.0, ry + HARD_ROW_TAP_OFFSET.1),
-    )?;
+    sortie::tap_canvas(adb, device, &chapter_frame, tap_point)?;
     let prepare = sortie::wait_for(
         adb,
         device,
         deadline,
-        "困难关卡准备页（“速通”按钮所在画面）",
+        "主线关卡准备页（“速通”按钮所在画面）",
         sortie::is_prepare_sweep_frame,
     )?;
-    if !hard_prepare_fees(tpl, &prepare) {
-        return Err("困难关卡准备页未识别到困难模式费用标识（困难体力/次数等），可能当前不是困难模式、资源不足，或素材库模板与当前版本不一致；已停止，未点击任何消耗按钮。".into());
+    match difficulty {
+        StoryDifficulty::Hard => {
+            if !hard_prepare_fees(tpl, &prepare) {
+                return Err("困难关卡准备页未识别到困难模式费用标识（困难体力/次数等），可能当前不是困难模式、资源不足，或素材库模板与当前版本不一致；已停止，未点击任何消耗按钮。".into());
+            }
+        }
+        StoryDifficulty::Normal => {
+            if !normal_prepare_fees(tpl, &prepare) {
+                return Err("普通关卡准备页未识别到 10 体力消耗标识（普通关卡费用图标），可能当前不是普通模式、资源不足，或素材库模板与当前版本不一致；已停止，未点击任何消耗按钮。".into());
+            }
+        }
     }
-    let lobby_after = sweep_and_return_to_lobby(adb, device, deadline, tpl, &prepare, true)?;
+    let lobby_after = sweep_and_return_to_lobby(adb, device, deadline, tpl, &prepare, hard)?;
     let refill = sortie::refill_energy(adb, device, deadline, &lobby_after)?;
     Ok(SortieOutcome {
         frame: refill.frame,
@@ -763,6 +1250,8 @@ pub fn sortie_story<T: Transport>(
         refills: refill.refills,
         item_refills: refill.item_refills,
         gem_refills: refill.gem_refills,
+        story_difficulty: Some(difficulty),
+        story_target: target,
     })
 }
 
@@ -829,6 +1318,8 @@ pub fn sortie_side<T: Transport>(
             refills: refill.refills,
             item_refills: refill.item_refills,
             gem_refills: refill.gem_refills,
+            story_difficulty: None,
+            story_target: None,
         });
     }
 
@@ -896,6 +1387,8 @@ pub fn sortie_side<T: Transport>(
         refills: refill.refills,
         item_refills: refill.item_refills,
         gem_refills: refill.gem_refills,
+        story_difficulty: None,
+        story_target: None,
     })
 }
 
@@ -966,6 +1459,198 @@ mod tests {
         }
     }
 
+    const TARGET_ROW_X: u32 = 210;
+    const TARGET_ROW_Y: u32 = 690;
+    const TARGET_CHAPTER_TAP: (u32, u32) = (539, 934);
+    const TARGET_ROW_TAP: (u32, u32) = (
+        TARGET_ROW_X + HARD_ROW_TAP_OFFSET.0,
+        TARGET_ROW_Y + HARD_ROW_TAP_OFFSET.1,
+    );
+
+    fn raw_png(bytes: &[u8]) -> Frame {
+        decode(bytes).unwrap()
+    }
+
+    fn raw_chapter_digit(n: u32) -> Frame {
+        raw_png(match n {
+            0 => include_bytes!("../assets/story/target/raw/chapter_0.png"),
+            1 => include_bytes!("../assets/story/target/raw/chapter_1.png"),
+            2 => include_bytes!("../assets/story/target/raw/chapter_2.png"),
+            _ => panic!("chapter digit not bundled in test"),
+        })
+    }
+
+    fn raw_stage_digit(n: u32) -> Frame {
+        raw_png(match n {
+            1 => include_bytes!("../assets/story/target/raw/stage_1.png"),
+            2 => include_bytes!("../assets/story/target/raw/stage_2.png"),
+            3 => include_bytes!("../assets/story/target/raw/stage_3.png"),
+            4 => include_bytes!("../assets/story/target/raw/stage_4.png"),
+            5 => include_bytes!("../assets/story/target/raw/stage_5.png"),
+            6 => include_bytes!("../assets/story/target/raw/stage_6.png"),
+            _ => panic!("stage digit not bundled in test"),
+        })
+    }
+
+    fn stamp_digit_720(canvas: &mut Frame, raw: &Frame, x: u32, y: u32) {
+        for sy in 0..raw.height {
+            for sx in 0..raw.width {
+                let si = ((sy * raw.width + sx) * 4) as usize;
+                if raw.bgra[si] > 127 {
+                    let di = (((y + sy) * canvas.width + x + sx) * 4) as usize;
+                    canvas.bgra[di..di + 4].copy_from_slice(&[250, 245, 240, 255]);
+                }
+            }
+        }
+    }
+
+    fn stamp_chapter_number_720(canvas: &mut Frame, chapter: u32, x: u32, y: u32) {
+        let tens = raw_chapter_digit(chapter / 10);
+        let ones = raw_chapter_digit(chapter % 10);
+        let w = tens.width;
+        stamp_digit_720(canvas, &tens, x, y);
+        stamp_digit_720(canvas, &ones, x + w + 2, y);
+    }
+
+    fn fill_rect_720(canvas: &mut Frame, x: u32, y: u32, w: u32, h: u32) {
+        for yy in y..y + h {
+            for xx in x..x + w {
+                let i = ((yy * canvas.width + xx) * 4) as usize;
+                canvas.bgra[i..i + 4].copy_from_slice(&[250, 245, 240, 255]);
+            }
+        }
+    }
+
+    /// 把 720 基准合成帧按最近邻放大到 1080x1920（与真机 1.5 倍缩放一致）。
+    fn upscale_1_5(src: &Frame) -> Frame {
+        let mut dst = frame(src.width * 3 / 2, src.height * 3 / 2);
+        for y in 0..dst.height {
+            let sy = (y as u64 * 2 / 3) as u32;
+            for x in 0..dst.width {
+                let sx = (x as u64 * 2 / 3) as u32;
+                let si = ((sy * src.width + sx) * 4) as usize;
+                let di = ((y * dst.width + x) * 4) as usize;
+                dst.bgra[di..di + 4].copy_from_slice(&src.bgra[si..si + 4]);
+            }
+        }
+        dst
+    }
+
+    /// 将 720 基准帧上的 OCR 亮色数字像素叠回放大后的 1080 画面（模拟卡片背景上的数字）。
+    fn composite_ink(dst: &mut Frame, ink_source_1080: &Frame) {
+        let ink = [250_u8, 245, 240, 255];
+        for (d, s) in dst
+            .bgra
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(ink_source_1080.bgra.as_chunks::<4>().0.iter())
+        {
+            if s == &ink {
+                d.copy_from_slice(&ink);
+            }
+        }
+    }
+
+    fn synth_chapter_list_page(tpl: &Templates, chapters: &[u32]) -> Frame {
+        let mut base720 = opaque_frame(720, 1280);
+        for (i, chapter) in chapters.iter().enumerate() {
+            let star_y_1080 = if i == 0 { 1116 } else { 1501 };
+            let sy720 = (star_y_1080 * 2 + 1) / 3;
+            stamp_chapter_number_720(&mut base720, *chapter, 200, sy720 - 169);
+        }
+        let up = upscale_1_5(&base720);
+        let mut shot = up.clone();
+        paste(
+            &mut shot,
+            &tpl.story_header,
+            STORY_HEADER_AREA[0],
+            STORY_HEADER_AREA[1],
+        );
+        paste(
+            &mut shot,
+            &tpl.story_hard_switch,
+            STORY_HARD_SWITCH_AREA[0],
+            STORY_HARD_SWITCH_AREA[1],
+        );
+        for i in 0..chapters.len() {
+            let star_y_1080 = if i == 0 { 1116 } else { 1501 };
+            paste(&mut shot, &tpl.chapter_star, 355, star_y_1080);
+        }
+        composite_ink(&mut shot, &up);
+        shot
+    }
+
+    fn stamp_stage_label_720(
+        canvas: &mut Frame,
+        chapter: u32,
+        stage: u32,
+        hyphen_x: u32,
+        hyphen_y: u32,
+    ) {
+        let chapter_digits: Vec<Frame> = if chapter >= 10 {
+            vec![raw_stage_digit(chapter / 10), raw_stage_digit(chapter % 10)]
+        } else {
+            vec![raw_stage_digit(chapter)]
+        };
+        let right = raw_stage_digit(stage);
+        let y = hyphen_y - 12;
+        let mut cursor = hyphen_x - 3;
+        for d in chapter_digits.iter().rev() {
+            cursor -= d.width;
+            stamp_digit_720(canvas, d, cursor, y);
+            cursor -= 2;
+        }
+        fill_rect_720(canvas, hyphen_x, hyphen_y, 9, 3);
+        stamp_digit_720(canvas, &right, hyphen_x + 9 + 3, y);
+    }
+
+    fn synth_stage_page(
+        tpl: &Templates,
+        chapter: u32,
+        labels: &[(u32, u32)],
+        with_row: bool,
+    ) -> Frame {
+        let mut base720 = opaque_frame(720, 1280);
+        for (stage, hyphen_y) in labels {
+            stamp_stage_label_720(&mut base720, chapter, *stage, 340, *hyphen_y);
+        }
+        let up = upscale_1_5(&base720);
+        let mut shot = up.clone();
+        paste(
+            &mut shot,
+            &tpl.story_chapter_icon,
+            STORY_CHAPTER_ICON_AREA[0],
+            STORY_CHAPTER_ICON_AREA[1],
+        );
+        paste(
+            &mut shot,
+            &tpl.story_hard_switch,
+            STORY_HARD_SWITCH_AREA[0],
+            STORY_HARD_SWITCH_AREA[1],
+        );
+        if with_row {
+            paste(&mut shot, &tpl.story_target_row, TARGET_ROW_X, TARGET_ROW_Y);
+        }
+        composite_ink(&mut shot, &up);
+        shot
+    }
+
+    fn normal_prepare_shot(tpl: &Templates, with_home: bool) -> Frame {
+        let mut base720 = opaque_frame(720, 1280);
+        paste(&mut base720, &tpl.event_ten, 470, 1200);
+        let mut shot = upscale_1_5(&base720);
+        if with_home {
+            paste(
+                &mut shot,
+                &tpl.home_icon,
+                HOME_ICON_AREA[0],
+                HOME_ICON_AREA[1],
+            );
+        }
+        shot
+    }
+
     struct SortieTpl {
         lobby_avatar: Frame,
         prepare_sweep: Frame,
@@ -1021,6 +1706,12 @@ mod tests {
         StoryListHard,
         ChapterLocked,
         ChapterUnlocked,
+        ChapterNormalUnlocked,
+        NormalPrepare,
+        NormalPrepareNoFees,
+        NormalPrepareHome,
+        TargetChapterScroll,
+        TargetChapter,
         HardPrepare,
         HardPrepareNoFees,
         HardPrepareHome,
@@ -1047,7 +1738,13 @@ mod tests {
         battle_clear: bool,
         missing_fees: bool,
         missing_dialog_costs: bool,
+        normal_unlocked: bool,
+        normal_story: bool,
+        target_chapters: bool,
+        target_stage_scroll: bool,
+        target_stage_reveals: bool,
         taps: Vec<(u32, u32)>,
+        swipes: Vec<(u32, u32, u32, u32)>,
         backs: usize,
         unexpected: Vec<String>,
     }
@@ -1068,7 +1765,13 @@ mod tests {
                 battle_clear: true,
                 missing_fees: false,
                 missing_dialog_costs: false,
+                normal_unlocked: false,
+                normal_story: false,
+                target_chapters: false,
+                target_stage_scroll: false,
+                target_stage_reveals: false,
                 taps: Vec::new(),
+                swipes: Vec::new(),
                 backs: 0,
                 unexpected: Vec::new(),
             }))
@@ -1136,7 +1839,13 @@ mod tests {
                 Stage::StoryMenu => {
                     page(&[(&tpl.story_entry, (STORY_ENTRY_AREA[0], STORY_ENTRY_AREA[1]))])
                 }
-                Stage::StoryListNormal => story_list(false),
+                Stage::StoryListNormal => {
+                    if scene.target_chapters {
+                        synth_chapter_list_page(tpl, &[2, 1])
+                    } else {
+                        story_list(false)
+                    }
+                }
                 Stage::StoryListHard => story_list(true),
                 Stage::ChapterLocked => page(&[
                     (
@@ -1159,6 +1868,44 @@ mod tests {
                     ),
                     (&tpl.story_hard_row, (ROW_X, ROW_Y)),
                 ]),
+                Stage::ChapterNormalUnlocked => page(&[
+                    (
+                        &tpl.story_chapter_icon,
+                        (STORY_CHAPTER_ICON_AREA[0], STORY_CHAPTER_ICON_AREA[1]),
+                    ),
+                    (
+                        &tpl.story_hard_switch,
+                        (STORY_HARD_SWITCH_AREA[0], STORY_HARD_SWITCH_AREA[1]),
+                    ),
+                    (&tpl.story_normal_row, (ROW_X, ROW_Y)),
+                ]),
+                Stage::NormalPrepare => {
+                    let mut shot = normal_prepare_shot(tpl, false);
+                    paste(
+                        &mut shot,
+                        &st.prepare_sweep,
+                        SORTIE_PREPARE_SWEEP_AREA.0,
+                        SORTIE_PREPARE_SWEEP_AREA.1,
+                    );
+                    shot
+                }
+                Stage::NormalPrepareNoFees => {
+                    page(&[(&st.prepare_sweep, SORTIE_PREPARE_SWEEP_AREA)])
+                }
+                Stage::NormalPrepareHome => {
+                    let mut shot = normal_prepare_shot(tpl, true);
+                    paste(
+                        &mut shot,
+                        &st.prepare_sweep,
+                        SORTIE_PREPARE_SWEEP_AREA.0,
+                        SORTIE_PREPARE_SWEEP_AREA.1,
+                    );
+                    shot
+                }
+                Stage::TargetChapterScroll => {
+                    synth_stage_page(tpl, 2, &[(6, 620), (5, 740)], false)
+                }
+                Stage::TargetChapter => synth_stage_page(tpl, 2, &[(4, 520), (3, 640)], true),
                 Stage::HardPrepare => hard_prepare(true),
                 Stage::HardPrepareNoFees => hard_prepare(false),
                 Stage::HardPrepareHome => {
@@ -1268,6 +2015,34 @@ mod tests {
                 }
                 Stage::StoryMenu if hit(STORY_ENTRY_POINT) => Stage::StoryListNormal,
                 Stage::StoryListNormal if hit(HARD_SWITCH_POINT) => Stage::StoryListHard,
+                Stage::StoryListNormal if scene.target_chapters && hit(TARGET_CHAPTER_TAP) => {
+                    if scene.target_stage_scroll {
+                        Stage::TargetChapterScroll
+                    } else {
+                        Stage::TargetChapter
+                    }
+                }
+                Stage::StoryListNormal if hit(STAR_A_TAP) => {
+                    if scene.normal_unlocked {
+                        Stage::ChapterNormalUnlocked
+                    } else {
+                        Stage::ChapterLocked
+                    }
+                }
+                Stage::TargetChapter if hit(TARGET_ROW_TAP) => {
+                    if scene.missing_fees {
+                        Stage::NormalPrepareNoFees
+                    } else {
+                        Stage::NormalPrepare
+                    }
+                }
+                Stage::ChapterNormalUnlocked if hit(ROW_TAP) => {
+                    if scene.missing_fees {
+                        Stage::NormalPrepareNoFees
+                    } else {
+                        Stage::NormalPrepare
+                    }
+                }
                 Stage::StoryListHard if hit(STAR_A_TAP) => Stage::ChapterLocked,
                 Stage::StoryListHard if hit(STAR_B_TAP) => Stage::ChapterUnlocked,
                 Stage::ChapterUnlocked if hit(ROW_TAP) => {
@@ -1278,16 +2053,20 @@ mod tests {
                     }
                 }
                 Stage::HardPrepare if hit(SWEEP_POINT) => Stage::SweepDialog,
+                Stage::NormalPrepare if hit(SWEEP_POINT) => Stage::SweepDialog,
                 Stage::MaterialPrepareSweep if hit(SWEEP_POINT) => Stage::SweepDialog,
                 Stage::SweepDialog if hit(SWEEP_CONFIRM_POINT) => Stage::SweepResult,
                 Stage::SweepResult if hit(SWEEP_DONE_POINT) => {
                     if scene.side {
                         Stage::MaterialPrepareHome
+                    } else if scene.normal_story {
+                        Stage::NormalPrepareHome
                     } else {
                         Stage::HardPrepareHome
                     }
                 }
                 Stage::HardPrepareHome if hit(HOME_POINT) => Stage::StoryLobby,
+                Stage::NormalPrepareHome if hit(HOME_POINT) => Stage::StoryLobby,
                 Stage::MaterialPrepareHome if hit(HOME_POINT) => Stage::SideLobby,
                 Stage::ResultClear | Stage::ResultFail if hit(HOME_POINT) => {
                     if scene.side {
@@ -1347,6 +2126,27 @@ mod tests {
                 scene.unexpected.push(format!("back on {stage:?}"));
             }
         }
+
+        fn handle_swipe(&self, x1: u32, y1: u32, x2: u32, y2: u32) {
+            let mut scene = self.0.borrow_mut();
+            scene.swipes.push((x1, y1, x2, y2));
+            match scene.stage {
+                Stage::TargetChapterScroll
+                    if scene.target_stage_reveals
+                        && (x1, y1, x2, y2)
+                            == (
+                                SWIPE_HIGHER_TO.0,
+                                SWIPE_HIGHER_TO.1,
+                                SWIPE_HIGHER_FROM.0,
+                                SWIPE_HIGHER_FROM.1,
+                            ) =>
+                {
+                    scene.stage = Stage::TargetChapter;
+                }
+                Stage::TargetChapterScroll => {}
+                stage => scene.unexpected.push(format!("swipe on {stage:?}")),
+            }
+        }
     }
 
     impl Transport for Fake {
@@ -1373,6 +2173,16 @@ mod tests {
                 }
                 ["shell", "input", "keyevent", "4"] => {
                     self.handle_back();
+                    Ok(Vec::new())
+                }
+                ["shell", "input", "swipe", x1, y1, x2, y2, ms] => {
+                    let x1: u32 = x1.parse().map_err(|_| "bad swipe x1".to_owned())?;
+                    let y1: u32 = y1.parse().map_err(|_| "bad swipe y1".to_owned())?;
+                    let x2: u32 = x2.parse().map_err(|_| "bad swipe x2".to_owned())?;
+                    let y2: u32 = y2.parse().map_err(|_| "bad swipe y2".to_owned())?;
+                    let ms: u32 = ms.parse().map_err(|_| "bad swipe ms".to_owned())?;
+                    assert_eq!(ms, SWIPE_MS);
+                    self.handle_swipe(x1, y1, x2, y2);
                     Ok(Vec::new())
                 }
                 other => Err(format!("unexpected adb command: {}", other.join(" "))),
@@ -1567,7 +2377,8 @@ mod tests {
     #[test]
     fn story_hard_flow_switches_mode_skips_locked_chapter_sweeps_and_refills() {
         let adb = Adb(Fake::new(false, false));
-        let out = sortie_story(&adb, &device(), Instant::now()).unwrap();
+        let out =
+            sortie_story(&adb, &device(), Instant::now(), StoryDifficulty::Hard, None).unwrap();
         assert_eq!(out.mode, crate::sortie::SortieMode::Story);
         assert_eq!(out.method, SortieMethod::Sweep);
         assert_eq!(out.refills, 1);
@@ -1601,7 +2412,8 @@ mod tests {
     fn story_hard_flow_stops_before_sweep_when_prepare_fees_are_missing() {
         let adb = Adb(Fake::new(false, true));
         adb.0 .0.borrow_mut().missing_fees = true;
-        let err = sortie_story(&adb, &device(), Instant::now()).unwrap_err();
+        let err =
+            sortie_story(&adb, &device(), Instant::now(), StoryDifficulty::Hard, None).unwrap_err();
         assert!(err.contains("费用标识"), "{err}");
         let scene = adb.0 .0.borrow();
         assert!(scene.unexpected.is_empty(), "{:?}", scene.unexpected);
@@ -1614,7 +2426,8 @@ mod tests {
     fn story_hard_flow_stops_before_confirm_when_dialog_costs_are_missing() {
         let adb = Adb(Fake::new(false, true));
         adb.0 .0.borrow_mut().missing_dialog_costs = true;
-        let err = sortie_story(&adb, &device(), Instant::now()).unwrap_err();
+        let err =
+            sortie_story(&adb, &device(), Instant::now(), StoryDifficulty::Hard, None).unwrap_err();
         assert!(err.contains("消耗标识"), "{err}");
         let scene = adb.0 .0.borrow();
         assert!(scene.unexpected.is_empty(), "{:?}", scene.unexpected);
@@ -1705,5 +2518,249 @@ mod tests {
             ]
         );
         assert!(!scene.taps.contains(&MATERIAL_START_POINT));
+    }
+
+    #[test]
+    fn story_normal_flow_finds_normal_star_row_sweeps_and_refills() {
+        let adb = Adb(Fake::new(false, false));
+        {
+            let mut scene = adb.0 .0.borrow_mut();
+            scene.normal_unlocked = true;
+            scene.normal_story = true;
+        }
+        let out = sortie_story(
+            &adb,
+            &device(),
+            Instant::now(),
+            StoryDifficulty::Normal,
+            None,
+        )
+        .unwrap();
+        assert_eq!(out.story_difficulty, Some(StoryDifficulty::Normal));
+        assert_eq!(out.story_target, None);
+        assert_eq!(out.method, SortieMethod::Sweep);
+        assert_eq!(out.refills, 1);
+        assert_eq!(out.item_refills, 1);
+        assert_eq!(out.gem_refills, 0);
+        let scene = adb.0 .0.borrow();
+        assert!(scene.energy_full);
+        assert!(scene.unexpected.is_empty(), "{:?}", scene.unexpected);
+        assert_eq!(scene.stage, Stage::StoryLobby);
+        assert_eq!(
+            scene.taps,
+            vec![
+                LOBBY_SORTIE_POINT,
+                STORY_ENTRY_POINT,
+                STAR_A_TAP,
+                ROW_TAP,
+                SWEEP_POINT,
+                SWEEP_CONFIRM_POINT,
+                SWEEP_DONE_POINT,
+                HOME_POINT,
+                ENERGY_PLUS_POINT,
+                ITEM_CONFIRM_POINT,
+            ]
+        );
+        assert!(!scene.taps.contains(&HARD_SWITCH_POINT));
+    }
+
+    #[test]
+    fn story_normal_flow_stops_before_sweep_when_ten_energy_fee_is_missing() {
+        let adb = Adb(Fake::new(false, true));
+        {
+            let mut scene = adb.0 .0.borrow_mut();
+            scene.normal_unlocked = true;
+            scene.normal_story = true;
+            scene.missing_fees = true;
+        }
+        let err = sortie_story(
+            &adb,
+            &device(),
+            Instant::now(),
+            StoryDifficulty::Normal,
+            None,
+        )
+        .unwrap_err();
+        assert!(err.contains("10 体力消耗标识"), "{err}");
+        let scene = adb.0 .0.borrow();
+        assert!(scene.unexpected.is_empty(), "{:?}", scene.unexpected);
+        assert_eq!(scene.stage, Stage::NormalPrepareNoFees);
+        assert_eq!(
+            scene.taps,
+            vec![LOBBY_SORTIE_POINT, STORY_ENTRY_POINT, STAR_A_TAP, ROW_TAP,]
+        );
+        assert!(!scene.taps.contains(&SWEEP_POINT));
+    }
+
+    #[test]
+    fn story_target_locates_chapter_and_stage_by_ocr_and_sweeps_selected_level() {
+        let adb = Adb(Fake::new(false, false));
+        {
+            let mut scene = adb.0 .0.borrow_mut();
+            scene.normal_story = true;
+            scene.target_chapters = true;
+        }
+        let target = StoryTarget {
+            chapter: 2,
+            stage: 4,
+        };
+        let out = sortie_story(
+            &adb,
+            &device(),
+            Instant::now(),
+            StoryDifficulty::Normal,
+            Some(target),
+        )
+        .unwrap();
+        assert_eq!(out.story_target, Some(target));
+        assert_eq!(out.story_difficulty, Some(StoryDifficulty::Normal));
+        assert_eq!(out.method, SortieMethod::Sweep);
+        assert_eq!(out.refills, 1);
+        let scene = adb.0 .0.borrow();
+        assert!(scene.unexpected.is_empty(), "{:?}", scene.unexpected);
+        assert!(scene.swipes.is_empty(), "{:?}", scene.swipes);
+        assert_eq!(scene.stage, Stage::StoryLobby);
+        assert_eq!(
+            scene.taps,
+            vec![
+                LOBBY_SORTIE_POINT,
+                STORY_ENTRY_POINT,
+                TARGET_CHAPTER_TAP,
+                TARGET_ROW_TAP,
+                SWEEP_POINT,
+                SWEEP_CONFIRM_POINT,
+                SWEEP_DONE_POINT,
+                HOME_POINT,
+                ENERGY_PLUS_POINT,
+                ITEM_CONFIRM_POINT,
+            ]
+        );
+    }
+
+    #[test]
+    fn story_target_scrolls_stage_list_to_reveal_target_and_opens_row() {
+        let adb = Adb(Fake::new(false, false));
+        {
+            let mut scene = adb.0 .0.borrow_mut();
+            scene.normal_story = true;
+            scene.target_chapters = true;
+            scene.target_stage_scroll = true;
+            scene.target_stage_reveals = true;
+        }
+        let target = StoryTarget {
+            chapter: 2,
+            stage: 4,
+        };
+        let out = sortie_story(
+            &adb,
+            &device(),
+            Instant::now(),
+            StoryDifficulty::Normal,
+            Some(target),
+        )
+        .unwrap();
+        assert_eq!(out.story_target, Some(target));
+        let scene = adb.0 .0.borrow();
+        assert!(scene.unexpected.is_empty(), "{:?}", scene.unexpected);
+        assert_eq!(
+            scene.swipes,
+            vec![(
+                SWIPE_HIGHER_TO.0,
+                SWIPE_HIGHER_TO.1,
+                SWIPE_HIGHER_FROM.0,
+                SWIPE_HIGHER_FROM.1
+            )]
+        );
+        assert_eq!(
+            scene.taps,
+            vec![
+                LOBBY_SORTIE_POINT,
+                STORY_ENTRY_POINT,
+                TARGET_CHAPTER_TAP,
+                TARGET_ROW_TAP,
+                SWEEP_POINT,
+                SWEEP_CONFIRM_POINT,
+                SWEEP_DONE_POINT,
+                HOME_POINT,
+                ENERGY_PLUS_POINT,
+                ITEM_CONFIRM_POINT,
+            ]
+        );
+    }
+
+    #[test]
+    fn story_target_missing_after_scroll_stops_without_clicking_level() {
+        let adb = Adb(Fake::new(false, false));
+        {
+            let mut scene = adb.0 .0.borrow_mut();
+            scene.normal_story = true;
+            scene.target_chapters = true;
+            scene.target_stage_scroll = true;
+        }
+        let target = StoryTarget {
+            chapter: 2,
+            stage: 2,
+        };
+        let err = sortie_story(
+            &adb,
+            &device(),
+            Instant::now(),
+            StoryDifficulty::Normal,
+            Some(target),
+        )
+        .unwrap_err();
+        assert!(err.contains("未找到目标关卡 2-2"), "{err}");
+        let scene = adb.0 .0.borrow();
+        assert!(scene.unexpected.is_empty(), "{:?}", scene.unexpected);
+        assert_eq!(scene.stage, Stage::TargetChapterScroll);
+        assert!(!scene.taps.contains(&TARGET_ROW_TAP));
+        assert!(!scene.taps.contains(&SWEEP_POINT));
+        assert_eq!(
+            scene.taps,
+            vec![LOBBY_SORTIE_POINT, STORY_ENTRY_POINT, TARGET_CHAPTER_TAP]
+        );
+        assert_eq!(scene.swipes.len(), 1);
+    }
+
+    #[test]
+    fn story_target_rejects_invalid_range_before_touching_device() {
+        let adb = Adb(Fake::new(false, false));
+        let err = sortie_story(
+            &adb,
+            &device(),
+            Instant::now(),
+            StoryDifficulty::Normal,
+            Some(StoryTarget {
+                chapter: 1,
+                stage: 1000,
+            }),
+        )
+        .unwrap_err();
+        assert!(err.contains("无效"), "{err}");
+        let scene = adb.0 .0.borrow();
+        assert!(scene.taps.is_empty());
+        assert!(scene.swipes.is_empty());
+        assert_eq!(scene.backs, 0);
+        assert!(scene.unexpected.is_empty(), "{:?}", scene.unexpected);
+    }
+
+    #[test]
+    fn templates_identify_normal_row_and_ten_energy_fee_only_on_matching_frames() {
+        let tpl = templates().unwrap();
+        let st = sortie_tpl();
+        let mut frame = opaque_frame(1080, 1920);
+        paste(&mut frame, &tpl.story_chapter_icon, 0, 60);
+        paste(&mut frame, &tpl.story_hard_switch, 585, 1776);
+        paste(&mut frame, &tpl.story_normal_row, 210, 520);
+        assert_eq!(find_story_row(tpl, &frame, false), Some((210, 520)));
+        assert_eq!(find_story_row(tpl, &frame, true), None);
+
+        let mut prepare = normal_prepare_shot(tpl, false);
+        paste(&mut prepare, &st.prepare_sweep, 275, 1785);
+        assert!(normal_prepare_fees(tpl, &prepare));
+
+        let mut without_fee = opaque_frame(1080, 1920);
+        paste(&mut without_fee, &st.prepare_sweep, 275, 1785);
+        assert!(!normal_prepare_fees(tpl, &without_fee));
     }
 }
