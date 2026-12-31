@@ -249,13 +249,26 @@ impl<T: Transport> Adb<T> {
         self.screencap(d)
     }
 
-    fn screencap(&self, d: &Device) -> Result<Frame, String> {
+    fn raw_screencap(&self, d: &Device) -> Result<Frame, String> {
         let data = self
             .0
             .run(&["-s", &d.serial, "exec-out", "screencap", "-p"])?;
-        let frame = decode(&data)?;
+        decode(&data)
+    }
+
+    /// 截图并按需自动处理玩法说明弹窗：有弹窗就翻页/关闭后重新截图，直到画面干净。
+    fn screencap(&self, d: &Device) -> Result<Frame, String> {
+        let frame = self.raw_screencap(d)?;
         self.check(d)?;
-        Ok(frame)
+        crate::help::dismiss_loop(
+            frame,
+            || {
+                let next = self.raw_screencap(d)?;
+                self.check(d)?;
+                Ok(next)
+            },
+            |x, y| self.tap(d, x, y),
+        )
     }
 
     /// Capture after the caller has already checked the device and API level.
