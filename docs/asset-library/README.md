@@ -15,6 +15,7 @@
 | `公开素材库_5仓库.zip` | 5 个公开 GitHub XXL / MaaFramework 项目的源码、模板与流水线 JSON，共 1,063 个文件（约 9.0 MB） |
 | [`error_messages.zh-CN.txt`](error_messages.zh-CN.txt) | 从 APK 本地化表整理的 v1.7.3 简体中文登录 / 更新 / 网络报错文案 |
 | [`preview/`](preview/) | 两张抽样预览图：[公开模板](preview/公开素材库_启动模板.png)、[游戏贴图](preview/游戏贴图抽样.png)（均为非个人界面截图） |
+| [`../LOGIN_POPUPS.md`](../LOGIN_POPUPS.md) | MaaXXL 登录流程在离线版 1.7.3 中新增的弹窗/系统门禁处理说明：模板来源、出现场景、关闭方式、点击点与阈值（模板文件在 MaaXXL 仓库 `assets/login/`，原始截图仅本地保存） |
 
 ## 游戏图片素材（24 个分卷）
 
@@ -57,7 +58,7 @@
 - 游戏本体 APK（v1.7.3，364,289,337 字节）及解压后的 `apk/`（1,348 文件，844.8 MB）
 - 模拟器运行期资源 `device_files/`（1,960 文件，2,897.8 MB）
 - `本地化文本/zh-CN.raw.txt` 原始抽取结果、4 个 `_index_*.json` 中间索引
-- 个人登录界面及 SDK 截图（含已脱敏版本）与未脱敏原图，仅保留在本地，未上传到 GitHub
+- 个人登录界面及 SDK 截图（含已脱敏版本）与未脱敏原图，以及离线版登录新弹窗/系统门禁原始截图 12 张（本地 `XXL素材库/真实界面截图/离线版新弹窗/`），仅保留在本地，未上传到 GitHub
 - 生成 / 核对脚本（在仓库外的 `work/auto-relay-v2/xxl-login-errors/`）
 
 本地完整素材库的 `README.md` 记录了全部文件数、体积、提取方法和来源。
@@ -67,6 +68,7 @@
 1. 需要 MaaFramework 现成模板 / 启动流水线：解压 `公开素材库_5仓库.zip`，优先看 `Higanoneko-MAAXXL/assets/resource/base/pipeline/startup.json`。
 2. 找游戏原始贴图：按 [`素材索引.csv`](素材索引.csv) 的 `名称` / `分组` 筛选（例如头像看 `ui_single_avatar_assets_all`，玩家背景看 `ui_single_playerbg_assets_all`，事件 CG 看 `ui_single_hcg_assets_all`），再从 `game-images/` 的 24 个分卷中解压取得对应 PNG。
 3. 做模板识别：解包贴图是美术原料，应优先使用当前版本实际画面截图并避开动态文字 / 倒计时；游戏 UI 会随版本变动。
+4. MaaXXL 登录弹窗模板与真机帧核验记录：见 [`../LOGIN_POPUPS.md`](../LOGIN_POPUPS.md)；离线版 1.7.3 新弹窗原始截图只在本地素材库，不随公开目录发布。
 
 ## 说明
 

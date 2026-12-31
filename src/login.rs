@@ -1,12 +1,15 @@
 //! Login flow for XXL on an explicitly selected local emulator.
 //!
-//! This step launches the game, waits for the settled title screen, taps
-//! `TAP TO START` once and then waits for the lobby. A 主页推荐 popup shown
-//! after entering the game is dismissed first: ensure `今日不再显示` is ticked
-//! (tap the checkbox only when it is not), then tap the lower-left close
-//! button. If a platform member login form, a slider captcha or an "already
-//! logged in" dialog appears, the flow returns an error and stops without
-//! touching any login control.
+//! This step launches the offline edition when available (falling back to the
+//! official package), waits for the settled title screen, taps `TAP TO START`
+//! once and then clears the popups shown after entering the game: the account
+//! unbound notice, check-in panel/reward, event splashes, and finally the
+//! 主页推荐 popup (ensure `今日不再显示` is ticked by tapping the checkbox only
+//! when it is not, then tap the lower-left close button) before waiting for the
+//! lobby. System permission and health-warning gates are checked on every
+//! frame first and stop with an error for manual handling. If a platform
+//! member login form, a slider captcha or an "already logged in" dialog appears,
+//! the flow returns an error and stops without touching any login control.
 use crate::adb::{decode, Adb, Device, Frame, Transport, MIN_API};
 use crate::credentials::Credentials;
 use std::sync::OnceLock;
@@ -14,6 +17,9 @@ use std::time::{Duration, Instant};
 
 /// Game package whose launcher activity is opened after the user clicks the button.
 pub const PACKAGE: &str = "com.nightfun.xxlwoofia";
+/// Offline edition package, tried first; falls back to `PACKAGE` when it is not
+/// installed or cannot be launched.
+pub const OFFLINE_PACKAGE: &str = "com.nightfun.xxl.offline";
 /// Screenshot coordinate space the title crops were taken from.
 const CANVAS: (u32, u32) = (1080, 1920);
 /// `XXL猛汉特区` logo area on the settled title cover.
@@ -60,6 +66,38 @@ const MAX_POPUP_TICKS: u32 = 2;
 const MAX_POPUP_CLOSES: u32 = 3;
 const POPUP_TICK_COOLDOWN: Duration = Duration::from_millis(650);
 const POPUP_CLOSE_RETRY: Duration = Duration::from_millis(900);
+/// Post-title popups observed on the 2026-12-31 offline build (12-29 hot
+/// update). All areas are on the 1080x1920 canvas and clicks are derived from
+/// the matched template area plus the measured offset, never fixed pixels.
+const EVENT_YEAR_END_AREA: [u32; 4] = [215, 830, 650, 95];
+const EVENT_WINTER_AREA: [u32; 4] = [200, 900, 690, 110];
+const EVENT_WELCOME_AREA: [u32; 4] = [390, 745, 530, 165];
+const CHECKIN_COMPLETE_AREA: [u32; 4] = [130, 920, 820, 140];
+const CHECKIN_CARD08_AREA: [u32; 4] = [440, 1235, 435, 215];
+const CHECKIN_CLAIMABLE_AREA: [u32; 4] = [205, 745, 225, 235];
+const CHECKIN_CLAIMED_AREA: [u32; 4] = [205, 735, 225, 215];
+const CHECKIN_REWARD_AREA: [u32; 4] = [405, 610, 295, 80];
+const ACCOUNT_UNBOUND_AREA: [u32; 4] = [215, 845, 650, 100];
+const HEALTH_WARNING_AREA: [u32; 4] = [380, 435, 320, 165];
+const NOTIFY_PERMISSION_AREA: [u32; 4] = [240, 840, 600, 60];
+const ACCOUNT_UNBOUND_CONFIRM_OFFSET: (f64, f64) = (2.0, 187.0);
+const CHECKIN_REWARD_CLOSE_OFFSET: (f64, f64) = (-12.5, 1100.0);
+const CHECKIN_CLAIM_OFFSET: (f64, f64) = (-1.5, -24.5);
+const CHECKIN_CLAIMED_CLOSE_OFFSET: (f64, f64) = (-117.5, 407.5);
+/// RGB RMS ceilings measured on real frames: claimable hits 0-31.7 and its
+/// next transition scores 44.6; event_winter scores 36.9-37.2 on replay frames
+/// (negatives >=85.7); system gates have negatives >=49.6.
+const NEW_POPUP_MAX_RMS: f64 = 40.0;
+const EVENT_WINTER_MAX_RMS: f64 = 45.0;
+const CHECKIN_CLAIMABLE_MAX_RMS: f64 = 36.0;
+const SYSTEM_GATE_MAX_RMS: f64 = 35.0;
+const MAX_ACCOUNT_UNBOUND_TAPS: u32 = 1;
+const MAX_CHECKIN_CLAIMS: u32 = 1;
+const MAX_CHECKIN_REWARD_TAPS: u32 = 2;
+const MAX_CHECKIN_PANEL_TAPS: u32 = 2;
+const MAX_EVENT_BACKS: u32 = 3;
+const NEW_POPUP_COOLDOWN: Duration = Duration::from_millis(900);
+const EVENT_BACK_COOLDOWN: Duration = Duration::from_millis(1200);
 const POLL: Duration = Duration::from_millis(350);
 const TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_UPDATE_TAPS: u32 = 4;
@@ -77,6 +115,9 @@ pub const PLATFORM_LOGIN_ERROR: &str = "检测到「平台会员登录」表单�
 pub const LOGIN_CAPTCHA_ERROR: &str = "检测到滑块验证「拖动拼图至空缺内完成验证」：登录流程已报错并暂停，不会自动完成验证。请先在模拟器中手动登录后重试。";
 pub const ALREADY_LOGGED_IN_ERROR: &str =
     "检测到「已登入」提示对话框：登录流程已报错并暂停，不会点击确认或切换账号。";
+pub const NOTIFY_PERMISSION_ERROR: &str = "检测到系统通知权限弹窗：请在模拟器中手动点击「允许」或「不允许」后重试（MaaXXL 不会自动处理系统权限）。";
+pub const HEALTH_WARNING_ERROR: &str =
+    "检测到健康游戏忠告页：请在模拟器中手动点击「同意」后重试（MaaXXL 不会自动处理健康忠告确认）。";
 
 struct Templates {
     badge: Frame,
@@ -84,6 +125,17 @@ struct Templates {
     clean: Frame,
     lobby: Frame,
     recommend_text: Frame,
+    event_year_end: Frame,
+    event_winter: Frame,
+    event_welcome: Frame,
+    checkin_complete: Frame,
+    checkin_card08: Frame,
+    checkin_claimable: Frame,
+    checkin_claimed: Frame,
+    checkin_reward: Frame,
+    account_unbound: Frame,
+    health_warning: Frame,
+    notify_permission: Frame,
 }
 
 fn templates() -> Result<&'static Templates, String> {
@@ -101,6 +153,28 @@ fn templates() -> Result<&'static Templates, String> {
                     .map_err(|e| format!("大厅模板损坏：{e}"))?,
                 recommend_text: decode(include_bytes!("../assets/login/recommend_text.png"))
                     .map_err(|e| format!("主页推荐弹窗文字模板损坏：{e}"))?,
+                event_year_end: decode(include_bytes!("../assets/login/event_year_end.png"))
+                    .map_err(|e| format!("岁末同乐会弹窗模板损坏：{e}"))?,
+                event_winter: decode(include_bytes!("../assets/login/event_winter.png"))
+                    .map_err(|e| format!("冬日签到弹窗模板损坏：{e}"))?,
+                event_welcome: decode(include_bytes!("../assets/login/event_welcome.png"))
+                    .map_err(|e| format!("欢迎活动弹窗模板损坏：{e}"))?,
+                checkin_complete: decode(include_bytes!("../assets/login/checkin_complete.png"))
+                    .map_err(|e| format!("签到完成弹窗模板损坏：{e}"))?,
+                checkin_card08: decode(include_bytes!("../assets/login/checkin_card08.png"))
+                    .map_err(|e| format!("签到面板模板损坏：{e}"))?,
+                checkin_claimable: decode(include_bytes!("../assets/login/checkin_claimable.png"))
+                    .map_err(|e| format!("签到可领取模板损坏：{e}"))?,
+                checkin_claimed: decode(include_bytes!("../assets/login/checkin_claimed.png"))
+                    .map_err(|e| format!("签到已领取模板损坏：{e}"))?,
+                checkin_reward: decode(include_bytes!("../assets/login/checkin_reward.png"))
+                    .map_err(|e| format!("签到奖励弹窗模板损坏：{e}"))?,
+                account_unbound: decode(include_bytes!("../assets/login/account_unbound.png"))
+                    .map_err(|e| format!("账号未绑定弹窗模板损坏：{e}"))?,
+                health_warning: decode(include_bytes!("../assets/login/health_warning.png"))
+                    .map_err(|e| format!("健康游戏忠告模板损坏：{e}"))?,
+                notify_permission: decode(include_bytes!("../assets/login/notify_permission.png"))
+                    .map_err(|e| format!("通知权限弹窗模板损坏：{e}"))?,
             })
         })
         .as_ref()
@@ -344,6 +418,130 @@ pub fn popup_checkbox_point(image: &Frame) -> Option<(u32, u32)> {
 /// scaled to the current frame size.
 pub fn popup_close_point(image: &Frame) -> Option<(u32, u32)> {
     popup_view(image).map(|view| popup_close_point_at(image, view))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SystemGate {
+    NotifyPermission,
+    HealthWarning,
+}
+
+impl SystemGate {
+    fn error(self) -> &'static str {
+        match self {
+            SystemGate::NotifyPermission => NOTIFY_PERMISSION_ERROR,
+            SystemGate::HealthWarning => HEALTH_WARNING_ERROR,
+        }
+    }
+}
+
+/// Detect Android permission / health-warning gates that must be handled by a
+/// person. The dimmed health-warning page behind the permission dialog does
+/// not match, and the permission dialog is checked first.
+fn system_gate(image: &Frame) -> Option<SystemGate> {
+    let tpl = templates().ok()?;
+    if match_rms(
+        image,
+        &tpl.notify_permission,
+        NOTIFY_PERMISSION_AREA,
+        CANVAS,
+    ) <= SYSTEM_GATE_MAX_RMS
+    {
+        Some(SystemGate::NotifyPermission)
+    } else if match_rms(image, &tpl.health_warning, HEALTH_WARNING_AREA, CANVAS)
+        <= SYSTEM_GATE_MAX_RMS
+    {
+        Some(SystemGate::HealthWarning)
+    } else {
+        None
+    }
+}
+
+/// Click point derived from the centre of `area` plus `offset` and scaled to
+/// the current frame size.
+fn centered_point(image: &Frame, area: [u32; 4], offset: (f64, f64)) -> (u32, u32) {
+    let x = f64::from(area[0]) + f64::from(area[2]) / 2.0 + offset.0;
+    let y = f64::from(area[1]) + f64::from(area[3]) / 2.0 + offset.1;
+    canvas_to_frame_point(image, x, y)
+}
+
+fn account_unbound_dialog(image: &Frame) -> bool {
+    templates().ok().is_some_and(|tpl| {
+        match_rms(image, &tpl.account_unbound, ACCOUNT_UNBOUND_AREA, CANVAS) <= NEW_POPUP_MAX_RMS
+    })
+}
+
+fn account_unbound_confirm_point(image: &Frame) -> Option<(u32, u32)> {
+    account_unbound_dialog(image)
+        .then(|| centered_point(image, ACCOUNT_UNBOUND_AREA, ACCOUNT_UNBOUND_CONFIRM_OFFSET))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CheckinView {
+    /// 签到完成 banner shown after claiming; wait for it to close by itself.
+    Complete,
+    /// Reward overlay with a blank-area close point.
+    Reward,
+    /// Day-01 card is claimable; tap the card once.
+    Claimable,
+    /// Day-01 card already claimed; tap blank space to close the panel.
+    Claimed,
+    /// Panel is animating between states; wait without tapping.
+    Transition,
+}
+
+fn checkin_view(image: &Frame) -> Option<CheckinView> {
+    let tpl = templates().ok()?;
+    if match_rms(image, &tpl.checkin_complete, CHECKIN_COMPLETE_AREA, CANVAS) <= NEW_POPUP_MAX_RMS {
+        return Some(CheckinView::Complete);
+    }
+    if match_rms(image, &tpl.checkin_reward, CHECKIN_REWARD_AREA, CANVAS) <= NEW_POPUP_MAX_RMS {
+        return Some(CheckinView::Reward);
+    }
+    if match_rms(image, &tpl.checkin_card08, CHECKIN_CARD08_AREA, CANVAS) > NEW_POPUP_MAX_RMS {
+        return None;
+    }
+    if match_rms(
+        image,
+        &tpl.checkin_claimable,
+        CHECKIN_CLAIMABLE_AREA,
+        CANVAS,
+    ) <= CHECKIN_CLAIMABLE_MAX_RMS
+    {
+        Some(CheckinView::Claimable)
+    } else if match_rms(image, &tpl.checkin_claimed, CHECKIN_CLAIMED_AREA, CANVAS)
+        <= NEW_POPUP_MAX_RMS
+    {
+        Some(CheckinView::Claimed)
+    } else {
+        Some(CheckinView::Transition)
+    }
+}
+
+fn checkin_claim_point(image: &Frame) -> Option<(u32, u32)> {
+    (checkin_view(image) == Some(CheckinView::Claimable))
+        .then(|| centered_point(image, CHECKIN_CLAIMABLE_AREA, CHECKIN_CLAIM_OFFSET))
+}
+
+fn checkin_reward_close_point(image: &Frame) -> Option<(u32, u32)> {
+    (checkin_view(image) == Some(CheckinView::Reward))
+        .then(|| centered_point(image, CHECKIN_REWARD_AREA, CHECKIN_REWARD_CLOSE_OFFSET))
+}
+
+fn checkin_claimed_close_point(image: &Frame) -> Option<(u32, u32)> {
+    (checkin_view(image) == Some(CheckinView::Claimed))
+        .then(|| centered_point(image, CHECKIN_CARD08_AREA, CHECKIN_CLAIMED_CLOSE_OFFSET))
+}
+
+/// Event splash popups are dismissed with the Android BACK key; there are no
+/// tap targets, and BACK may only be sent a bounded number of times.
+fn event_splash(image: &Frame) -> bool {
+    let Ok(tpl) = templates() else {
+        return false;
+    };
+    match_rms(image, &tpl.event_year_end, EVENT_YEAR_END_AREA, CANVAS) <= NEW_POPUP_MAX_RMS
+        || match_rms(image, &tpl.event_winter, EVENT_WINTER_AREA, CANVAS) <= EVENT_WINTER_MAX_RMS
+        || match_rms(image, &tpl.event_welcome, EVENT_WELCOME_AREA, CANVAS) <= NEW_POPUP_MAX_RMS
 }
 
 /// The frames are close enough to be considered an unchanged screen. Used only
@@ -997,17 +1195,22 @@ fn fill_native_form<T: Transport>(
 pub struct LoginOutcome {
     pub frame: Frame,
     pub elapsed: Duration,
+    pub package: &'static str,
     pub update_taps: u32,
     pub title_taps: u32,
     pub popup_taps: u32,
+    pub popup_backs: u32,
     pub native_logins: u32,
 }
 
-/// Launch XXL, wait for the settled title cover, tap `TAP TO START` once and
-/// wait for the lobby. Update confirmation dialogs, that single title tap, the
-/// `今日不再显示` checkbox (only when unticked) and the popup's lower-left close
-/// button may be sent; native login forms, captchas and "already logged in"
-/// dialogs stop the flow with an error.
+/// Launch XXL (offline package first, official package as fallback), wait for
+/// the settled title cover, tap `TAP TO START` once and wait for the lobby.
+/// System notification-permission dialogs and the health warning page stop the
+/// flow with an error for manual handling. After the title tap, the
+/// account-unbound prompt, check-in panel/reward, event splashes, the
+/// `今日不再显示` recommendation popup and update confirmation dialogs may be
+/// handled with bounded actions; native login forms, captchas, "already logged
+/// in" dialogs and other blocking prompts stop the flow with an error.
 pub fn login<T: Transport>(adb: &Adb<T>, device: &Device) -> Result<LoginOutcome, String> {
     login_with_credentials(adb, device, None)
 }
@@ -1026,7 +1229,12 @@ pub fn login_with_credentials<T: Transport>(
     if version.api < MIN_API {
         return Err("系统版本过低，请换用 Android 10（API 29）或更高版本。".into());
     }
-    adb.launch(device, PACKAGE)?;
+    let package = if adb.launch(device, OFFLINE_PACKAGE).is_ok() {
+        OFFLINE_PACKAGE
+    } else {
+        adb.launch(device, PACKAGE)?;
+        PACKAGE
+    };
     let started = Instant::now();
     let mut deadline = started + TIMEOUT;
     let mut update_taps = 0_u32;
@@ -1034,15 +1242,25 @@ pub fn login_with_credentials<T: Transport>(
     let mut popup_ticks = 0_u32;
     let mut popup_closes = 0_u32;
     let mut popup_taps = 0_u32;
+    let mut popup_backs = 0_u32;
+    let mut account_unbound_taps = 0_u32;
+    let mut checkin_claims = 0_u32;
+    let mut checkin_reward_taps = 0_u32;
+    let mut checkin_panel_taps = 0_u32;
+    let mut event_backs = 0_u32;
     let mut native_logins = 0_u32;
     let mut last_popup_tick: Option<Instant> = None;
     let mut last_popup_close: Option<Instant> = None;
+    let mut last_new_action: Option<Instant> = None;
     let mut last: Option<Frame> = None;
     let mut stable = 0_u32;
     let mut last_dump: Option<Instant> = None;
     let mut last_tap: Option<Instant> = None;
     loop {
         let frame = adb.screenshot(device)?;
+        if let Some(gate) = system_gate(&frame) {
+            return Err(gate.error().to_owned());
+        }
         if title_taps == 0 {
             if title_ready(&frame) {
                 if let Some((x, y)) = title_tap_point(&frame) {
@@ -1053,6 +1271,79 @@ pub fn login_with_credentials<T: Transport>(
                     last = None;
                     last_dump = None;
                 }
+            }
+        } else if account_unbound_dialog(&frame) {
+            let due = last_new_action.is_none_or(|t| t.elapsed() >= NEW_POPUP_COOLDOWN);
+            if account_unbound_taps < MAX_ACCOUNT_UNBOUND_TAPS && due {
+                if let Some((x, y)) = account_unbound_confirm_point(&frame) {
+                    adb.tap(device, x, y)?;
+                    account_unbound_taps += 1;
+                    popup_taps += 1;
+                    last_new_action = Some(Instant::now());
+                    last_tap = Some(Instant::now());
+                    stable = 0;
+                    last = None;
+                    last_dump = None;
+                }
+            }
+        } else if let Some(view) = checkin_view(&frame) {
+            let due = last_new_action.is_none_or(|t| t.elapsed() >= NEW_POPUP_COOLDOWN);
+            match view {
+                CheckinView::Complete | CheckinView::Transition => {}
+                CheckinView::Reward => {
+                    if checkin_reward_taps < MAX_CHECKIN_REWARD_TAPS && due {
+                        if let Some((x, y)) = checkin_reward_close_point(&frame) {
+                            adb.tap(device, x, y)?;
+                            checkin_reward_taps += 1;
+                            popup_taps += 1;
+                            last_new_action = Some(Instant::now());
+                            last_tap = Some(Instant::now());
+                            stable = 0;
+                            last = None;
+                            last_dump = None;
+                        }
+                    }
+                }
+                CheckinView::Claimable => {
+                    if checkin_claims < MAX_CHECKIN_CLAIMS && due {
+                        if let Some((x, y)) = checkin_claim_point(&frame) {
+                            adb.tap(device, x, y)?;
+                            checkin_claims += 1;
+                            popup_taps += 1;
+                            last_new_action = Some(Instant::now());
+                            last_tap = Some(Instant::now());
+                            stable = 0;
+                            last = None;
+                            last_dump = None;
+                        }
+                    }
+                }
+                CheckinView::Claimed => {
+                    if checkin_panel_taps < MAX_CHECKIN_PANEL_TAPS && due {
+                        if let Some((x, y)) = checkin_claimed_close_point(&frame) {
+                            adb.tap(device, x, y)?;
+                            checkin_panel_taps += 1;
+                            popup_taps += 1;
+                            last_new_action = Some(Instant::now());
+                            last_tap = Some(Instant::now());
+                            stable = 0;
+                            last = None;
+                            last_dump = None;
+                        }
+                    }
+                }
+            }
+        } else if event_splash(&frame) {
+            let due = last_new_action.is_none_or(|t| t.elapsed() >= EVENT_BACK_COOLDOWN);
+            if event_backs < MAX_EVENT_BACKS && due {
+                adb.back(device)?;
+                event_backs += 1;
+                popup_backs += 1;
+                last_new_action = Some(Instant::now());
+                last_tap = Some(Instant::now());
+                stable = 0;
+                last = None;
+                last_dump = None;
             }
         } else if let Some(popup) = popup_view(&frame) {
             if popup_box_checked_at(&frame, popup) {
@@ -1084,9 +1375,11 @@ pub fn login_with_credentials<T: Transport>(
             return Ok(LoginOutcome {
                 frame,
                 elapsed: started.elapsed(),
+                package,
                 update_taps,
                 title_taps,
                 popup_taps,
+                popup_backs,
                 native_logins,
             });
         }
@@ -1102,9 +1395,9 @@ pub fn login_with_credentials<T: Transport>(
                     "账号密码自动登录后等待进入 XXL 大厅超时（{} 秒）。请确认网络正常后重试。",
                     TIMEOUT.as_secs()
                 )
-            } else if popup_taps > 0 {
+            } else if popup_taps > 0 || popup_backs > 0 {
                 format!(
-                    "处理「主页推荐」弹窗后等待进入 XXL 大厅超时（{} 秒）。请确认 XXL 已在前台、网络正常后重试。",
+                    "处理弹窗后等待进入 XXL 大厅超时（{} 秒）。请确认 XXL 已在前台、网络正常后重试。",
                     TIMEOUT.as_secs()
                 )
             } else {
@@ -1312,7 +1605,7 @@ mod tests {
         bytes
     }
 
-    #[derive(Clone, Copy, PartialEq, Eq)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     enum ScreenKind {
         Waiting,
         Title,
@@ -1320,6 +1613,17 @@ mod tests {
         LoginForm,
         PopupUnchecked,
         PopupChecked,
+        AccountUnbound,
+        EventYearEnd,
+        EventWinter,
+        EventWelcome,
+        CheckinComplete,
+        CheckinClaimable,
+        CheckinReward,
+        CheckinClaimed,
+        CheckinTransition,
+        NotifyPermission,
+        HealthWarning,
     }
 
     fn title_frame() -> Frame {
@@ -1355,15 +1659,71 @@ mod tests {
         shot
     }
 
-    fn screen_png(kind: ScreenKind) -> Vec<u8> {
-        let shot = match kind {
+    fn template_frame(template: &Frame, area: [u32; 4]) -> Frame {
+        let mut shot = opaque_frame(CANVAS.0, CANVAS.1);
+        paste(&mut shot, template, area[0], area[1]);
+        shot
+    }
+
+    fn screen_frame(kind: ScreenKind) -> Frame {
+        let tpl = templates().unwrap();
+        match kind {
             ScreenKind::Title => title_frame(),
             ScreenKind::Lobby => lobby_frame(),
             ScreenKind::PopupUnchecked => popup_frame(false),
             ScreenKind::PopupChecked => popup_frame(true),
+            ScreenKind::AccountUnbound => {
+                template_frame(&tpl.account_unbound, ACCOUNT_UNBOUND_AREA)
+            }
+            ScreenKind::EventYearEnd => template_frame(&tpl.event_year_end, EVENT_YEAR_END_AREA),
+            ScreenKind::EventWinter => template_frame(&tpl.event_winter, EVENT_WINTER_AREA),
+            ScreenKind::EventWelcome => template_frame(&tpl.event_welcome, EVENT_WELCOME_AREA),
+            ScreenKind::CheckinComplete => {
+                template_frame(&tpl.checkin_complete, CHECKIN_COMPLETE_AREA)
+            }
+            ScreenKind::CheckinClaimable => {
+                let mut shot = template_frame(&tpl.checkin_card08, CHECKIN_CARD08_AREA);
+                paste(
+                    &mut shot,
+                    &tpl.checkin_claimable,
+                    CHECKIN_CLAIMABLE_AREA[0],
+                    CHECKIN_CLAIMABLE_AREA[1],
+                );
+                shot
+            }
+            ScreenKind::CheckinClaimed => {
+                let mut shot = template_frame(&tpl.checkin_card08, CHECKIN_CARD08_AREA);
+                paste(
+                    &mut shot,
+                    &tpl.checkin_claimed,
+                    CHECKIN_CLAIMED_AREA[0],
+                    CHECKIN_CLAIMED_AREA[1],
+                );
+                shot
+            }
+            ScreenKind::CheckinReward => {
+                let mut shot = template_frame(&tpl.checkin_card08, CHECKIN_CARD08_AREA);
+                paste(
+                    &mut shot,
+                    &tpl.checkin_reward,
+                    CHECKIN_REWARD_AREA[0],
+                    CHECKIN_REWARD_AREA[1],
+                );
+                shot
+            }
+            ScreenKind::CheckinTransition => {
+                template_frame(&tpl.checkin_card08, CHECKIN_CARD08_AREA)
+            }
+            ScreenKind::NotifyPermission => {
+                template_frame(&tpl.notify_permission, NOTIFY_PERMISSION_AREA)
+            }
+            ScreenKind::HealthWarning => template_frame(&tpl.health_warning, HEALTH_WARNING_AREA),
             ScreenKind::Waiting | ScreenKind::LoginForm => opaque_frame(CANVAS.0, CANVAS.1),
-        };
-        png_bytes(&shot)
+        }
+    }
+
+    fn screen_png(kind: ScreenKind) -> Vec<u8> {
+        png_bytes(&screen_frame(kind))
     }
 
     #[derive(Clone, Copy)]
@@ -2034,5 +2394,365 @@ mod tests {
         assert!(error.contains("8~20"));
         let scene = adb.0 .0.borrow();
         assert!(scene.taps.is_empty());
+    }
+    use std::collections::VecDeque;
+
+    #[test]
+    fn bundled_new_popup_templates_match_expected_screens_and_points() {
+        assert!(templates().is_ok());
+        let unbound = screen_frame(ScreenKind::AccountUnbound);
+        assert_eq!(system_gate(&unbound), None);
+        assert!(account_unbound_dialog(&unbound));
+        assert_eq!(account_unbound_confirm_point(&unbound), Some((542, 1082)));
+        assert_eq!(checkin_view(&unbound), None);
+        assert!(!event_splash(&unbound));
+
+        let notify = screen_frame(ScreenKind::NotifyPermission);
+        assert_eq!(system_gate(&notify), Some(SystemGate::NotifyPermission));
+        let health = screen_frame(ScreenKind::HealthWarning);
+        assert_eq!(system_gate(&health), Some(SystemGate::HealthWarning));
+        for kind in [
+            ScreenKind::Title,
+            ScreenKind::Lobby,
+            ScreenKind::AccountUnbound,
+            ScreenKind::EventYearEnd,
+            ScreenKind::EventWinter,
+            ScreenKind::EventWelcome,
+            ScreenKind::CheckinComplete,
+            ScreenKind::CheckinClaimable,
+            ScreenKind::CheckinReward,
+            ScreenKind::CheckinClaimed,
+            ScreenKind::CheckinTransition,
+            ScreenKind::PopupUnchecked,
+        ] {
+            assert_eq!(system_gate(&screen_frame(kind)), None, "{kind:?}");
+        }
+
+        let complete = screen_frame(ScreenKind::CheckinComplete);
+        assert_eq!(checkin_view(&complete), Some(CheckinView::Complete));
+        assert!(!account_unbound_dialog(&complete));
+        let claimable = screen_frame(ScreenKind::CheckinClaimable);
+        assert_eq!(checkin_view(&claimable), Some(CheckinView::Claimable));
+        assert_eq!(checkin_claim_point(&claimable), Some((316, 838)));
+        assert_eq!(
+            checkin_claim_point(&resize_nearest(&claimable, 720, 1280)),
+            Some((211, 559))
+        );
+        let reward = screen_frame(ScreenKind::CheckinReward);
+        assert_eq!(checkin_view(&reward), Some(CheckinView::Reward));
+        assert_eq!(checkin_reward_close_point(&reward), Some((540, 1750)));
+        let claimed = screen_frame(ScreenKind::CheckinClaimed);
+        assert_eq!(checkin_view(&claimed), Some(CheckinView::Claimed));
+        assert_eq!(checkin_claimed_close_point(&claimed), Some((540, 1750)));
+        let transition = screen_frame(ScreenKind::CheckinTransition);
+        assert_eq!(checkin_view(&transition), Some(CheckinView::Transition));
+        assert_eq!(checkin_claim_point(&transition), None);
+        assert_eq!(checkin_reward_close_point(&transition), None);
+        assert_eq!(checkin_claimed_close_point(&transition), None);
+
+        for kind in [
+            ScreenKind::EventYearEnd,
+            ScreenKind::EventWinter,
+            ScreenKind::EventWelcome,
+        ] {
+            assert!(event_splash(&screen_frame(kind)), "{kind:?}");
+        }
+        for kind in [
+            ScreenKind::Title,
+            ScreenKind::Lobby,
+            ScreenKind::AccountUnbound,
+            ScreenKind::CheckinComplete,
+            ScreenKind::CheckinClaimable,
+            ScreenKind::CheckinReward,
+            ScreenKind::CheckinClaimed,
+            ScreenKind::CheckinTransition,
+            ScreenKind::PopupUnchecked,
+        ] {
+            assert!(!event_splash(&screen_frame(kind)), "{kind:?}");
+        }
+
+        assert!(!account_unbound_dialog(&screen_frame(ScreenKind::Lobby)));
+        assert_eq!(
+            account_unbound_confirm_point(&screen_frame(ScreenKind::Lobby)),
+            None
+        );
+        assert_eq!(checkin_view(&screen_frame(ScreenKind::Lobby)), None);
+        assert_eq!(checkin_view(&screen_frame(ScreenKind::Title)), None);
+        assert_eq!(checkin_claim_point(&screen_frame(ScreenKind::Title)), None);
+        assert_eq!(
+            checkin_reward_close_point(&screen_frame(ScreenKind::Lobby)),
+            None
+        );
+        assert_eq!(
+            checkin_claimed_close_point(&screen_frame(ScreenKind::Title)),
+            None
+        );
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum FlowStage {
+        Title,
+        NotifyPermission,
+        HealthWarning,
+        AccountUnbound,
+        EventYearEnd,
+        EventWinter,
+        EventWelcome,
+        CheckinComplete,
+        CheckinClaimable,
+        CheckinReward,
+        CheckinClaimed,
+        CheckinTransition,
+        Popup,
+        Lobby,
+    }
+
+    struct FlowScene {
+        offline_installed: bool,
+        launches: Vec<String>,
+        stages: VecDeque<FlowStage>,
+        stage: FlowStage,
+        popup_checked: bool,
+        stage_shots: u32,
+        taps: Vec<(u32, u32)>,
+        backs: u32,
+    }
+
+    impl FlowScene {
+        fn new(offline_installed: bool, stages: &[FlowStage]) -> Self {
+            let mut queue: VecDeque<FlowStage> = stages.iter().copied().collect();
+            let stage = queue.pop_front().unwrap_or(FlowStage::Lobby);
+            FlowScene {
+                offline_installed,
+                launches: Vec::new(),
+                stages: queue,
+                stage,
+                popup_checked: false,
+                stage_shots: 0,
+                taps: Vec::new(),
+                backs: 0,
+            }
+        }
+
+        fn advance(&mut self) {
+            if let Some(next) = self.stages.pop_front() {
+                self.stage = next;
+            }
+            self.stage_shots = 0;
+        }
+
+        fn screen(&self) -> ScreenKind {
+            match self.stage {
+                FlowStage::Title => ScreenKind::Title,
+                FlowStage::Lobby => ScreenKind::Lobby,
+                FlowStage::NotifyPermission => ScreenKind::NotifyPermission,
+                FlowStage::HealthWarning => ScreenKind::HealthWarning,
+                FlowStage::AccountUnbound => ScreenKind::AccountUnbound,
+                FlowStage::EventYearEnd => ScreenKind::EventYearEnd,
+                FlowStage::EventWinter => ScreenKind::EventWinter,
+                FlowStage::EventWelcome => ScreenKind::EventWelcome,
+                FlowStage::CheckinComplete => ScreenKind::CheckinComplete,
+                FlowStage::CheckinClaimable => ScreenKind::CheckinClaimable,
+                FlowStage::CheckinReward => ScreenKind::CheckinReward,
+                FlowStage::CheckinClaimed => ScreenKind::CheckinClaimed,
+                FlowStage::CheckinTransition => ScreenKind::CheckinTransition,
+                FlowStage::Popup => {
+                    if self.popup_checked {
+                        ScreenKind::PopupChecked
+                    } else {
+                        ScreenKind::PopupUnchecked
+                    }
+                }
+            }
+        }
+    }
+
+    struct FlowFake(RefCell<FlowScene>);
+
+    impl Transport for FlowFake {
+        fn run(&self, args: &[&str]) -> Result<Vec<u8>, String> {
+            const SERIAL: &str = "127.0.0.1:16384";
+            if args == ["devices", "-l"] {
+                let list = format!(
+                    "List of devices attached\n{SERIAL} device model:Pixel transport_id:5\n"
+                );
+                return Ok(list.into_bytes());
+            }
+            if args.len() < 2 || args[1] != SERIAL {
+                return Err(format!("unexpected adb command: {}", args.join(" ")));
+            }
+            let rest = &args[2..];
+            match rest {
+                ["get-state"] => Ok(b"device".to_vec()),
+                ["shell", "getprop", "ro.build.version.sdk"] => Ok(b"35".to_vec()),
+                ["shell", "getprop", "ro.build.version.release"] => Ok(b"15".to_vec()),
+                ["shell", "monkey", "-p", pkg, "-c", "android.intent.category.LAUNCHER", "1"] => {
+                    let pkg = *pkg;
+                    if pkg != OFFLINE_PACKAGE && pkg != PACKAGE {
+                        return Err(format!("unexpected package: {pkg}"));
+                    }
+                    let mut scene = self.0.borrow_mut();
+                    scene.launches.push(pkg.to_string());
+                    if pkg == OFFLINE_PACKAGE && !scene.offline_installed {
+                        Err("** No activities found to run, monkey aborted.".into())
+                    } else {
+                        Ok(b"Events injected: 1".to_vec())
+                    }
+                }
+                ["exec-out", "screencap", "-p"] => {
+                    let kind = {
+                        let mut scene = self.0.borrow_mut();
+                        if matches!(
+                            scene.stage,
+                            FlowStage::CheckinComplete | FlowStage::CheckinTransition
+                        ) {
+                            scene.stage_shots += 1;
+                            if scene.stage_shots >= 2 {
+                                scene.advance();
+                            }
+                        }
+                        scene.screen()
+                    };
+                    Ok(screen_png(kind))
+                }
+                ["shell", "input", "tap", x, y] => {
+                    let x: u32 = x.parse().map_err(|_| "bad tap x".to_owned())?;
+                    let y: u32 = y.parse().map_err(|_| "bad tap y".to_owned())?;
+                    let mut scene = self.0.borrow_mut();
+                    scene.taps.push((x, y));
+                    let stage = scene.stage;
+                    match stage {
+                        FlowStage::Title if (x, y) == TAP_POINT => scene.advance(),
+                        FlowStage::AccountUnbound if (x, y) == (542, 1082) => scene.advance(),
+                        FlowStage::CheckinClaimable if (x, y) == (316, 838) => scene.advance(),
+                        FlowStage::CheckinReward if (x, y) == (540, 1750) => scene.advance(),
+                        FlowStage::CheckinClaimed if (x, y) == (540, 1750) => scene.advance(),
+                        FlowStage::Popup if (x, y) == POPUP_BOX_POINT && !scene.popup_checked => {
+                            scene.popup_checked = true;
+                        }
+                        FlowStage::Popup if (x, y) == POPUP_CLOSE_POINT && scene.popup_checked => {
+                            scene.advance();
+                        }
+                        _ => return Err(format!("unexpected tap ({x}, {y}) during {stage:?}")),
+                    }
+                    Ok(Vec::new())
+                }
+                ["shell", "input", "keyevent", "4"] => {
+                    let mut scene = self.0.borrow_mut();
+                    scene.backs += 1;
+                    let stage = scene.stage;
+                    match stage {
+                        FlowStage::EventYearEnd
+                        | FlowStage::EventWinter
+                        | FlowStage::EventWelcome => {
+                            scene.advance();
+                            Ok(Vec::new())
+                        }
+                        _ => Err(format!("unexpected back during {stage:?}")),
+                    }
+                }
+                ["shell", "uiautomator", "dump", "/data/local/tmp/maaxxl-ui.xml"] => {
+                    Ok(b"UI hierchary dumped to: /data/local/tmp/maaxxl-ui.xml".to_vec())
+                }
+                ["exec-out", "cat", "/data/local/tmp/maaxxl-ui.xml"] => {
+                    Ok(br#"<hierarchy rotation="0"></hierarchy>"#.to_vec())
+                }
+                ["shell", "rm", "-f", "/data/local/tmp/maaxxl-ui.xml"] => Ok(Vec::new()),
+                other => Err(format!("unexpected adb command: {other:?}")),
+            }
+        }
+    }
+
+    fn flow_fake(offline_installed: bool, stages: &[FlowStage]) -> Adb<FlowFake> {
+        Adb(FlowFake(RefCell::new(FlowScene::new(
+            offline_installed,
+            stages,
+        ))))
+    }
+
+    #[test]
+    fn login_prefers_offline_package_and_falls_back_to_official() {
+        let offline = flow_fake(true, &[FlowStage::Title, FlowStage::Lobby]);
+        let outcome = login(&offline, &fake_device()).unwrap();
+        assert_eq!(outcome.package, OFFLINE_PACKAGE);
+        assert_eq!(outcome.title_taps, 1);
+        {
+            let scene = offline.0 .0.borrow();
+            assert_eq!(scene.launches, vec![OFFLINE_PACKAGE.to_string()]);
+            assert_eq!(scene.taps, vec![TAP_POINT]);
+        }
+
+        let fallback = flow_fake(false, &[FlowStage::Title, FlowStage::Lobby]);
+        let outcome = login(&fallback, &fake_device()).unwrap();
+        assert_eq!(outcome.package, PACKAGE);
+        assert_eq!(outcome.title_taps, 1);
+        {
+            let scene = fallback.0 .0.borrow();
+            assert_eq!(
+                scene.launches,
+                vec![OFFLINE_PACKAGE.to_string(), PACKAGE.to_string()]
+            );
+            assert_eq!(scene.taps, vec![TAP_POINT]);
+        }
+    }
+
+    #[test]
+    fn login_stops_on_notify_permission_and_health_warning_gates() {
+        for (stage, expected) in [
+            (FlowStage::NotifyPermission, NOTIFY_PERMISSION_ERROR),
+            (FlowStage::HealthWarning, HEALTH_WARNING_ERROR),
+        ] {
+            let adb = flow_fake(true, &[stage, FlowStage::Lobby]);
+            let error = login(&adb, &fake_device()).unwrap_err();
+            assert_eq!(error, expected);
+            let scene = adb.0 .0.borrow();
+            assert_eq!(scene.stage, stage);
+            assert!(scene.taps.is_empty(), "system gates must not be tapped");
+            assert_eq!(scene.backs, 0);
+        }
+    }
+
+    #[test]
+    fn login_clears_new_popups_before_recommend_and_enters_lobby() {
+        let adb = flow_fake(
+            true,
+            &[
+                FlowStage::Title,
+                FlowStage::AccountUnbound,
+                FlowStage::EventYearEnd,
+                FlowStage::EventWinter,
+                FlowStage::EventWelcome,
+                FlowStage::CheckinComplete,
+                FlowStage::CheckinClaimable,
+                FlowStage::CheckinTransition,
+                FlowStage::CheckinReward,
+                FlowStage::CheckinClaimed,
+                FlowStage::Popup,
+                FlowStage::Lobby,
+            ],
+        );
+        let outcome = login(&adb, &fake_device()).unwrap();
+        assert_eq!(outcome.package, OFFLINE_PACKAGE);
+        assert_eq!(outcome.update_taps, 0);
+        assert_eq!(outcome.title_taps, 1);
+        assert_eq!(outcome.popup_taps, 6);
+        assert_eq!(outcome.popup_backs, 3);
+        assert_eq!(outcome.native_logins, 0);
+        assert_eq!((outcome.frame.width, outcome.frame.height), CANVAS);
+        let scene = adb.0 .0.borrow();
+        assert_eq!(scene.stage, FlowStage::Lobby);
+        assert_eq!(scene.backs, 3);
+        assert_eq!(
+            scene.taps,
+            vec![
+                TAP_POINT,
+                (542, 1082),
+                (316, 838),
+                (540, 1750),
+                (540, 1750),
+                POPUP_BOX_POINT,
+                POPUP_CLOSE_POINT,
+            ]
+        );
     }
 }

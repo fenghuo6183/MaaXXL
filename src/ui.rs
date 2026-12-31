@@ -3036,11 +3036,21 @@ impl App {
                         outcome.frame.width, outcome.frame.height
                     ));
                     self.append_log(&format!(
-                        "用时 {:.1} 秒，更新确认点击 {} 次，点击 TAP TO START {} 次，主页推荐弹窗点击 {} 次，账号密码自动登录 {} 次。",
+                        "本次启动：{}（{}）。",
+                        if outcome.package == login::OFFLINE_PACKAGE {
+                            "XXL 离线版"
+                        } else {
+                            "XXL 正式版"
+                        },
+                        outcome.package
+                    ));
+                    self.append_log(&format!(
+                        "用时 {:.1} 秒，更新确认点击 {} 次，点击 TAP TO START {} 次，弹窗点击 {} 次，弹窗返回 {} 次，账号密码自动登录 {} 次。",
                         outcome.elapsed.as_secs_f64(),
                         outcome.update_taps,
                         outcome.title_taps,
                         outcome.popup_taps,
+                        outcome.popup_backs,
                         outcome.native_logins
                     ));
                 }

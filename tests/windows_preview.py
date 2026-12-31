@@ -710,7 +710,8 @@ def test(adb, appdata):
     assert not enabled(ALL) and not enabled(NONE) and not enabled(CONNECT) and not enabled(LOGIN)
     assert enabled(CHECK_GUILD) and enabled(CLEAR), "tasks and clear remain responsive while waiting"
     log_has("登录流程完成：已进入 XXL 游戏大厅（1080×1920）。", 15)
-    log_has("更新确认点击 0 次，点击 TAP TO START 1 次，主页推荐弹窗点击 0 次，账号密码自动登录 0 次。")
+    log_has("本次启动：XXL 正式版（com.nightfun.xxlwoofia）。")
+    log_has("更新确认点击 0 次，点击 TAP TO START 1 次，弹窗点击 0 次，弹窗返回 0 次，账号密码自动登录 0 次。")
     assert (clear / "title_tapped").read_text() == "540 1765"
     assert not (clear / "tapped").exists() and not (clear / "unknown_tap").exists()
     (clear / "slow").unlink(missing_ok=True)
@@ -725,7 +726,7 @@ def test(adb, appdata):
     for name in ["tapped", "title_tapped", "slow", "unknown_tap"]:
         (clear / name).unlink(missing_ok=True)
     click(LOGIN)
-    log_has("更新确认点击 1 次，点击 TAP TO START 1 次，主页推荐弹窗点击 0 次，账号密码自动登录 0 次。", 15)
+    log_has("更新确认点击 1 次，点击 TAP TO START 1 次，弹窗点击 0 次，弹窗返回 0 次，账号密码自动登录 0 次。", 15)
     assert (clear / "tapped").read_text() == "540 1000", (clear / "tapped").read_text()
     assert (clear / "title_tapped").read_text() == "540 1765"
     assert "登录流程完成：已进入 XXL 游戏大厅（1080×1920）。" in read(LOG)
@@ -740,7 +741,7 @@ def test(adb, appdata):
     (clear / "popup").touch()
     click(LOGIN)
     log_has("登录流程完成：已进入 XXL 游戏大厅（1080×1920）。", 15)
-    log_has("主页推荐弹窗点击 2 次，账号密码自动登录 0 次。", 15)
+    log_has("弹窗点击 2 次，弹窗返回 0 次，账号密码自动登录 0 次。", 15)
     assert (clear / "title_tapped").read_text() == "540 1765"
     assert (clear / "popup_ticked").read_text() == "450 1820"
     assert (clear / "popup_closed").read_text() == "63 1811"
@@ -757,7 +758,7 @@ def test(adb, appdata):
     (clear / "popup_prechecked").touch()
     click(LOGIN)
     log_has("登录流程完成：已进入 XXL 游戏大厅（1080×1920）。", 15)
-    log_has("主页推荐弹窗点击 1 次，账号密码自动登录 0 次。", 15)
+    log_has("弹窗点击 1 次，弹窗返回 0 次，账号密码自动登录 0 次。", 15)
     assert not (clear / "popup_ticked").exists(), "checked checkbox must not be tapped"
     assert (clear / "popup_closed").read_text() == "63 1811"
     assert not (clear / "unknown_tap").exists()
