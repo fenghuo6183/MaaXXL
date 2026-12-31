@@ -34,46 +34,50 @@
             <button class="btn sm" type="button">清空</button>
           </div>
         </div>
-        <div class="tasklist-body">
-          <div class="task sel">
-            <span class="cb"><svg viewBox="0 0 12 12" fill="none" stroke="#FFFFFF" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2.2 6.3 4.9 9l4.9-5.6"/></svg></span>
-            <span class="ico"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4h4a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 15 16h-4"/><path d="M3 10h9.5M9.5 6.5 13 10l-3.5 3.5"/></svg></span>
-            <span class="t-name">登录</span>
-            <span class="t-actions">
-              <button class="iconbtn t-gear" type="button" title="任务设置" aria-label="任务设置"><svg class="i-gear" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="5.4"/><circle cx="10" cy="10" r="2.2"/><path d="M10 2.4v2.2M10 15.4v2.2M2.4 10h2.2M15.4 10h2.2M4.63 4.63l1.56 1.56M13.81 13.81l1.56 1.56M15.37 4.63l-1.56 1.56M6.19 13.81l-1.56 1.56"/></svg><svg class="i-grip" viewBox="0 0 20 20" fill="currentColor"><circle cx="7.6" cy="5" r="1.25"/><circle cx="12.4" cy="5" r="1.25"/><circle cx="7.6" cy="10" r="1.25"/><circle cx="12.4" cy="10" r="1.25"/><circle cx="7.6" cy="15" r="1.25"/><circle cx="12.4" cy="15" r="1.25"/></svg></button>
-              <label class="dragbtn" for="dragMode" title="拖动排序"><svg class="i-drag" viewBox="0 0 20 20" fill="currentColor"><circle cx="7.6" cy="5" r="1.25"/><circle cx="12.4" cy="5" r="1.25"/><circle cx="7.6" cy="10" r="1.25"/><circle cx="12.4" cy="10" r="1.25"/><circle cx="7.6" cy="15" r="1.25"/><circle cx="12.4" cy="15" r="1.25"/></svg><svg class="i-done" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 10.3 3.6 3.6 7.4-7.6"/></svg><span class="lbl-normal">拖动</span><span class="lbl-done">完成</span></label>
-            </span>
+        <div class="taskgrid">
+          <div class="trow">
+            <div class="task sel">
+                        <span class="cb"><svg viewBox="0 0 12 12" fill="none" stroke="#FFFFFF" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2.2 6.3 4.9 9l4.9-5.6"/></svg></span>
+                        <span class="ico"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4h4a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 15 16h-4"/><path d="M3 10h9.5M9.5 6.5 13 10l-3.5 3.5"/></svg></span>
+                        <span class="t-name">登录</span>
+                        <span class="t-actions">
+                          <button class="iconbtn t-gear" type="button" title="任务设置" aria-label="任务设置"><svg class="i-gear" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="5.4"/><circle cx="10" cy="10" r="2.2"/><path d="M10 2.4v2.2M10 15.4v2.2M2.4 10h2.2M15.4 10h2.2M4.63 4.63l1.56 1.56M13.81 13.81l1.56 1.56M15.37 4.63l-1.56 1.56M6.19 13.81l-1.56 1.56"/></svg><svg class="i-grip" viewBox="0 0 20 20" fill="currentColor"><circle cx="7.6" cy="5" r="1.25"/><circle cx="12.4" cy="5" r="1.25"/><circle cx="7.6" cy="10" r="1.25"/><circle cx="12.4" cy="10" r="1.25"/><circle cx="7.6" cy="15" r="1.25"/><circle cx="12.4" cy="15" r="1.25"/></svg></button>
+                          <label class="dragbtn" for="dragMode" title="拖动排序"><svg class="i-drag" viewBox="0 0 20 20" fill="currentColor"><circle cx="7.6" cy="5" r="1.25"/><circle cx="12.4" cy="5" r="1.25"/><circle cx="7.6" cy="10" r="1.25"/><circle cx="12.4" cy="10" r="1.25"/><circle cx="7.6" cy="15" r="1.25"/><circle cx="12.4" cy="15" r="1.25"/></svg><svg class="i-done" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 10.3 3.6 3.6 7.4-7.6"/></svg><span class="lbl-normal">拖动</span><span class="lbl-done">完成</span></label>
+                        </span>
+                      </div>
+            <div class="task ck">
+                        <span class="cb"><svg viewBox="0 0 12 12" fill="none" stroke="#FFFFFF" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2.2 6.3 4.9 9l4.9-5.6"/></svg></span>
+                        <span class="ico"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="5.5"/><path d="M10 2v5M10 13v5M2 10h5M13 10h5"/></svg></span>
+                        <span class="t-name">出击</span>
+                        <span class="t-actions">
+                          <button class="iconbtn t-gear" type="button" title="任务设置" aria-label="任务设置"><svg class="i-gear" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="5.4"/><circle cx="10" cy="10" r="2.2"/><path d="M10 2.4v2.2M10 15.4v2.2M2.4 10h2.2M15.4 10h2.2M4.63 4.63l1.56 1.56M13.81 13.81l1.56 1.56M15.37 4.63l-1.56 1.56M6.19 13.81l-1.56 1.56"/></svg><svg class="i-grip" viewBox="0 0 20 20" fill="currentColor"><circle cx="7.6" cy="5" r="1.25"/><circle cx="12.4" cy="5" r="1.25"/><circle cx="7.6" cy="10" r="1.25"/><circle cx="12.4" cy="10" r="1.25"/><circle cx="7.6" cy="15" r="1.25"/><circle cx="12.4" cy="15" r="1.25"/></svg></button>
+                          <label class="dragbtn" for="dragMode" title="拖动排序"><svg class="i-drag" viewBox="0 0 20 20" fill="currentColor"><circle cx="7.6" cy="5" r="1.25"/><circle cx="12.4" cy="5" r="1.25"/><circle cx="7.6" cy="10" r="1.25"/><circle cx="12.4" cy="10" r="1.25"/><circle cx="7.6" cy="15" r="1.25"/><circle cx="12.4" cy="15" r="1.25"/></svg><svg class="i-done" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 10.3 3.6 3.6 7.4-7.6"/></svg><span class="lbl-normal">拖动</span><span class="lbl-done">完成</span></label>
+                        </span>
+                      </div>
           </div>
-          <div class="task ck">
-            <span class="cb"><svg viewBox="0 0 12 12" fill="none" stroke="#FFFFFF" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2.2 6.3 4.9 9l4.9-5.6"/></svg></span>
-            <span class="ico"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="5.5"/><path d="M10 2v5M10 13v5M2 10h5M13 10h5"/></svg></span>
-            <span class="t-name">出击</span>
-            <span class="t-actions">
-              <button class="iconbtn t-gear" type="button" title="任务设置" aria-label="任务设置"><svg class="i-gear" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="5.4"/><circle cx="10" cy="10" r="2.2"/><path d="M10 2.4v2.2M10 15.4v2.2M2.4 10h2.2M15.4 10h2.2M4.63 4.63l1.56 1.56M13.81 13.81l1.56 1.56M15.37 4.63l-1.56 1.56M6.19 13.81l-1.56 1.56"/></svg><svg class="i-grip" viewBox="0 0 20 20" fill="currentColor"><circle cx="7.6" cy="5" r="1.25"/><circle cx="12.4" cy="5" r="1.25"/><circle cx="7.6" cy="10" r="1.25"/><circle cx="12.4" cy="10" r="1.25"/><circle cx="7.6" cy="15" r="1.25"/><circle cx="12.4" cy="15" r="1.25"/></svg></button>
-              <label class="dragbtn" for="dragMode" title="拖动排序"><svg class="i-drag" viewBox="0 0 20 20" fill="currentColor"><circle cx="7.6" cy="5" r="1.25"/><circle cx="12.4" cy="5" r="1.25"/><circle cx="7.6" cy="10" r="1.25"/><circle cx="12.4" cy="10" r="1.25"/><circle cx="7.6" cy="15" r="1.25"/><circle cx="12.4" cy="15" r="1.25"/></svg><svg class="i-done" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 10.3 3.6 3.6 7.4-7.6"/></svg><span class="lbl-normal">拖动</span><span class="lbl-done">完成</span></label>
-            </span>
-          </div>
-          <div class="task ck">
-            <span class="cb"><svg viewBox="0 0 12 12" fill="none" stroke="#FFFFFF" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2.2 6.3 4.9 9l4.9-5.6"/></svg></span>
-            <span class="ico"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h12l-1 9.5H5z"/><path d="M7.5 7V5.5a2.5 2.5 0 0 1 5 0V7"/></svg></span>
-            <span class="t-name">市集</span>
-            <span class="t-actions">
-              <button class="iconbtn t-gear" type="button" title="任务设置" aria-label="任务设置"><svg class="i-gear" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="5.4"/><circle cx="10" cy="10" r="2.2"/><path d="M10 2.4v2.2M10 15.4v2.2M2.4 10h2.2M15.4 10h2.2M4.63 4.63l1.56 1.56M13.81 13.81l1.56 1.56M15.37 4.63l-1.56 1.56M6.19 13.81l-1.56 1.56"/></svg><svg class="i-grip" viewBox="0 0 20 20" fill="currentColor"><circle cx="7.6" cy="5" r="1.25"/><circle cx="12.4" cy="5" r="1.25"/><circle cx="7.6" cy="10" r="1.25"/><circle cx="12.4" cy="10" r="1.25"/><circle cx="7.6" cy="15" r="1.25"/><circle cx="12.4" cy="15" r="1.25"/></svg></button>
-              <label class="dragbtn" for="dragMode" title="拖动排序"><svg class="i-drag" viewBox="0 0 20 20" fill="currentColor"><circle cx="7.6" cy="5" r="1.25"/><circle cx="12.4" cy="5" r="1.25"/><circle cx="7.6" cy="10" r="1.25"/><circle cx="12.4" cy="10" r="1.25"/><circle cx="7.6" cy="15" r="1.25"/><circle cx="12.4" cy="15" r="1.25"/></svg><svg class="i-done" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 10.3 3.6 3.6 7.4-7.6"/></svg><span class="lbl-normal">拖动</span><span class="lbl-done">完成</span></label>
-            </span>
+          <div class="trow">
+            <div class="task ck">
+                        <span class="cb"><svg viewBox="0 0 12 12" fill="none" stroke="#FFFFFF" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2.2 6.3 4.9 9l4.9-5.6"/></svg></span>
+                        <span class="ico"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h12l-1 9.5H5z"/><path d="M7.5 7V5.5a2.5 2.5 0 0 1 5 0V7"/></svg></span>
+                        <span class="t-name">市集</span>
+                        <span class="t-actions">
+                          <button class="iconbtn t-gear" type="button" title="任务设置" aria-label="任务设置"><svg class="i-gear" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="5.4"/><circle cx="10" cy="10" r="2.2"/><path d="M10 2.4v2.2M10 15.4v2.2M2.4 10h2.2M15.4 10h2.2M4.63 4.63l1.56 1.56M13.81 13.81l1.56 1.56M15.37 4.63l-1.56 1.56M6.19 13.81l-1.56 1.56"/></svg><svg class="i-grip" viewBox="0 0 20 20" fill="currentColor"><circle cx="7.6" cy="5" r="1.25"/><circle cx="12.4" cy="5" r="1.25"/><circle cx="7.6" cy="10" r="1.25"/><circle cx="12.4" cy="10" r="1.25"/><circle cx="7.6" cy="15" r="1.25"/><circle cx="12.4" cy="15" r="1.25"/></svg></button>
+                          <label class="dragbtn" for="dragMode" title="拖动排序"><svg class="i-drag" viewBox="0 0 20 20" fill="currentColor"><circle cx="7.6" cy="5" r="1.25"/><circle cx="12.4" cy="5" r="1.25"/><circle cx="7.6" cy="10" r="1.25"/><circle cx="12.4" cy="10" r="1.25"/><circle cx="7.6" cy="15" r="1.25"/><circle cx="12.4" cy="15" r="1.25"/></svg><svg class="i-done" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 10.3 3.6 3.6 7.4-7.6"/></svg><span class="lbl-normal">拖动</span><span class="lbl-done">完成</span></label>
+                        </span>
+                      </div>
+            <details class="add-wrap">
+                      <summary class="add-task"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M10 4.5v11M4.5 10h11"/></svg>添加任务</summary>
+                      <div class="add-menu">
+                        <div class="add-menu-head">可添加的任务</div>
+                        <div class="add-item dis"><span class="ai-ico"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2.8 16 5v4.6c0 3.6-2.4 6.6-6 7.9-3.6-1.3-6-4.3-6-7.9V5z"/></svg></span><span class="nm">公会</span><span class="st neutral">待开发</span></div>
+                        <div class="add-item dis"><span class="ai-ico"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 16.5s-5.8-3.4-5.8-7.7A3.3 3.3 0 0 1 10 6.2a3.3 3.3 0 0 1 5.8 2.6c0 4.3-5.8 7.7-5.8 7.7z"/></svg></span><span class="nm">培欲</span><span class="st neutral">待开发</span></div>
+                        <div class="add-item dis"><span class="ai-ico"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="14" height="10.5" rx="2"/><path d="M7.5 6V4.8A1.8 1.8 0 0 1 9.3 3h1.4a1.8 1.8 0 0 1 1.8 1.8V6"/></svg></span><span class="nm">打工</span><span class="st neutral">待开发</span></div>
+                        <div class="add-item dis"><span class="ai-ico"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2.5 11.7 8.3 17.5 10l-5.8 1.7L10 17.5l-1.7-5.8L2.5 10l5.8-1.7z"/></svg></span><span class="nm">召唤</span><span class="st neutral">待开发</span></div>
+                        <div class="add-item dis"><span class="ai-ico"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="14" height="14" rx="3"/><path d="m6.5 10 2.2 2.2 4.6-4.6"/></svg></span><span class="nm">任务</span><span class="st neutral">待开发</span></div>
+                      </div>
+                    </details>
           </div>
         </div>
-        <details class="add-wrap">
-          <summary class="add-task"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M10 4.5v11M4.5 10h11"/></svg>添加任务</summary>
-          <div class="add-menu">
-            <div class="add-menu-head">可添加的任务</div>
-            <div class="add-item dis"><span class="ai-ico"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2.8 16 5v4.6c0 3.6-2.4 6.6-6 7.9-3.6-1.3-6-4.3-6-7.9V5z"/></svg></span><span class="nm">公会</span><span class="st neutral">待开发</span></div>
-            <div class="add-item dis"><span class="ai-ico"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 16.5s-5.8-3.4-5.8-7.7A3.3 3.3 0 0 1 10 6.2a3.3 3.3 0 0 1 5.8 2.6c0 4.3-5.8 7.7-5.8 7.7z"/></svg></span><span class="nm">培欲</span><span class="st neutral">待开发</span></div>
-            <div class="add-item dis"><span class="ai-ico"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="14" height="10.5" rx="2"/><path d="M7.5 6V4.8A1.8 1.8 0 0 1 9.3 3h1.4a1.8 1.8 0 0 1 1.8 1.8V6"/></svg></span><span class="nm">打工</span><span class="st neutral">待开发</span></div>
-            <div class="add-item dis"><span class="ai-ico"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2.5 11.7 8.3 17.5 10l-5.8 1.7L10 17.5l-1.7-5.8L2.5 10l5.8-1.7z"/></svg></span><span class="nm">召唤</span><span class="st neutral">待开发</span></div>
-            <div class="add-item dis"><span class="ai-ico"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="14" height="14" rx="3"/><path d="m6.5 10 2.2 2.2 4.6-4.6"/></svg></span><span class="nm">任务</span><span class="st neutral">待开发</span></div>
-          </div>
-        </details>
       </section>
 
       <section class="panel settings-panel">
