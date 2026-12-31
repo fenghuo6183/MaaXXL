@@ -421,8 +421,22 @@ pub(crate) fn mumu_adb() -> Option<PathBuf> {
             };
             if status == 0 {
                 let len = buffer.iter().position(|v| *v == 0).unwrap_or(buffer.len());
-                let path =
-                    PathBuf::from(OsString::from_wide(&buffer[..len])).join("nx_main/adb.exe");
+                let root = PathBuf::from(OsString::from_wide(&buffer[..len]));
+                let mut versioned = std::fs::read_dir(root.join("nx_device"))
+                    .ok()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|entry| entry.ok())
+                    .map(|entry| entry.path().join("shell/adb.exe"))
+                    .filter(|path| path.is_file())
+                    .collect::<Vec<_>>();
+                versioned.sort();
+                if let Some(path) = versioned.pop() {
+                    if path.is_absolute() && !path.to_string_lossy().starts_with("\\\\") {
+                        return Some(path);
+                    }
+                }
+                let path = root.join("nx_main/adb.exe");
                 if path.is_absolute()
                     && !path.to_string_lossy().starts_with("\\\\")
                     && path.is_file()
