@@ -94,6 +94,40 @@ fn offline_profile_matches_page_and_mixed_rows_at_double_resolution() {
 }
 
 #[test]
+fn declared_states_allow_a_page_without_a_paid_button() {
+    let pack = Pack::new("three-states");
+    let path = pack.0.join("profile.json");
+    let json = fs::read_to_string(&path).unwrap();
+    fs::remove_file(pack.0.join("paid.png")).unwrap();
+    pack.config(&json.replace(
+        "\"buttons\":[[8,32,24,16],[56,32,24,16]]",
+        "\"states\":[\"claimable\",\"claimed\",\"incomplete\"],\"buttons\":[[8,32,24,16],[56,32,24,16]]",
+    ));
+    let profile = Profile::load(&path).unwrap();
+    let result = profile.inspect_rows(&pack.scaled_scene(96, 64));
+    assert_eq!(
+        result.text,
+        "页面 · 日常任务  /  双标记匹配\r\n第 1 行 · 可领\r\n第 2 行 · 无法判断（不匹配）"
+    );
+}
+
+#[test]
+fn invalid_declared_states_are_rejected() {
+    let pack = Pack::new("states-invalid");
+    let path = pack.0.join("profile.json");
+    let json = fs::read_to_string(&path).unwrap();
+    for states in [
+        "[]",
+        "[\"claimable\",\"claimable\"]",
+        "[\"unknown\"]",
+        "[\"paid\",\"bogus\"]",
+    ] {
+        pack.config(&json.replace("\"buttons\":", &format!("\"states\":{states},\"buttons\":")));
+        assert!(Profile::load(&path).is_err(), "{states}");
+    }
+}
+
+#[test]
 fn row_rectangles_cover_fractional_pixels_on_each_image_axis() {
     let pack = Pack::new("scaled");
     let profile = Profile::load(&pack.0.join("profile.json")).unwrap();

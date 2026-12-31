@@ -42,6 +42,10 @@ struct Layout {
     canvas: [u32; 2],
     anchors: [Area; 2],
     buttons: Vec<Area>,
+    /// Optional state subset for pages that do not contain all four buttons.
+    /// When omitted, all four default states are required (backward compatible).
+    #[serde(default)]
+    states: Option<Vec<String>>,
 }
 
 impl Layout {
@@ -54,6 +58,21 @@ impl Layout {
             || !matches!(self.page.as_str(), "daily" | "login")
         {
             return Err("不支持的模板版本、来源或页面。".into());
+        }
+        if let Some(states) = &self.states {
+            if states.is_empty() {
+                return Err("模板至少需要声明一种按钮状态。".into());
+            }
+            for (i, name) in states.iter().enumerate() {
+                if !STATES.iter().any(|(key, _)| key == name) {
+                    return Err(format!(
+                        "未知的按钮状态：{name}。只支持 claimable、claimed、incomplete、paid。"
+                    ));
+                }
+                if states[..i].contains(name) {
+                    return Err(format!("按钮状态重复：{name}。"));
+                }
+            }
         }
         let [w, h] = self.canvas;
         if w > 16384 || h > 16384 || !(1..=12).contains(&self.buttons.len()) {
@@ -87,6 +106,7 @@ pub struct Profile {
     layout: Layout,
     anchors: [Frame; 2],
     buttons: Vec<Frame>,
+    labels: Vec<&'static str>,
 }
 
 #[derive(Debug)]
@@ -161,7 +181,15 @@ impl Profile {
             load("anchor1", layout.anchors[0])?,
             load("anchor2", layout.anchors[1])?,
         ];
-        let buttons: Vec<Frame> = STATES
+        let selected: Vec<(&'static str, &'static str)> = STATES
+            .iter()
+            .copied()
+            .filter(|(name, _)| match &layout.states {
+                Some(states) => states.iter().any(|declared| declared == name),
+                None => true,
+            })
+            .collect();
+        let buttons: Vec<Frame> = selected
             .iter()
             .map(|(name, _)| load(name, layout.buttons[0]))
             .collect::<Result<_, _>>()?;
@@ -179,6 +207,7 @@ impl Profile {
             layout,
             anchors,
             buttons,
+            labels: selected.iter().map(|(_, label)| *label).collect(),
         })
     }
 
@@ -235,13 +264,13 @@ impl Profile {
                 .buttons
                 .iter()
                 .map(|t| self.distance(image, area, t))
-                .zip(STATES)
+                .zip(self.labels.iter().copied())
                 .collect();
             scores.sort_by(|a, b| a.0.total_cmp(&b.0));
-            let (best, (_, label)) = scores[0];
+            let (best, label) = scores[0];
             let label = if best > 0.075 {
                 "无法判断（不匹配）"
-            } else if scores[1].0 < best * 1.5 + 0.025 {
+            } else if scores.len() > 1 && scores[1].0 < best * 1.5 + 0.025 {
                 "无法判断（相似）"
             } else {
                 label
