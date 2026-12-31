@@ -16,6 +16,28 @@ class PreviewTest {
         string[] names = new string[] { "market_active", "market_mode", "market_page", "market_mask0", "market_mask1", "market_kind", "market_pending", "market_swipes", "market_taps", "market_swipes_log" };
         for (int i = 0; i < names.Length; i++) RemoveFile(Path.Combine(here, names[i]));
     }
+    static string SausageStage(string here) {
+        string stage = ReadText(Path.Combine(here, "sausage_stage"));
+        return stage == "" ? "lobby" : stage;
+    }
+    static void SausageTap(string here, string coords) {
+        File.AppendAllText(Path.Combine(here, "sausage_taps"), coords + "\n");
+        string stage = SausageStage(here);
+        string next = "";
+        if (stage == "lobby" && coords == "839 706") next = "open";
+        else if (stage == "open" && coords == "723 1701") next = "overlay";
+        else if (stage == "overlay" && coords == "540 1824") next = "result";
+        else if (stage == "result" && coords == "58 1834") next = "closed";
+        else if (stage == "closed" && coords == "58 1834") next = "story";
+        else if (stage == "story" && coords == "1017 1830") next = "main";
+        if (next != "") File.WriteAllText(Path.Combine(here, "sausage_stage"), next);
+        else File.WriteAllText(Path.Combine(here, "unknown_tap"), "sausage " + stage + " " + coords);
+    }
+    static void SausageBack(string here) {
+        File.AppendAllText(Path.Combine(here, "sausage_backs"), "4\n");
+        if (SausageStage(here) == "main") File.WriteAllText(Path.Combine(here, "sausage_stage"), "lobby");
+        else File.WriteAllText(Path.Combine(here, "unknown_tap"), "sausage back " + SausageStage(here));
+    }
     static string MarketScreen(string here) {
         string mode = ReadText(Path.Combine(here, "market_mode"));
         if (mode == "panel") {
@@ -193,6 +215,7 @@ class PreviewTest {
         string popupTicked = Path.Combine(here, "popup_ticked");
         string popupClosed = Path.Combine(here, "popup_closed");
         string marketActive = Path.Combine(here, "market_active");
+        string sausageActive = Path.Combine(here, "sausage_active");
         string questActive = Path.Combine(here, "quest_active");
         string workActive = Path.Combine(here, "work_active");
         switch (cmd) {
@@ -218,7 +241,9 @@ class PreviewTest {
                     System.Threading.Thread.Sleep(1200);
                 }
                 string screen;
-                if (File.Exists(questActive))
+                if (File.Exists(sausageActive))
+                    screen = Path.Combine(here, "sausage-" + SausageStage(here) + ".png");
+                else if (File.Exists(questActive))
                     screen = QuestScreen(here);
                 else if (File.Exists(Path.Combine(here, "quest_returned")))
                     screen = Path.Combine(here, "quest-lobby.png");
@@ -259,6 +284,10 @@ class PreviewTest {
                 const string tapPrefix = "-s 127.0.0.1:16384 shell input tap ";
                 if (cmd.StartsWith(tapPrefix)) {
                     string coords = cmd.Substring(tapPrefix.Length);
+                    if (File.Exists(sausageActive)) {
+                        SausageTap(here, coords);
+                        break;
+                    }
                     if (File.Exists(questActive)) {
                         File.AppendAllText(Path.Combine(here, "quest_taps"), coords + "\n");
                         QuestTap(here, coords);
@@ -306,6 +335,15 @@ class PreviewTest {
                         break;
                     }
                     File.WriteAllText(unknownTap, "swipe " + rest);
+                    break;
+                }
+                const string keyPrefix = "-s 127.0.0.1:16384 shell input keyevent ";
+                if (cmd.StartsWith(keyPrefix)) {
+                    if (File.Exists(sausageActive)) {
+                        SausageBack(here);
+                        break;
+                    }
+                    File.WriteAllText(unknownTap, "key " + cmd.Substring(keyPrefix.Length));
                     break;
                 }
                 return 10;

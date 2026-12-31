@@ -71,14 +71,14 @@ callback = C.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
  SORTIE_MODE_STORY, SORTIE_MODE_SIDE, SORTIE_MODE_ACTIVITY,
  SORTIE_MODE_CHALLENGE, SORTIE_ACTION,
  SORTIE_DIFF_NORMAL, SORTIE_DIFF_HARD, SORTIE_TARGET_CAPTION,
- SORTIE_CHAPTER, SORTIE_STAGE) = (
+ SORTIE_CHAPTER, SORTIE_STAGE, CHECK_SAUSAGE) = (
  100, 101, 102, 103, 104, 106, 108, 109, 111, 112, 113, 114, 115, 127, 128,
  129, 131, 132, 133, 134, 135, 136, 137, 138, 139, 116, 117, 118, 119, 120,
  121, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153,
-  154, 155, 156, 157, 158, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169)
+  154, 155, 156, 157, 158, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170)
 TASKS = [CHECK_LOGIN, CHECK_GUILD, CHECK_PET, CHECK_SORTIE, CHECK_WORK,
-         CHECK_SUMMON, CHECK_QUEST, CHECK_MARKET]
-TASK_NAMES = ["登录", "公会", "培欲", "出击", "打工", "召唤", "任务", "市集"]
+         CHECK_SUMMON, CHECK_QUEST, CHECK_MARKET, CHECK_SAUSAGE]
+TASK_NAMES = ["登录", "公会", "培欲", "出击", "打工", "召唤", "任务", "市集", "香肠伯"]
 MARKET_OPTIONS = [OPT_SILVER_20, OPT_SILVER_50, OPT_GOLD_20, OPT_GOLD_50,
                   OPT_COIN_SILVER, OPT_COIN_GOLD]
 SORTIE_MODES = [SORTIE_MODE_STORY, SORTIE_MODE_SIDE, SORTIE_MODE_ACTIVITY,
@@ -520,6 +520,29 @@ def write_market_frames(adb):
     for kind in ["free", "coin", "diamond"]:
         market_panel_frame(kind).save(adb.with_name(f"market-panel-{kind}.png"))
     market_reward_frame().save(adb.with_name("market-reward.png"))
+SAUSAGE_DIR = ROOT / "assets" / "sausage"
+
+def sausage_frame(parts=(), rects=()):
+    img = Image.new("RGB", (1080, 1920), (30, 34, 38))
+    for name, x, y in parts:
+        with Image.open(SAUSAGE_DIR / name) as tpl:
+            img.paste(tpl.convert("RGB"), (x, y))
+    for x, y, w, h, color in rects:
+        fill_rect(img, x, y, w, h, color)
+    return img
+
+def write_sausage_frames(adb):
+    # Synthetic frames mirror the measured recognition regions of src/sausage.rs.
+    sausage_frame([("lobby_party.png", 700, 1610), ("entry.png", 800, 668)]).save(adb.with_name("sausage-lobby.png"))
+    sausage_frame([("title.png", 120, 68), ("bolt.png", 834, 116)],
+                  [(589, 1665, 260, 71, (245, 220, 60))]).save(adb.with_name("sausage-open.png"))
+    sausage_frame(rects=[(0, 726, 1080, 24, (16, 220, 150)), (0, 1176, 1080, 24, (16, 220, 150))]).save(adb.with_name("sausage-overlay.png"))
+    sausage_frame([("back_result.png", 6, 1792)],
+                  [(0, 1440, 1080, 170, (130, 60, 220))]).save(adb.with_name("sausage-result.png"))
+    sausage_frame([("title.png", 120, 68), ("bolt.png", 834, 116), ("banner.png", 280, 1670),
+                   ("back_closed.png", 6, 1792)]).save(adb.with_name("sausage-closed.png"))
+    sausage_frame([("home.png", 955, 1775)]).save(adb.with_name("sausage-story.png"))
+    sausage_frame().save(adb.with_name("sausage-main.png"))
 
 QUEST_DIR = ROOT / "assets" / "quest"
 
@@ -684,7 +707,7 @@ def test(adb, appdata):
     assert rects[LOG][0] > rects[TAB_SETTINGS][0] and rects[LOG][3] > ch - round(110 * scale)
     ys = [rects[i][1] for i in TASKS]
     gaps = [b - a for a, b in zip(ys, ys[1:])]
-    assert ys == sorted(ys) and len(set(ys)) == 8 and max(gaps) - min(gaps) <= 1, (ys, gaps, cw, ch)
+    assert ys == sorted(ys) and len(set(ys)) == len(TASKS) and max(gaps) - min(gaps) <= 1, (ys, gaps, cw, ch)
     assert rects[HEADER][3] <= rects[TAB_DAILY][1], "tabs sit on their own row below the title"
     assert rects[LOGIN][1] >= rects[TAB_DAILY][3], "run task button sits in the bottom bar"
     assert rects[LOGIN][2] > rects[LOG][0] and rects[LOGIN][1] > rects[LOG][3], "run task button sits below the log card"
@@ -725,12 +748,14 @@ def test(adb, appdata):
     log_has("已清空任务勾选。")
     click(ALL)
     assert send(CHECK_LOGIN, BM_GETCHECK) == 1
-    log_has("已全选可执行任务（登录、出击、召唤、任务、打工、市集）。")
+    log_has("已全选可执行任务（登录、出击、召唤、任务、打工、市集、香肠伯）。")
+    assert send(CHECK_SAUSAGE, BM_GETCHECK) == 1
     assert send(CHECK_MARKET, BM_GETCHECK) == 1
     assert send(CHECK_SORTIE, BM_GETCHECK) == 1
     assert send(CHECK_SUMMON, BM_GETCHECK) == 1
     assert send(CHECK_QUEST, BM_GETCHECK) == 1
     assert send(CHECK_WORK, BM_GETCHECK) == 1
+    assert send(CHECK_SAUSAGE, BM_GETCHECK) == 1
     passed("task rows: focus preview, login toggle, only-login check state, ALL/NONE")
     click(CHECK_SUMMON)
     assert read(PANEL_TITLE) == "任务设置 · 召唤"
@@ -745,7 +770,7 @@ def test(adb, appdata):
     before_log = read(LOG)
     click(TAB_SETTINGS)
     assert visible(SETTINGS_TITLE) and visible(SETTINGS_HELP) and ctrl_text(SETTINGS_TITLE) == "连接设置"
-    assert "回到“日常”页，选中要运行的任务（登录、出击、召唤、任务、打工或市集）" in ctrl_text(SETTINGS_HELP)
+    assert "回到“日常”页，选中要运行的任务（登录、出击、召唤、任务、打工、香肠伯或市集）" in ctrl_text(SETTINGS_HELP)
     for i in TASKS + MARKET_OPTIONS + SORTIE_PANEL + [ALL, NONE, TASKS_TITLE, PANEL_TITLE, PANEL_DESC, DETAIL_BODY, DEV_LABEL, DEVICES,
                       ACCOUNT_LABEL, ACCOUNT, PASSWORD_LABEL, PASSWORD, SAVE]:
         assert not visible(i), (i, "should be hidden on settings tab")
@@ -1227,7 +1252,75 @@ def test(adb, appdata):
     screenshot("ui-quest-default.png")
     passed("quest run: claims progress-20 chest first, clicks one-key once, closes reward popups and returns to the lobby")
 
-    # 多任务队列：按 登录 → 任务 → 召唤 → 市集 → 出击 的顺序执行勾选任务。
+    # 香肠伯 task panel: free roll only, toggling and run enablement.
+    click(NONE)
+    log_has("已清空任务勾选。")
+    click(CLEAR)
+    wait(lambda: read(LOG) == "", "log cleared for sausage panel")
+    click(CHECK_SAUSAGE)
+    assert send(CHECK_SAUSAGE, BM_GETCHECK) == 1
+    log_has("已勾选“香肠伯”。")
+    assert enabled(LOGIN)
+    assert read(PANEL_TITLE) == "任务设置 · 香肠伯"
+    click(CHECK_SAUSAGE)
+    assert send(CHECK_SAUSAGE, BM_GETCHECK) == 0
+    log_has("已取消勾选“香肠伯”；运行任务已禁用。")
+    assert not enabled(LOGIN)
+    assert visible(DETAIL_BODY) and enabled(DETAIL_BODY)
+    desc = ctrl_text(PANEL_DESC)
+    for needle in ["游戏大厅右侧", "掷骰拼一波", "直接领香肠", "未找到入口"]:
+        assert needle in desc, needle
+    detail = read(DETAIL_BODY)
+    for needle in ["掷骰拼一波", "免费", "直接领香肠", "领奖收据", "返回大厅"]:
+        assert needle in detail, needle
+    for i in MARKET_OPTIONS + SORTIE_PANEL:
+        assert not visible(i), (i, "market/sortie options hidden on sausage panel")
+    check_visible_layout("daily-sausage")
+    screenshot("ui-daily-sausage.png")
+    click(CHECK_SAUSAGE)
+    assert send(CHECK_SAUSAGE, BM_GETCHECK) == 1
+    log_has("已勾选“香肠伯”。")
+    assert enabled(LOGIN)
+    passed("sausage panel: free-roll description, check toggle and run enablement")
+
+    # 香肠伯 run: opens the lobby entry, rolls once, verifies receipt and result,
+    # returns through a home sub page and one Android BACK to the lobby.
+    sausage_files = ["sausage_active", "sausage_stage", "sausage_taps", "sausage_backs"]
+    click(NONE)
+    log_has("已清空任务勾选。")
+    for name in ["unknown_tap"] + sausage_files:
+        (clear / name).unlink(missing_ok=True)
+    (clear / "sausage_active").touch()
+    (clear / "sausage_stage").write_text("lobby")
+    click(CHECK_SAUSAGE)
+    assert send(CHECK_SAUSAGE, BM_GETCHECK) == 1
+    click(CLEAR)
+    wait(lambda: read(LOG) == "", "log cleared for sausage run")
+    click(LOGIN)
+    log_has("运行任务“香肠伯”：127.0.0.1:16384（免费掷骰拼一波领取一次体力，最长等待 120 秒）")
+    log_has("香肠伯流程完成：已领取 - 已通过每日免费掷骰领取一次体力并返回游戏大厅。（1080×1920）。", 30)
+    for note in ["· 已点击游戏大厅右侧“香肠伯”入口。",
+                 "· 已点击“掷骰拼一波”一次（每日免费，体力 +20~180），未使用“直接领香肠”。",
+                 "· 已核对“获得奖励”收据（两条绿色虚线条）并点击空白处关闭。",
+                 "· 已核对体力结算结果页（含“获得体力”紫色条）并点击左下返回。",
+                 "· 已确认香肠伯页面显示“目前非活动时间或已完成香肠领取”。",
+                 "· 已点击香肠伯关闭页左下返回图标。",
+                 "· 关闭页返回后进入带主页按钮的中间页（离线版实测为 STORY 关卡详情页），已点击右下主页按钮。",
+                 "· 主页按钮后停留在主界面页签而非大厅，已按一次 Android 返回键。",
+                 "· 已返回游戏大厅。"]:
+        log_has(note, 5)
+    wait(lambda: enabled(LOGIN) and enabled(REFRESH), "sausage run idle", 10)
+    assert (clear / "sausage_taps").read_text().splitlines() == [
+        "839 706", "723 1701", "540 1824", "58 1834", "58 1834", "1017 1830"]
+    assert (clear / "sausage_backs").read_text().splitlines() == ["4"]
+    assert (clear / "sausage_stage").read_text().strip() == "lobby"
+    assert not (clear / "unknown_tap").exists()
+    screenshot("ui-sausage-done.png")
+    for name in sausage_files:
+        (clear / name).unlink(missing_ok=True)
+    passed("sausage run: free roll once, verify receipt and result, return to lobby via home and back")
+
+    # 多任务队列：按 登录 → 任务 → 打工 → 香肠伯 → 召唤 → 市集 → 出击 的顺序执行勾选任务。
     click(NONE)
     log_has("已清空任务勾选。")
     for name in ["unknown_tap", "market_active", "market_mode", "market_page", "market_mask0", "market_mask1",
@@ -1302,6 +1395,7 @@ def test(adb, appdata):
     assert send(CHECK_SORTIE, BM_GETCHECK) == 0
     assert send(CHECK_QUEST, BM_GETCHECK) == 0
     assert send(CHECK_WORK, BM_GETCHECK) == 0
+    assert send(CHECK_SAUSAGE, BM_GETCHECK) == 0
     click(CHECK_LOGIN)
     log_has("已勾选“登录”。")
     assert send(CHECK_LOGIN, BM_GETCHECK) == 1
@@ -1403,6 +1497,7 @@ def main():
         write_market_frames(adb)
         write_quest_frames(adb)
         write_work_frames(adb)
+        write_sausage_frames(adb)
         passed("Windows x64 app and compiled ADB fixture")
         appdata = sdk / "appdata"
         appdata.mkdir()

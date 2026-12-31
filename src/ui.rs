@@ -9,6 +9,7 @@ use maa_xxl::login::{self, LoginOutcome};
 use maa_xxl::market::{self, MarketOptions, MarketOutcome};
 use maa_xxl::ports::{self, Discovery};
 use maa_xxl::quest::{self, QuestOutcome};
+use maa_xxl::sausage::{self, SausageOutcome};
 use maa_xxl::sortie::{
     self, SortieMode, SortieOutcome, SortieSettings, StoryDifficulty, StoryTarget,
 };
@@ -83,6 +84,7 @@ const CHECK_WORK: usize = 136;
 const CHECK_SUMMON: usize = 137;
 const CHECK_QUEST: usize = 138;
 const CHECK_MARKET: usize = 139;
+const CHECK_SAUSAGE: usize = 170;
 const OPT_SILVER_20: usize = 116;
 const OPT_SILVER_50: usize = 117;
 const OPT_GOLD_20: usize = 118;
@@ -133,7 +135,7 @@ const SORTIE_STAGE: usize = 169;
 const SORTIE_DIFF_CONTROLS: [usize; 2] = [SORTIE_DIFF_NORMAL, SORTIE_DIFF_HARD];
 const SORTIE_TARGET_CONTROLS: [usize; 3] = [SORTIE_TARGET_CAPTION, SORTIE_CHAPTER, SORTIE_STAGE];
 const CONTROL_LIMIT: usize = 180;
-const TASK_CONTROLS: [usize; 8] = [
+const TASK_CONTROLS: [usize; 9] = [
     CHECK_LOGIN,
     CHECK_GUILD,
     CHECK_PET,
@@ -142,8 +144,9 @@ const TASK_CONTROLS: [usize; 8] = [
     CHECK_SUMMON,
     CHECK_QUEST,
     CHECK_MARKET,
+    CHECK_SAUSAGE,
 ];
-const CHECK_TASKS: [usize; 7] = [
+const CHECK_TASKS: [usize; 8] = [
     CHECK_GUILD,
     CHECK_PET,
     CHECK_SORTIE,
@@ -151,6 +154,7 @@ const CHECK_TASKS: [usize; 7] = [
     CHECK_SUMMON,
     CHECK_QUEST,
     CHECK_MARKET,
+    CHECK_SAUSAGE,
 ];
 const BM_GETCHECK: u32 = 0x00F0;
 const BM_SETCHECK: u32 = 0x00F1;
@@ -199,6 +203,8 @@ const MARKET_NOTE: &str = "免费商品：带 FREE 标识且未售完的直接�
 const QUEST_DESC: &str = "进入每日任务页面，先检查并领取进度 20 的绿色宝箱（20 体力），再点击一次“一键领取”，最后返回游戏大厅；只领取进度 20 体力宝箱与“一键领取”，不点击任务行的“前往”或单个“领取”。";
 const QUEST_NOTE: &str = "执行方式：只领取进度 20 宝箱（20 体力）与“一键领取”，不点击“前往”或其他任务行。\r\n进度 20 宝箱已领取时会跳过；尚未解锁时先执行“一键领取”，解锁后再领取一次。\r\n每次点击前都会重新识别画面与按钮位置，不按固定坐标盲点。\r\n若点击后未识别到奖励弹层、任务仍显示可领取或宝箱状态无法确认，会立即停止并报错，不会重复点击。\r\n完成后返回并停在游戏大厅；随后运行出击即可使用领取到的体力。";
 const WORK_NOTE: &str = "操作顺序：先识别并点击「一键领取」领取已完成打工的奖励，关闭奖励弹窗；再识别并点击「一键打工」，在弹出的确认面板中提交，最后返回游戏大厅。\r\n按钮不可用时自动跳过对应步骤；点击后未出现预期弹窗、面板或确认结果时会立即停止并提示人工核对，不会重复点击。";
+const SAUSAGE_DESC: &str = "从游戏大厅右侧进入香肠伯页面，在活动开放且今日未领取时点击“掷骰拼一波”免费领取一次体力（+20~180），核对领奖收据与结算结果页后返回大厅；不会点击付费的“直接领香肠”。页面显示今日已领取或非活动时间时直接返回；大厅未找到入口时只提示未找到入口，不推断已领取。";
+const SAUSAGE_NOTE: &str = "免费体力：默认点击“掷骰拼一波”（免费，+20~180 体力），每日一次；不会点击付费的“直接领香肠”。\r\n领奖核对：点击后先等领奖收据，出现时点击空白处关闭；再核对结算结果页（含“获得体力”紫色条），核对后点击左下角返回并确认关闭页。\r\n已领取或非活动时间：页面出现“目前非活动时间或已完成香肠领取”横幅时直接返回大厅，不重复点击。\r\n返回大厅：结算页返回后若停在中间页，会先点主页按钮，再在主界面页按一次返回键；无法确认大厅时停止并提示人工核对。";
 const DONE_LABEL_TEXT: &str = "停在此画面：游戏大厅";
 
 fn market_option_label(id: usize) -> &'static str {
@@ -234,7 +240,7 @@ struct Task {
     plan: &'static [&'static str],
 }
 
-const TASKS: [Task; 8] = [
+const TASKS: [Task; 9] = [
     Task {
         name: "登录",
         desc: LOGIN_DESC,
@@ -307,6 +313,15 @@ const TASKS: [Task; 8] = [
             "返回游戏大厅并记录结果",
         ],
     },
+    Task {
+        name: "香肠伯",
+        desc: SAUSAGE_DESC,
+        plan: &[
+            "从游戏大厅右侧进入香肠伯页面",
+            "点击“掷骰拼一波”一次并核对领奖收据与结算结果",
+            "返回游戏大厅并记录结果",
+        ],
+    },
 ];
 
 fn task_index(id: usize) -> Option<usize> {
@@ -319,6 +334,7 @@ fn task_index(id: usize) -> Option<usize> {
         CHECK_SUMMON => Some(5),
         CHECK_QUEST => Some(6),
         CHECK_MARKET => Some(7),
+        CHECK_SAUSAGE => Some(8),
         _ => None,
     }
 }
@@ -331,6 +347,7 @@ fn task_check_id(index: usize) -> Option<usize> {
         5 => Some(CHECK_SUMMON),
         6 => Some(CHECK_QUEST),
         7 => Some(CHECK_MARKET),
+        8 => Some(CHECK_SAUSAGE),
         _ => None,
     }
 }
@@ -341,6 +358,7 @@ fn has_runnable_checked(sortie_mode: SortieMode) -> bool {
         || check_state(CHECK_MARKET)
         || check_state(CHECK_WORK)
         || check_state(CHECK_SUMMON)
+        || check_state(CHECK_SAUSAGE)
         || (check_state(CHECK_SORTIE) && sortie_mode.available())
 }
 
@@ -632,8 +650,9 @@ impl Geometry {
         let tasks_title_y = top + 14;
         let rows_y = top + 54;
         let all_y = bottom - 12 - 34;
-        let avail = (all_y - 10 - rows_y).max(8 * 40);
-        let row_step = (avail / 8).clamp(40, 60);
+        let rows = TASK_CONTROLS.len() as i32;
+        let avail = (all_y - 10 - rows_y).max(rows * 40);
+        let row_step = (avail / rows).clamp(40, 60);
         let row_h = (row_step - 6).max(34);
         let bw = (left.w - 24 - 8) / 2;
         let all = B4 {
@@ -925,6 +944,7 @@ enum Request {
     Summon(Device),
     Quest(Device),
     Work(Device),
+    Sausage(Device),
 }
 enum Response {
     Devices(Discovery, bool),
@@ -935,6 +955,7 @@ enum Response {
     Summon(Device, Result<SummonOutcome, String>),
     Quest(Device, Result<QuestOutcome, String>),
     Work(Device, WorkOutcome),
+    Sausage(Device, Result<SausageOutcome, String>),
 }
 type Outcome = Result<Response, String>;
 
@@ -947,6 +968,7 @@ impl Request {
             Self::Summon(..) => Some("召唤"),
             Self::Quest(..) => Some("任务"),
             Self::Work(..) => Some("打工"),
+            Self::Sausage(..) => Some("香肠伯"),
             _ => None,
         }
     }
@@ -986,6 +1008,10 @@ impl Request {
             Self::Work(device) => {
                 let outcome = work::run(&adb, &device)?;
                 Ok(Response::Work(device, outcome))
+            }
+            Self::Sausage(device) => {
+                let outcome = sausage::run(&adb, &device);
+                Ok(Response::Sausage(device, outcome))
             }
         }
     }
@@ -1377,6 +1403,7 @@ impl App {
             (CHECK_SUMMON, w!("BUTTON"), "召唤", button),
             (CHECK_QUEST, w!("BUTTON"), "任务", button),
             (CHECK_MARKET, w!("BUTTON"), "市集", button),
+            (CHECK_SAUSAGE, w!("BUTTON"), "香肠伯", button),
             (OPT_SILVER_20, w!("BUTTON"), "20%OFF 银酒铃", button),
             (OPT_SILVER_50, w!("BUTTON"), "50%OFF 银酒铃", button),
             (OPT_GOLD_20, w!("BUTTON"), "20%OFF 金酒铃", button),
@@ -1395,7 +1422,7 @@ impl App {
             (
                 SETTINGS_HELP,
                 w!("STATIC"),
-                "1. 在 MuMu 中开启本机 ADB 调试。\r\n2. 保持 ADB 路径为 MuMu 自带的 adb.exe。\r\n3. 端口默认留空，自动匹配正在运行的实例；多开时可手动填写后点击“连接端口”。\r\n4. 回到“日常”页，选中要运行的任务（登录、出击、召唤、任务、打工或市集）并确认其已勾选（可同时勾选多项，点击“运行任务”后按 登录 → 任务 → 打工 → 召唤 → 市集 → 出击 的顺序依次执行，任一任务失败即停止后续任务；市集付费项按需勾选；召唤只执行每日 1 次免费单抽；“任务”会自动先领取进度 20 体力宝箱（20 体力）再点击一次“一键领取”；“打工”会先执行一键领取、再执行一键打工）；出击需在任务设置中选择模式（主线可选普通/困难并填写目标章节与关卡），选择设备后点击右上角“运行任务”。\r\n5. 执行过程与结果会记录在右侧“运行日志”中，可随时清空。\r\n6. 在“日常”页的“登录”任务下可填写平台账号与密码并点击“保存”（使用 Windows DPAPI 加密保存在本机，仅当前用户可解密）；遇到平台会员登录表单或滑块验证时会自动用保存的账号密码登录（拖动滑块需模拟器已开启 root）；出现已登入提示时仍会暂停。\r\n7. 出击模式：主线普通难度刷取升级材料、困难难度刷取角色碎片与突破材料等（均可指定章节与关卡，留空自动选最上方已解锁的三星关卡）；支线刷取观光工坊果冻工坊 LV1（升级材料）；活动速通「出包-4」；挑战中的其他入口仍在开发。",
+                "1. 在 MuMu 中开启本机 ADB 调试。\r\n2. 保持 ADB 路径为 MuMu 自带的 adb.exe。\r\n3. 端口默认留空，自动匹配正在运行的实例；多开时可手动填写后点击“连接端口”。\r\n4. 回到“日常”页，选中要运行的任务（登录、出击、召唤、任务、打工、香肠伯或市集）并确认其已勾选（可同时勾选多项，点击“运行任务”后按 登录 → 任务 → 打工 → 香肠伯 → 召唤 → 市集 → 出击 的顺序依次执行，任一任务失败即停止后续任务；市集付费项按需勾选；召唤只执行每日 1 次免费单抽；“任务”会自动先领取进度 20 体力宝箱（20 体力）再点击一次“一键领取”；“打工”会先执行一键领取、再执行一键打工；“香肠伯”仅使用每日免费掷骰（+20~180 体力），不点付费的“直接领香肠”）；出击需在任务设置中选择模式（主线可选普通/困难并填写目标章节与关卡），选择设备后点击右上角“运行任务”。\r\n5. 执行过程与结果会记录在右侧“运行日志”中，可随时清空。\r\n6. 在“日常”页的“登录”任务下可填写平台账号与密码并点击“保存”（使用 Windows DPAPI 加密保存在本机，仅当前用户可解密）；遇到平台会员登录表单或滑块验证时会自动用保存的账号密码登录（拖动滑块需模拟器已开启 root）；出现已登入提示时仍会暂停。\r\n7. 出击模式：主线普通难度刷取升级材料、困难难度刷取角色碎片与突破材料等（均可指定章节与关卡，留空自动选最上方已解锁的三星关卡）；支线刷取观光工坊果冻工坊 LV1（升级材料）；活动速通「出包-4」；挑战中的其他入口仍在开发。",
                 SS_NOPREFIX,
             ),
             (DETAIL_BODY, w!("EDIT"), "", memo),
@@ -1596,6 +1623,8 @@ impl App {
         if index > 0 {
             if index == 6 {
                 self.set(DETAIL_BODY, QUEST_NOTE);
+            } else if index == 8 {
+                self.set(DETAIL_BODY, SAUSAGE_NOTE);
             } else if index == 4 {
                 self.set(DETAIL_BODY, WORK_NOTE);
             } else if index == 7 {
@@ -2192,8 +2221,13 @@ impl App {
 
     unsafe fn paint_daily_cards(&self, hdc: HDC, g: &Geometry) {
         let focus = self.focus_task.get();
-        let supported =
-            focus == 0 || focus == 3 || focus == 4 || focus == 5 || focus == 6 || focus == 7;
+        let supported = focus == 0
+            || focus == 3
+            || focus == 4
+            || focus == 5
+            || focus == 6
+            || focus == 7
+            || focus == 8;
         let chip = RECT {
             left: g.middle.right() - 22 - 64,
             top: g.panel_title_y + 2,
@@ -2571,7 +2605,8 @@ impl App {
             || id == CHECK_SUMMON
             || id == CHECK_QUEST
             || id == CHECK_MARKET
-            || id == CHECK_WORK;
+            || id == CHECK_WORK
+            || id == CHECK_SAUSAGE;
         let checked = supported && check_state(id);
         let focused = task_index(id) == Some(self.focus_task.get());
         let full = self.text(id);
@@ -2924,6 +2959,7 @@ impl App {
             CHECK_SUMMON,
             CHECK_QUEST,
             CHECK_MARKET,
+            CHECK_SAUSAGE,
             SORTIE_MODE_STORY,
             SORTIE_MODE_SIDE,
             SORTIE_MODE_ACTIVITY,
@@ -3009,6 +3045,7 @@ impl App {
                     || id == CHECK_QUEST
                     || id == CHECK_WORK
                     || id == CHECK_MARKET
+                    || id == CHECK_SAUSAGE
                 {
                     let checked = !check_state(id);
                     set_check_state(id, checked);
@@ -3019,6 +3056,7 @@ impl App {
                         CHECK_SUMMON => "召唤",
                         CHECK_QUEST => "任务",
                         CHECK_WORK => "打工",
+                        CHECK_SAUSAGE => "香肠伯",
                         _ => "市集",
                     };
                     let text = if checked {
@@ -3036,31 +3074,27 @@ impl App {
                 for id in [
                     CHECK_LOGIN,
                     CHECK_SORTIE,
-                    CHECK_LOGIN,
-                    CHECK_SORTIE,
                     CHECK_WORK,
                     CHECK_SUMMON,
                     CHECK_QUEST,
                     CHECK_MARKET,
-                    CHECK_MARKET,
+                    CHECK_SAUSAGE,
                 ] {
                     set_check_state(id, true);
                     InvalidateRect(self.control(id), ptr::null(), 1);
                 }
-                self.append_log("已全选可执行任务（登录、出击、召唤、任务、打工、市集）。");
+                self.append_log("已全选可执行任务（登录、出击、召唤、任务、打工、市集、香肠伯）。");
                 self.enable_actions();
             }
             (NONE, 0) => {
                 for id in [
                     CHECK_LOGIN,
                     CHECK_SORTIE,
-                    CHECK_LOGIN,
-                    CHECK_SORTIE,
                     CHECK_WORK,
                     CHECK_SUMMON,
                     CHECK_QUEST,
                     CHECK_MARKET,
-                    CHECK_MARKET,
+                    CHECK_SAUSAGE,
                 ] {
                     set_check_state(id, false);
                     InvalidateRect(self.control(id), ptr::null(), 1);
@@ -3214,7 +3248,7 @@ impl App {
 
     unsafe fn build_checked_requests(&self, device: &Device) -> Result<Vec<Request>, String> {
         let mut requests = Vec::new();
-        for index in [0usize, 6, 4, 5, 7, 3] {
+        for index in [0usize, 6, 4, 8, 5, 7, 3] {
             let Some(check) = task_check_id(index) else {
                 continue;
             };
@@ -3245,6 +3279,7 @@ impl App {
                 5 => requests.push(Request::Summon(device.clone())),
                 6 => requests.push(Request::Quest(device.clone())),
                 7 => requests.push(Request::Market(device.clone(), market_options_from_state())),
+                8 => requests.push(Request::Sausage(device.clone())),
                 _ => {}
             }
         }
@@ -3303,6 +3338,7 @@ impl App {
             Request::Summon(..) => 4u8,
             Request::Quest(..) => 5u8,
             Request::Work(..) => 6u8,
+            Request::Sausage(..) => 7u8,
             _ => 0u8,
         };
         let start_msg = match &request {
@@ -3376,6 +3412,10 @@ impl App {
             ),
             Request::Work(d) => format!(
                 "运行任务“打工”：{}（先识别并执行一键领取，再识别并执行一键打工）",
+                d.serial
+            ),
+            Request::Sausage(d) => format!(
+                "运行任务“香肠伯”：{}（免费掷骰拼一波领取一次体力，最长等待 120 秒）",
                 d.serial
             ),
         };
@@ -3593,6 +3633,30 @@ impl App {
                         }
                     }
                 }
+                Ok(Response::Sausage(d, outcome)) if self.selected().as_ref() == Some(&d) => {
+                    match outcome {
+                        Ok(outcome) => {
+                            self.append_log(&format!(
+                                "香肠伯流程完成：{} - {}（{}×{}）。",
+                                outcome.status.label(),
+                                outcome.status.summary(),
+                                outcome.frame.width,
+                                outcome.frame.height
+                            ));
+                            for note in &outcome.notes {
+                                self.append_log(&format!("· {note}"));
+                            }
+                            self.append_log(&format!(
+                                "用时 {:.1} 秒。",
+                                outcome.elapsed.as_secs_f64()
+                            ));
+                        }
+                        Err(error) => {
+                            failed = true;
+                            self.append_log(&format!("失败：{error}"));
+                        }
+                    }
+                }
                 _ => {
                     failed = true;
                     self.append_log("选择已变化，上一条结果已丢弃。");
@@ -3650,6 +3714,8 @@ impl App {
                 self.append_log(&format!("正在进行任务领取流程…（已用时 {secs} 秒）"));
             } else if self.task_kind.get() == 6 {
                 self.append_log(&format!("正在进行打工流程…（已用时 {secs} 秒）"));
+            } else if self.task_kind.get() == 7 {
+                self.append_log(&format!("正在进行香肠伯体力领取…（已用时 {secs} 秒）"));
             } else {
                 self.append_log(&format!(
                     "仍在等待 XXL 标题画面或游戏大厅…（已等待 {secs} 秒，最长 120 秒）"
