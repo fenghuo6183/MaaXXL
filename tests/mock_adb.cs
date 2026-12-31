@@ -93,6 +93,44 @@ class PreviewTest {
             return;
         }
     }
+    static string QuestScreen(string here) {
+        string state = ReadText(Path.Combine(here, "quest_state"));
+        if (state == "") state = "lobby";
+        if (state == "chest_popup" || state == "onekey_popup")
+            return Path.Combine(here, "quest-popup.png");
+        return Path.Combine(here, "quest-" + state.Replace('_', '-') + ".png");
+    }
+    static void QuestTap(string here, string coords) {
+        string statePath = Path.Combine(here, "quest_state");
+        string state = ReadText(statePath);
+        if (state == "") state = "lobby";
+        if (state == "lobby" && coords == "976 590") {
+            File.WriteAllText(statePath, "daily_chest");
+            return;
+        }
+        if (state == "daily_chest" && coords == "353 495") {
+            File.WriteAllText(statePath, "chest_popup");
+            File.WriteAllText(Path.Combine(here, "quest_popup"), "chest");
+            return;
+        }
+        if ((state == "chest_popup" || state == "onekey_popup") && coords == "540 1824") {
+            File.WriteAllText(statePath, state == "chest_popup" ? "daily_row" : "daily_plain");
+            RemoveFile(Path.Combine(here, "quest_popup"));
+            return;
+        }
+        if (state == "daily_row" && coords == "540 1816") {
+            File.WriteAllText(statePath, "onekey_popup");
+            File.WriteAllText(Path.Combine(here, "quest_popup"), "onekey");
+            return;
+        }
+        if (state == "daily_plain" && coords == "62 1818") {
+            RemoveFile(Path.Combine(here, "quest_active"));
+            RemoveFile(statePath);
+            File.WriteAllText(Path.Combine(here, "quest_returned"), "");
+            return;
+        }
+        File.WriteAllText(Path.Combine(here, "unknown_tap"), coords);
+    }
     static int Main(string[] args) {
         Console.OutputEncoding = System.Text.Encoding.UTF8;
         string here = AppDomain.CurrentDomain.BaseDirectory;
@@ -107,6 +145,7 @@ class PreviewTest {
         string popupTicked = Path.Combine(here, "popup_ticked");
         string popupClosed = Path.Combine(here, "popup_closed");
         string marketActive = Path.Combine(here, "market_active");
+        string questActive = Path.Combine(here, "quest_active");
         switch (cmd) {
             case "devices -l":
                 Console.WriteLine("List of devices attached");
@@ -130,7 +169,11 @@ class PreviewTest {
                     System.Threading.Thread.Sleep(1200);
                 }
                 string screen;
-                if (File.Exists(marketActive))
+                if (File.Exists(questActive))
+                    screen = QuestScreen(here);
+                else if (File.Exists(Path.Combine(here, "quest_returned")))
+                    screen = Path.Combine(here, "quest-lobby.png");
+                else if (File.Exists(marketActive))
                     screen = MarketScreen(here);
                 else if (File.Exists(update) && !File.Exists(tapped))
                     screen = Path.Combine(here, "waiting.png");
@@ -165,6 +208,11 @@ class PreviewTest {
                 const string tapPrefix = "-s 127.0.0.1:16384 shell input tap ";
                 if (cmd.StartsWith(tapPrefix)) {
                     string coords = cmd.Substring(tapPrefix.Length);
+                    if (File.Exists(questActive)) {
+                        File.AppendAllText(Path.Combine(here, "quest_taps"), coords + "\n");
+                        QuestTap(here, coords);
+                        break;
+                    }
                     if ((coords == "167 1485" || coords == "111 990") && !File.Exists(marketActive)) {
                         ClearMarket(here);
                         File.WriteAllText(Path.Combine(here, "market_mask0"), "0");

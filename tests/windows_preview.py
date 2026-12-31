@@ -519,6 +519,48 @@ def write_market_frames(adb):
         market_panel_frame(kind).save(adb.with_name(f"market-panel-{kind}.png"))
     market_reward_frame().save(adb.with_name("market-reward.png"))
 
+QUEST_DIR = ROOT / "assets" / "quest"
+
+def quest_template(name):
+    with Image.open(QUEST_DIR / name) as src:
+        return src.convert("RGB")
+
+def quest_lobby_frame():
+    img = Image.new("RGB", (1080, 1920), (40, 40, 40))
+    with Image.open(ROOT / "assets" / "sortie" / "lobby_avatar.png") as src:
+        avatar = src.convert("RGB")
+    img.paste(avatar, (60, 60))
+    img.paste(quest_template("lobby_quest.png"), (942, 535))
+    return img
+
+def quest_daily_frame(chest, claimable_row):
+    img = Image.new("RGB", (1080, 1920), (40, 40, 40))
+    img.paste(quest_template("quest_header.png"), (0, 55))
+    img.paste(quest_template("quest_onekey.png"), (418, 1775))
+    img.paste(quest_template("quest_back.png"), (0, 1768))
+    fill_rect(img, 0, 1660, 360, 80, (200, 5, 220))
+    if chest == "glow":
+        fill_rect(img, 303, 457, 99, 68, (10, 200, 180))
+        img.paste(quest_template("quest_chest_plain.png"), (329, 475))
+    elif chest == "plain":
+        img.paste(quest_template("quest_chest_plain.png"), (329, 475))
+    if claimable_row:
+        fill_rect(img, 720, 763, 170, 60, (240, 190, 40))
+    return img
+
+def quest_popup_frame():
+    img = Image.new("RGB", (1080, 1920), (40, 40, 40))
+    fill_rect(img, 0, 726, 1080, 24, (10, 200, 160))
+    fill_rect(img, 0, 1176, 1080, 24, (10, 200, 160))
+    return img
+
+def write_quest_frames(adb):
+    quest_lobby_frame().save(adb.with_name("quest-lobby.png"))
+    quest_daily_frame("glow", True).save(adb.with_name("quest-daily-chest.png"))
+    quest_daily_frame("plain", True).save(adb.with_name("quest-daily-row.png"))
+    quest_daily_frame("plain", False).save(adb.with_name("quest-daily-plain.png"))
+    quest_popup_frame().save(adb.with_name("quest-popup.png"))
+
 def test(adb, appdata):
     # Initial state: startup fill of the isolated ADB path, default daily tab.
     log_has("已载入 ADB：")
@@ -626,9 +668,10 @@ def test(adb, appdata):
     log_has("已清空任务勾选。")
     click(ALL)
     assert send(CHECK_LOGIN, BM_GETCHECK) == 1
-    log_has("已全选可执行任务（登录、市集、出击）。")
+    log_has("已全选可执行任务（登录、市集、出击、任务）。")
     assert send(CHECK_MARKET, BM_GETCHECK) == 1
     assert send(CHECK_SORTIE, BM_GETCHECK) == 1
+    assert send(CHECK_QUEST, BM_GETCHECK) == 1
     passed("task rows: focus preview, login toggle, only-login check state, ALL/NONE")
 
     # Settings tab shares connection controls and keeps the log; focus persists.
@@ -636,7 +679,7 @@ def test(adb, appdata):
     before_log = read(LOG)
     click(TAB_SETTINGS)
     assert visible(SETTINGS_TITLE) and visible(SETTINGS_HELP) and ctrl_text(SETTINGS_TITLE) == "连接设置"
-    assert "回到“日常”页，选中要运行的任务（登录、出击或市集）" in ctrl_text(SETTINGS_HELP)
+    assert "回到“日常”页，选中要运行的任务（登录、出击、任务或市集）" in ctrl_text(SETTINGS_HELP)
     for i in TASKS + MARKET_OPTIONS + SORTIE_PANEL + [ALL, NONE, TASKS_TITLE, PANEL_TITLE, PANEL_DESC, DETAIL_BODY, DEV_LABEL, DEVICES,
                       ACCOUNT_LABEL, ACCOUNT, PASSWORD_LABEL, PASSWORD, SAVE]:
         assert not visible(i), (i, "should be hidden on settings tab")
@@ -1006,6 +1049,56 @@ def test(adb, appdata):
     click(SORTIE_MODE_ACTIVITY)
     passed("sortie panel: four modes, story difficulty and target controls, descriptions, check toggle and supported-mode run enablement")
 
+    # 任务 panel: only the progress-20 chest and one-key claim, with no adjustable options.
+    click(CLEAR)
+    wait(lambda: read(LOG) == "", "log cleared for quest panel")
+    click(CHECK_QUEST)
+    assert read(PANEL_TITLE) == "任务设置 · 任务"
+    assert send(CHECK_QUEST, BM_GETCHECK) == 0
+    log_has("已取消勾选“任务”；运行任务已禁用。")
+    assert not enabled(LOGIN)
+    desc = read(PANEL_DESC)
+    for needle in ["进度 20 的绿色宝箱（20 体力）", "一键领取", "只领取进度 20 体力宝箱与“一键领取”"]:
+        assert needle in desc, needle
+    detail = read(DETAIL_BODY)
+    for needle in ["只领取进度 20 宝箱（20 体力）与“一键领取”", "不会重复点击", "随后运行出击即可使用领取到的体力"]:
+        assert needle in detail, needle
+    for i in [ACCOUNT_LABEL, ACCOUNT, PASSWORD_LABEL, PASSWORD, SAVE]:
+        assert not visible(i), (i, "credentials row hides for quest panel")
+    check_visible_layout("daily-quest")
+    screenshot("ui-daily-quest.png")
+    click(CHECK_QUEST)
+    assert send(CHECK_QUEST, BM_GETCHECK) == 1
+    log_has("已勾选“任务”。")
+    assert enabled(LOGIN)
+    passed("quest panel: description, no options, layout, check toggle and run enablement")
+
+    # 任务 run: enters from the lobby, claims the progress-20 chest first, then clicks one-key once.
+    quest_files = ["quest_active", "quest_state", "quest_popup", "quest_taps", "quest_returned"]
+    click(CLEAR)
+    wait(lambda: read(LOG) == "", "log cleared for quest run")
+    for name in ["unknown_tap"] + quest_files:
+        (clear / name).unlink(missing_ok=True)
+    (clear / "title_tapped").touch()
+    (clear / "quest_active").touch()
+    click(LOGIN)
+    log_has("运行任务“任务”：127.0.0.1:16384（先领取进度 20 体力宝箱，再点击一次“一键领取”；最长等待 150 秒）")
+    log_has("任务流程完成：已领取进度 20 体力宝箱（20 体力）；一键领取已点击并识别到奖励弹层。", 30)
+    for note in ["· 已从大厅进入每日任务页面。",
+                 "· 已领取进度 20 体力宝箱（20 体力），并关闭奖励弹层。",
+                 "· 已点击一次“一键领取”，识别到奖励弹层并关闭。",
+                 "· 已返回游戏大厅。"]:
+        log_has(note, 5)
+    wait(lambda: enabled(LOGIN) and enabled(REFRESH), "quest idle", 10)
+    assert (clear / "quest_taps").read_text().splitlines() == [
+        "976 590", "353 495", "540 1824", "540 1816", "540 1824", "62 1818"]
+    assert not (clear / "unknown_tap").exists()
+    assert not (clear / "quest_active").exists() and not (clear / "quest_state").exists()
+    assert (clear / "quest_returned").exists()
+    (clear / "quest_returned").unlink()
+    screenshot("ui-quest-default.png")
+    passed("quest run: claims progress-20 chest first, clicks one-key once, closes reward popups and returns to the lobby")
+
     # Restore the initial login focus before the remaining shared panel checks.
     for i in MARKET_OPTIONS:
         click(i)
@@ -1014,6 +1107,7 @@ def test(adb, appdata):
     log_has("已清空任务勾选。")
     assert send(CHECK_LOGIN, BM_GETCHECK) == 0 and send(CHECK_MARKET, BM_GETCHECK) == 0
     assert send(CHECK_SORTIE, BM_GETCHECK) == 0
+    assert send(CHECK_QUEST, BM_GETCHECK) == 0
     click(CHECK_LOGIN)
     log_has("已勾选“登录”。")
     assert send(CHECK_LOGIN, BM_GETCHECK) == 1
@@ -1113,6 +1207,7 @@ def main():
         base_popup(ROOT / "assets" / "login", False).save(adb.with_name("popup_off.png"))
         Image.new("RGB", (1080, 1920), (8, 10, 14)).save(adb.with_name("waiting.png"))
         write_market_frames(adb)
+        write_quest_frames(adb)
         passed("Windows x64 app and compiled ADB fixture")
         appdata = sdk / "appdata"
         appdata.mkdir()
