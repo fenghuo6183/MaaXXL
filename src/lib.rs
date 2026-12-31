@@ -1,5 +1,6 @@
 pub mod adb;
 pub mod credentials;
+mod help;
 pub mod inspect;
 pub mod login;
 pub mod market;
