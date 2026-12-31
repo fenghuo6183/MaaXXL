@@ -6,6 +6,7 @@ pub mod login;
 pub mod market;
 pub mod ports;
 pub mod quest;
+pub mod sausage;
 pub mod sortie;
 pub mod story;
 mod story_ocr;
