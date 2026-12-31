@@ -380,12 +380,22 @@ struct Geometry {
     set_diagnose: B4,
     tips_card: B4,
     help_body: B4,
+    footer_y: i32,
+    login: B4,
+    done_caption_y: i32,
 }
 
 impl Geometry {
     fn new(w: i32, h: i32) -> Self {
         let top = 116;
-        let bottom = h - 18;
+        let footer_y = h - 60;
+        let bottom = footer_y - 14;
+        let login = B4 {
+            x: w - 24 - 140,
+            y: footer_y + 10,
+            w: 140,
+            h: 40,
+        };
         let left_w = (((w as f32) * 0.21) as i32).clamp(244, 288);
         let right_w = (((w as f32) * 0.30) as i32).clamp(320, 404);
         let left = B4 {
@@ -409,9 +419,9 @@ impl Geometry {
         let tasks_title_y = top + 14;
         let rows_y = top + 54;
         let all_y = bottom - 12 - 34;
-        let avail = (all_y - 10 - rows_y).max(8 * 46);
-        let row_step = (avail / 8).clamp(46, 64);
-        let row_h = (row_step - 6).max(40);
+        let avail = (all_y - 10 - rows_y).max(8 * 40);
+        let row_step = (avail / 8).clamp(40, 60);
+        let row_h = (row_step - 6).max(34);
         let bw = (left.w - 24 - 8) / 2;
         let all = B4 {
             x: left.x + 12,
@@ -428,25 +438,43 @@ impl Geometry {
         let panel_title_y = top + 14;
         let panel_desc_y = top + 46;
         let content_top = top + 126;
-        let footer_y = bottom - 12 - 42;
         let done_box = B4 {
             x: middle.x + 22,
-            y: footer_y,
+            y: bottom - 12 - 42,
             w: (middle.w - 44).max(120),
             h: 42,
         };
-        let content_bottom = footer_y - 14;
-        let dev_label_y = top + 106;
-        let dev_box_y = top + 128;
-        let dev_box_h = (content_bottom - dev_box_y - 140).max(96);
-        let dev_box = B4 {
+        let done_caption_y = done_box.y - 26;
+        let content_bottom = done_caption_y - 8;
+        let buttons_y = content_bottom - 36;
+        let connect = B4 {
             x: middle.x + 22,
-            y: dev_box_y,
-            w: middle.w - 44,
-            h: dev_box_h,
+            y: buttons_y,
+            w: 112,
+            h: 36,
         };
-        let path_label_y = dev_box.bottom() + 12;
-        let path_row_y = path_label_y + 22;
+        let refresh = B4 {
+            x: connect.right() + 8,
+            y: buttons_y,
+            w: 76,
+            h: 36,
+        };
+        let diagnose = B4 {
+            x: refresh.right() + 8,
+            y: buttons_y,
+            w: 76,
+            h: 36,
+        };
+        let port_row_y = buttons_y - 8 - 36;
+        let port_label_y = port_row_y - 20;
+        let port_box = B4 {
+            x: middle.x + 22,
+            y: port_row_y,
+            w: middle.w - 44,
+            h: 36,
+        };
+        let path_row_y = port_label_y - 8 - 36;
+        let path_label_y = path_row_y - 20;
         let path_box = B4 {
             x: middle.x + 22,
             y: path_row_y,
@@ -459,31 +487,14 @@ impl Geometry {
             w: 84,
             h: 36,
         };
-        let port_label_y = path_row_y + 36 + 12;
-        let port_row_y = port_label_y + 22;
-        let port_box = B4 {
+        let dev_label_y = top + 98;
+        let dev_box_y = top + 120;
+        let dev_box_h = (path_label_y - 10 - dev_box_y).max(52);
+        let dev_box = B4 {
             x: middle.x + 22,
-            y: port_row_y,
-            w: 84,
-            h: 36,
-        };
-        let connect = B4 {
-            x: port_box.right() + 8,
-            y: port_row_y,
-            w: 88,
-            h: 36,
-        };
-        let refresh = B4 {
-            x: connect.right() + 8,
-            y: port_row_y,
-            w: 64,
-            h: 36,
-        };
-        let diagnose = B4 {
-            x: refresh.right() + 8,
-            y: port_row_y,
-            w: 64,
-            h: 36,
+            y: dev_box_y,
+            w: middle.w - 44,
+            h: dev_box_h,
         };
         let detail_box = B4 {
             x: middle.x + 22,
@@ -532,7 +543,7 @@ impl Geometry {
         let set_port_box = B4 {
             x: set_card.x + 24,
             y: set_card.y + 174,
-            w: 96,
+            w: 200,
             h: 36,
         };
         let set_connect = B4 {
@@ -595,6 +606,9 @@ impl Geometry {
             set_diagnose,
             tips_card,
             help_body,
+            footer_y,
+            login,
+            done_caption_y,
         }
     }
 }
@@ -732,7 +746,7 @@ pub fn run() -> Result<(), String> {
         let hwnd = CreateWindowExW(
             0,
             main.lpszClassName,
-            w!("MaaXXL · XXL 本机自动化"),
+            w!("MaaXXL"),
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
@@ -951,8 +965,10 @@ impl App {
             if hwnd.is_null() {
                 continue;
             }
-            let margin = if matches!(id, PATH | PORT) {
+            let margin = if id == PATH {
                 10.0
+            } else if id == PORT {
+                2.0
             } else if id == LOG {
                 8.0
             } else {
@@ -1010,10 +1026,10 @@ impl App {
             (CLEAR, w!("BUTTON"), "清空日志", button),
             (DEVICES, w!("LISTBOX"), "", list),
             (LOG, w!("EDIT"), "", memo),
-            (BROWSE, w!("BUTTON"), "浏览…", button),
+            (BROWSE, w!("BUTTON"), "选择", button),
             (HEADER, w!("STATIC"), "MaaXXL", 0),
             (PATH_LABEL, w!("STATIC"), "ADB 路径", 0),
-            (PORT_LABEL, w!("STATIC"), "本机端口", 0),
+            (PORT_LABEL, w!("STATIC"), "连接地址", 0),
             (REPORT_TITLE, w!("STATIC"), "运行日志", 0),
             (LOGIN, w!("BUTTON"), "运行任务", button),
             (TAB_DAILY, w!("BUTTON"), "日常", button),
@@ -1038,7 +1054,7 @@ impl App {
             (
                 SETTINGS_HELP,
                 w!("STATIC"),
-                "1. 在 MuMu 中开启本机 ADB 调试。\r\n2. 保持 ADB 路径为 MuMu 自带的 adb.exe。\r\n3. 端口默认留空，自动匹配正在运行的实例；多开时可手动填写后点击“连接端口”。\r\n4. 回到“日常”页，确认已勾选“登录”，选择设备后点击右上角“运行任务”。\r\n5. 执行过程与结果会记录在右侧“运行日志”中，可随时清空。",
+                "1. 在 MuMu 中开启本机 ADB 调试。\r\n2. 保持 ADB 路径为 MuMu 自带的 adb.exe。\r\n3. 端口默认留空，自动匹配正在运行的实例；多开时可手动填写后点击“连接端口”。\r\n4. 回到“日常”页，确认已勾选“登录”，选择设备后点击底部“运行任务”。\r\n5. 执行过程与结果会记录在右侧“运行日志”中，可随时清空。",
                 SS_NOPREFIX,
             ),
             (DETAIL_BODY, w!("EDIT"), "", memo),
@@ -1175,7 +1191,8 @@ impl App {
         let w = ((rc.right as f32 / s).round() as i32).max(1040);
         let h = ((rc.bottom as f32 / s).round() as i32).max(640);
         self.apply_visibility();
-        self.place_topbar(w);
+        self.place_topbar();
+        self.place(LOGIN, Geometry::new(w, h).login);
         if self.tab.get() == 0 {
             self.layout_daily(w, h);
         } else {
@@ -1195,7 +1212,7 @@ impl App {
         );
     }
 
-    unsafe fn place_topbar(&self, w: i32) {
+    unsafe fn place_topbar(&self) {
         self.place(
             HEADER,
             B4 {
@@ -1221,15 +1238,6 @@ impl App {
                 y: 56,
                 w: 76,
                 h: 44,
-            },
-        );
-        self.place(
-            LOGIN,
-            B4 {
-                x: w - 24 - 128,
-                y: 12,
-                w: 128,
-                h: 36,
             },
         );
     }
@@ -1275,7 +1283,7 @@ impl App {
                 x: g.middle.x + 22,
                 y: g.panel_desc_y,
                 w: g.middle.w - 44,
-                h: 54,
+                h: 44,
             },
         );
         if self.focus_task.get() == 0 {
@@ -1318,7 +1326,15 @@ impl App {
                     h: 20,
                 },
             );
-            self.place(PORT, g.port_box.inset(8, 4));
+            self.place(
+                PORT,
+                B4 {
+                    x: g.port_box.x + 88,
+                    y: g.port_box.y + 4,
+                    w: g.port_box.w - 94,
+                    h: 28,
+                },
+            );
             self.place(CONNECT, g.connect);
             self.place(REFRESH, g.refresh);
             self.place(DIAGNOSE, g.diagnose);
@@ -1379,7 +1395,15 @@ impl App {
                 h: 20,
             },
         );
-        self.place(PORT, g.set_port_box.inset(8, 4));
+        self.place(
+            PORT,
+            B4 {
+                x: g.set_port_box.x + 88,
+                y: g.set_port_box.y + 4,
+                w: g.set_port_box.w - 94,
+                h: 28,
+            },
+        );
         self.place(CONNECT, g.set_connect);
         self.place(REFRESH, g.set_refresh);
         self.place(DIAGNOSE, g.set_diagnose);
@@ -1504,22 +1528,49 @@ impl App {
             );
             gp_check(gp, 33.5, 22.5, 17.0, CARD, 2.6);
             gp_line(gp, 0.0, 104.0, w as f32, 104.0, BORDER, 255, 1.0);
+            gp_round_rect(
+                gp,
+                RECT {
+                    left: 0,
+                    top: h - 60,
+                    right: w,
+                    bottom: h,
+                },
+                0.0,
+                Some((CARD, 255)),
+                None,
+            );
+            gp_line(
+                gp,
+                0.0,
+                (h - 60) as f32,
+                w as f32,
+                (h - 60) as f32,
+                BORDER,
+                255,
+                1.0,
+            );
             GdipDeleteGraphics(gp);
         }
+        let geo = Geometry::new(w, h);
+        let footer_hint = if self.tab.get() == 0 {
+            "完成后：停在 XXL 标题画面 TAP TO START"
+        } else {
+            "设置连接后回到“日常”页，选择设备后运行任务"
+        };
         draw_text(
             hdc,
-            "XXL 本机自动化",
+            footer_hint,
             RECT {
-                left: 172,
-                top: 10,
-                right: 380,
-                bottom: 42,
+                left: 24,
+                top: geo.footer_y,
+                right: geo.login.x - 16,
+                bottom: h,
             },
             MUTED,
             self.fonts().small,
-            DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
         );
-        let geo = Geometry::new(w, h);
         self.paint_log_card(hdc, &geo);
         if self.tab.get() == 0 {
             self.paint_daily_cards(hdc, &geo);
@@ -1683,6 +1734,47 @@ impl App {
             self.fonts().small_bold,
             DT_CENTER | DT_VCENTER | DT_SINGLELINE,
         );
+        if focus == 0 {
+            draw_text(
+                hdc,
+                "127.0.0.1:",
+                RECT {
+                    left: g.port_box.x + 12,
+                    top: g.port_box.y,
+                    right: g.port_box.x + 86,
+                    bottom: g.port_box.bottom(),
+                },
+                INK_2,
+                self.fonts().label,
+                DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+            );
+            draw_text(
+                hdc,
+                "客户端类型：官服",
+                RECT {
+                    left: g.middle.right() - 22 - 150,
+                    top: g.dev_label_y,
+                    right: g.middle.right() - 22,
+                    bottom: g.dev_label_y + 20,
+                },
+                MUTED,
+                self.fonts().small,
+                DT_RIGHT | DT_VCENTER | DT_SINGLELINE,
+            );
+            draw_text(
+                hdc,
+                "完成后",
+                RECT {
+                    left: g.done_box.x,
+                    top: g.done_caption_y,
+                    right: g.done_box.x + 200,
+                    bottom: g.done_caption_y + 18,
+                },
+                MUTED,
+                self.fonts().small_bold,
+                DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+            );
+        }
     }
 
     unsafe fn paint_settings_cards(&self, hdc: HDC, g: &Geometry) {
@@ -1717,6 +1809,19 @@ impl App {
             },
             MUTED,
             self.fonts().small,
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+        );
+        draw_text(
+            hdc,
+            "127.0.0.1:",
+            RECT {
+                left: g.set_port_box.x + 12,
+                top: g.set_port_box.y,
+                right: g.set_port_box.x + 86,
+                bottom: g.set_port_box.bottom(),
+            },
+            INK_2,
+            self.fonts().label,
             DT_LEFT | DT_VCENTER | DT_SINGLELINE,
         );
     }

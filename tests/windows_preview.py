@@ -318,8 +318,9 @@ def test(adb):
     ys = [rects[i][1] for i in TASKS]
     assert ys == sorted(ys) and len(set(ys)) == 8 and ys[1] - ys[0] == ys[2] - ys[1]
     assert rects[HEADER][3] <= rects[TAB_DAILY][1], "tabs sit on their own row below the title"
-    assert rects[LOGIN][3] <= rects[TAB_DAILY][1], "run task button shares the title row"
-    assert rects[LOGIN][2] > rects[LOG][0] and rects[LOGIN][3] <= rects[LOG][1], "run task button sits above the log card"
+    assert rects[LOGIN][1] >= rects[TAB_DAILY][3], "run task button sits in the bottom bar"
+    assert rects[LOGIN][2] > rects[LOG][0] and rects[LOGIN][1] > rects[LOG][3], "run task button sits below the log card"
+    assert rects[LOGIN][3] > ch - 80 and rects[LOGIN][3] <= ch, "run task button lives in the footer bar"
     assert rects[TAB_DAILY][3] < rects[TASKS_TITLE][1] and rects[TAB_SETTINGS][3] < rects[TASKS_TITLE][1]
     assert visible(DEV_EMPTY) and ctrl_text(DEV_EMPTY) == "未发现设备，点击“刷新”重试" and not visible(DETAIL_BODY)
     shot = screenshot("ui-daily-empty.png")
@@ -510,6 +511,7 @@ def test(adb):
         time.sleep(0.2)
         rects, cw, ch = check_visible_layout("daily-min")
         assert rects[LOGIN][1] < ch and rects[LOGIN][2] <= cw + 1 and rects[LOG][3] > ch - 110
+        assert rects[LOGIN][1] > rects[LOG][3], "run task button stays below the log card at minimum size"
         screenshot("ui-min.png")
         assert U.SetWindowPos(window, 0, 0, 0, 1400, 900, 0x16)
         wait(lambda: client_size()[0] > 1360, "wide resize", 3)
