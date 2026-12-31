@@ -1,6 +1,6 @@
 # MaaXXL 开发与验收指南
 
-[返回使用说明](../README.md) · [登录弹窗识别与素材说明](LOGIN_POPUPS.md) · [逐步执行计划](PLAN.md) · [窗口测试](../tests/windows_preview.py)
+[返回使用说明](../README.md) · [登录弹窗识别与素材说明](LOGIN_POPUPS.md) · [逐步执行计划](PLAN.md) · [XXL 素材库](https://github.com/fenghuo6183/MaaXXL-Assets) · [窗口测试](../tests/windows_preview.py)
 
 ## 当前界面与入口
 
@@ -66,7 +66,7 @@ MaaXXL 是无命令行参数的 Windows x64 桌面程序。当前界面只有「
 
 ```powershell
 $env:PYTHONUTF8 = '1'
-& 'C:\Users\34455\AppData\Local\Programs\Python\Python312\python.exe' tests\windows_preview.py dist\MaaXXL.exe
+python tests\windows_preview.py dist\MaaXXL.exe
 if ($LASTEXITCODE -ne 0) { throw '窗口验收未通过' }
 Get-Content -Encoding utf8 local/preview-check/rust-native/suite.json
 Get-FileHash dist\MaaXXL.exe -Algorithm SHA256
