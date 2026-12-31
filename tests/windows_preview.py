@@ -4,6 +4,7 @@ from ctypes import wintypes as W
 from pathlib import Path
 import hashlib
 import json
+import math
 import os
 import re
 import struct
@@ -12,7 +13,7 @@ import sys
 import tempfile
 import time
 
-from PIL import Image, ImageGrab
+from PIL import Image, ImageDraw, ImageGrab
 
 ROOT = Path.cwd()
 EXE = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / "dist" / "MaaXXL.exe"
@@ -62,19 +63,25 @@ callback = C.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
 (PATH, PORT, CONNECT, REFRESH, DIAGNOSE, CLEAR, DEVICES, LOG, BROWSE, HEADER,
  HINT, PATH_LABEL, PORT_LABEL, REPORT_TITLE, LOGIN, TAB_DAILY, TAB_SETTINGS,
  CHECK_LOGIN, CHECK_GUILD, CHECK_PET, CHECK_SORTIE, CHECK_WORK, CHECK_SUMMON,
- CHECK_QUEST, CHECK_MARKET, ALL, NONE, DONE_LABEL, TASKS_TITLE, TASK_NOTE,
- PANEL_TITLE, PANEL_DESC, DEV_LABEL, SETTINGS_TITLE, SETTINGS_BODY,
- SETTINGS_HELP_TITLE, SETTINGS_HELP, DETAIL_BODY, DEV_EMPTY, ACCOUNT, PASSWORD, SAVE,
- ACCOUNT_LABEL, PASSWORD_LABEL) = (
+ CHECK_QUEST, CHECK_MARKET, OPT_SILVER_20, OPT_SILVER_50, OPT_GOLD_20,
+ OPT_GOLD_50, OPT_COIN_SILVER, OPT_COIN_GOLD, ALL, NONE, DONE_LABEL,
+ TASKS_TITLE, TASK_NOTE, PANEL_TITLE, PANEL_DESC, DEV_LABEL, SETTINGS_TITLE,
+ SETTINGS_BODY, SETTINGS_HELP_TITLE, SETTINGS_HELP, DETAIL_BODY, DEV_EMPTY,
+ ACCOUNT, PASSWORD, SAVE, ACCOUNT_LABEL, PASSWORD_LABEL) = (
  100, 101, 102, 103, 104, 106, 108, 109, 111, 112, 113, 114, 115, 127, 128,
- 129, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144,
- 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158)
+ 129, 131, 132, 133, 134, 135, 136, 137, 138, 139, 116, 117, 118, 119, 120,
+ 121, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153,
+ 154, 155, 156, 157, 158)
 TASKS = [CHECK_LOGIN, CHECK_GUILD, CHECK_PET, CHECK_SORTIE, CHECK_WORK,
          CHECK_SUMMON, CHECK_QUEST, CHECK_MARKET]
 TASK_NAMES = ["登录", "公会", "培欲", "出击", "打工", "召唤", "任务", "市集"]
+MARKET_OPTIONS = [OPT_SILVER_20, OPT_SILVER_50, OPT_GOLD_20, OPT_GOLD_50,
+                  OPT_COIN_SILVER, OPT_COIN_GOLD]
+MARKET_LABELS = ["20%OFF 银酒铃", "50%OFF 银酒铃", "20%OFF 金酒铃",
+                 "50%OFF 金酒铃", "金币 银酒铃", "金币 金酒铃"]
 OWNER_BUTTONS = [TAB_DAILY, TAB_SETTINGS, CONNECT, REFRESH, DIAGNOSE, CLEAR,
-                 BROWSE, LOGIN, ALL, NONE, SAVE] + TASKS
-REMOVED = [105, 107, 110, 113, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 144, 149]
+                 BROWSE, LOGIN, ALL, NONE, SAVE] + TASKS + MARKET_OPTIONS
+REMOVED = [105, 107, 110, 113, 122, 123, 124, 125, 126, 144, 149]
 LB_GETCURSEL, LB_GETTEXT, LB_GETTEXTLEN, LB_GETCOUNT = range(0x188, 0x18c)
 BM_GETCHECK, BM_CLICK = 0xF0, 0xF5
 LB_SETCURSEL = 0x186
@@ -300,6 +307,208 @@ def base_popup(template_dir, checked):
     canvas.paste(box, (424, 1794))
     return canvas
 
+MARKET_DIR = ROOT / "assets" / "market"
+MARKET_COLS = [13, 156, 299, 442, 585]
+MARKET_PRICE_TOPS = [572, 757, 943]
+ASSET_CACHE = {}
+PREMULT_CACHE = {}
+BELL_CACHE = {}
+
+def asset_rgba(name):
+    if name not in ASSET_CACHE:
+        with Image.open(MARKET_DIR / name) as src:
+            ASSET_CACHE[name] = src.convert("RGBA")
+    return ASSET_CACHE[name]
+
+def premult_from_rgba(im):
+    out = Image.new("RGB", im.size)
+    sp = im.load()
+    dp = out.load()
+    for y in range(im.height):
+        for x in range(im.width):
+            r, g, b, a = sp[x, y]
+            dp[x, y] = (int(r * a / 255), int(g * a / 255), int(b * a / 255))
+    return out
+
+def premult_rgb(name):
+    if name not in PREMULT_CACHE:
+        PREMULT_CACHE[name] = premult_from_rgba(asset_rgba(name))
+    return PREMULT_CACHE[name]
+
+def blit_rgb(img, name, x, y):
+    img.paste(premult_rgb(name), (x, y))
+
+def blit_simple(img, name, x, y):
+    img.paste(premult_rgb(name), (x, y))
+
+def round_u8(v):
+    return max(0, min(255, int(v + 0.5)))
+
+def area_resize_rgba(im, dw, dh):
+    sp = im.load()
+    sw, sh = im.size
+    out = Image.new("RGBA", (dw, dh))
+    dp = out.load()
+    for dy in range(dh):
+        y0 = dy * sh / dh
+        y1 = min((dy + 1) * sh / dh, sh)
+        iy0 = math.floor(y0)
+        iy1 = min(math.ceil(y1), sh)
+        for dx in range(dw):
+            x0 = dx * sw / dw
+            x1 = min((dx + 1) * sw / dw, sw)
+            ix0 = math.floor(x0)
+            ix1 = min(math.ceil(x1), sw)
+            acc = [0.0, 0.0, 0.0, 0.0]
+            wsum = 0.0
+            for y in range(iy0, iy1):
+                wy = min(y + 1.0, y1) - max(float(y), y0)
+                if wy <= 0.0:
+                    continue
+                for x in range(ix0, ix1):
+                    wx = min(x + 1.0, x1) - max(float(x), x0)
+                    if wx <= 0.0:
+                        continue
+                    wgt = wx * wy
+                    px = sp[x, y]
+                    for c in range(4):
+                        acc[c] += px[c] * wgt
+                    wsum += wgt
+            if wsum > 0.0:
+                dp[dx, dy] = tuple(round_u8(acc[c] / wsum) for c in range(4))
+    return out
+
+def bilinear_resize_rgba(im, dw, dh):
+    sp = im.load()
+    sw, sh = im.size
+    out = Image.new("RGBA", (dw, dh))
+    dp = out.load()
+    for dy in range(dh):
+        fy = max((dy + 0.5) * sh / dh - 0.5, 0.0)
+        y0 = min(math.floor(fy), sh - 1)
+        y1 = min(y0 + 1, sh - 1)
+        wy = fy - y0
+        for dx in range(dw):
+            fx = max((dx + 0.5) * sw / dw - 0.5, 0.0)
+            x0 = min(math.floor(fx), sw - 1)
+            x1 = min(x0 + 1, sw - 1)
+            wx = fx - x0
+            p00, p01 = sp[x0, y0], sp[x1, y0]
+            p10, p11 = sp[x0, y1], sp[x1, y1]
+            vals = []
+            for c in range(4):
+                top = p00[c] + (p01[c] - p00[c]) * wx
+                bot = p10[c] + (p11[c] - p10[c]) * wx
+                vals.append(round_u8(top + (bot - top) * wy))
+            dp[dx, dy] = tuple(vals)
+    return out
+
+def bell_variant(kind):
+    if kind not in BELL_CACHE:
+        name = "bell_silver.png" if kind == "silver" else "bell_gold.png"
+        resized = area_resize_rgba(asset_rgba(name), 77, 77)
+        rp = resized.load()
+        points = []
+        min_x = min_y = 10 ** 9
+        max_x = max_y = -1
+        for y in range(77):
+            for x in range(77):
+                r, g, b, a = rp[x, y]
+                if a > 240:
+                    points.append((x, y, r, g, b))
+                    min_x = min(min_x, x)
+                    min_y = min(min_y, y)
+                    max_x = max(max_x, x)
+                    max_y = max(max_y, y)
+        rel = [(x - min_x, y - min_y, r, g, b) for x, y, r, g, b in points]
+        BELL_CACHE[kind] = (max_x - min_x + 1, max_y - min_y + 1, rel)
+    return BELL_CACHE[kind]
+
+def paint_bell(img, x, y, variant):
+    px = img.load()
+    for dx, dy, r, g, b in variant[2]:
+        px[x + dx, y + dy] = (r, g, b)
+
+def fill_rect(img, x, y, w, h, color):
+    ImageDraw.Draw(img).rectangle([x, y, x + w - 1, y + h - 1], fill=color)
+
+def market_page(page):
+    plain = (None, None, None)
+    if page == 0:
+        return [
+            [("free", None, None), ("20", "silver", "diamond"),
+             ("50", "gold", "diamond"), ("50", "silver", "diamond"),
+             ("20", "gold", "diamond")],
+            [plain, (None, "gold", "diamond"), (None, "silver", "diamond"), plain, plain],
+            [plain] * 5,
+        ]
+    return [
+        [(None, "silver", "coin"), (None, "gold", "coin"),
+         (None, "gold", "diamond"), plain, plain],
+        [plain] * 5,
+        [plain] * 5,
+    ]
+
+def market_grid_frame(page, mask):
+    img = Image.new("RGB", (720, 1280), (47, 50, 48))
+    draw = ImageDraw.Draw(img)
+    cards = market_page(page)
+    badges = {"free": "badge_free.png", "20": "badge_20off.png", "50": "badge_50off.png"}
+    for row, price_top in enumerate(MARKET_PRICE_TOPS):
+        for col, (badge, bell, currency) in enumerate(cards[row]):
+            if mask & (1 << (row * 5 + col)):
+                badge = bell = currency = None
+            x = MARKET_COLS[col]
+            w = 143 if col < 4 else 720 - x
+            y = price_top - 135
+            draw.rectangle([x, y, x + w - 1, y + 159], fill=(190, 80, 230))
+            draw.rectangle([x + 4, y + 4, x + w - 5, y + 155], fill=(85, 70, 110))
+            draw.rectangle([x + 5, price_top - 5, x + w - 6, price_top - 2], fill=(240, 120, 60))
+            draw.rectangle([x + 5, price_top, x + 115, price_top + 24], fill=(38, 40, 35))
+            if currency:
+                blit_simple(img, "currency_coin.png" if currency == "coin" else "currency_diamond.png",
+                            x + 10, price_top + 3)
+            if badge:
+                bt = premult_rgb(badges[badge])
+                img.paste(bt, (x + 15 - bt.width // 2, y + 11 - bt.height // 2))
+            if bell:
+                variant = bell_variant(bell)
+                paint_bell(img, x + (w - variant[0]) // 2, y + 18, variant)
+    blit_rgb(img, "market_bag.png", 8, 53)
+    blit_rgb(img, "market_daily_tab.png", 113, 1158)
+    blit_rgb(img, "nav_back.png", 10, 1195)
+    return img.resize((1080, 1920), Image.BILINEAR)
+
+def market_panel_frame(kind):
+    img = Image.new("RGB", (720, 1280), (60, 50, 40))
+    blit_rgb(img, "nav_cancel.png", 180, 781)
+    blit_rgb(img, "nav_panel.png", 133, 367)
+    blit_rgb(img, "nav_quantity.png", 511, 689)
+    if kind == "free":
+        blit_rgb(img, "price_free.png", 437, 752)
+    else:
+        name = "currency_coin.png" if kind == "coin" else "currency_diamond.png"
+        icon = bilinear_resize_rgba(asset_rgba(name), 22, 22)
+        img.paste(premult_from_rgba(icon), (400, 756))
+    fill_rect(img, 383, 786, 153, 46, (250, 220, 60))
+    blit_rgb(img, "buy_left.png", 370, 774)
+    blit_rgb(img, "buy_right.png", 495, 774)
+    return img.resize((1080, 1920), Image.BILINEAR)
+
+def market_reward_frame():
+    img = Image.new("RGB", (720, 1280), (15, 30, 30))
+    fill_rect(img, 0, 484, 720, 16, (20, 200, 140))
+    fill_rect(img, 0, 784, 720, 16, (20, 200, 140))
+    return img.resize((1080, 1920), Image.BILINEAR)
+
+def write_market_frames(adb):
+    for page, masks in [(0, [0, 1, 3, 7, 15, 31]), (1, [0, 1, 3])]:
+        for mask in masks:
+            market_grid_frame(page, mask).save(adb.with_name(f"market-grid-{page}-{mask}.png"))
+    for kind in ["free", "coin", "diamond"]:
+        market_panel_frame(kind).save(adb.with_name(f"market-panel-{kind}.png"))
+    market_reward_frame().save(adb.with_name("market-reward.png"))
+
 def test(adb, appdata):
     # Initial state: startup fill of the isolated ADB path, default daily tab.
     log_has("已载入 ADB：")
@@ -407,7 +616,8 @@ def test(adb, appdata):
     log_has("已清空任务勾选。")
     click(ALL)
     assert send(CHECK_LOGIN, BM_GETCHECK) == 1
-    log_has("已全选可执行任务（当前仅“登录”）。")
+    log_has("已全选可执行任务（登录、市集）。")
+    assert send(CHECK_MARKET, BM_GETCHECK) == 1
     passed("task rows: focus preview, login toggle, only-login check state, ALL/NONE")
 
     # Settings tab shares connection controls and keeps the log; focus persists.
@@ -415,8 +625,8 @@ def test(adb, appdata):
     before_log = read(LOG)
     click(TAB_SETTINGS)
     assert visible(SETTINGS_TITLE) and visible(SETTINGS_HELP) and ctrl_text(SETTINGS_TITLE) == "连接设置"
-    assert "回到“日常”页，确认已勾选“登录”" in ctrl_text(SETTINGS_HELP)
-    for i in TASKS + [ALL, NONE, TASKS_TITLE, PANEL_TITLE, PANEL_DESC, DETAIL_BODY, DEV_LABEL, DEVICES,
+    assert "回到“日常”页，选中要运行的任务（登录或市集）" in ctrl_text(SETTINGS_HELP)
+    for i in TASKS + MARKET_OPTIONS + [ALL, NONE, TASKS_TITLE, PANEL_TITLE, PANEL_DESC, DETAIL_BODY, DEV_LABEL, DEVICES,
                       ACCOUNT_LABEL, ACCOUNT, PASSWORD_LABEL, PASSWORD, SAVE]:
         assert not visible(i), (i, "should be hidden on settings tab")
     assert visible(LOGIN) and not enabled(LOGIN), "run task stays visible but disabled on settings"
@@ -526,7 +736,7 @@ def test(adb, appdata):
     log_has("登录流程完成：已进入 XXL 游戏大厅（1080×1920）。", 15)
     log_has("主页推荐弹窗点击 2 次，账号密码自动登录 0 次。", 15)
     assert (clear / "title_tapped").read_text() == "540 1765"
-    assert (clear / "popup_ticked").read_text() == "449 1819"
+    assert (clear / "popup_ticked").read_text() == "450 1820"
     assert (clear / "popup_closed").read_text() == "63 1811"
     assert not (clear / "unknown_tap").exists() and not (clear / "tapped").exists()
     wait(lambda: enabled(REFRESH) and enabled(LOGIN), "popup login idle")
@@ -592,6 +802,133 @@ def test(adb, appdata):
     edit(ACCOUNT, "")
     edit(PASSWORD, "")
     passed("credentials row validates, masks password and saves DPAPI-encrypted file; invalid login stops early")
+
+    # 市集 task: market option checkboxes only appear on its daily panel and default to off.
+    click(CLEAR)
+    wait(lambda: read(LOG) == "", "log cleared for market options")
+    click(CHECK_MARKET)
+    assert read(PANEL_TITLE) == "任务设置 · 市集"
+    assert send(CHECK_MARKET, BM_GETCHECK) == 0
+    log_has("已取消勾选“市集”；运行任务已禁用。")
+    assert not enabled(LOGIN)
+    assert "每日市集" in read(PANEL_DESC) and "FREE" in read(PANEL_DESC)
+    detail = read(DETAIL_BODY)
+    for needle in ["免费商品", "FREE", "默认全部不勾选", "每次购买只买 1 件", "钻石"]:
+        assert needle in detail, needle
+    for i, label in zip(MARKET_OPTIONS, MARKET_LABELS):
+        assert visible(i) and enabled(i) and ctrl_text(i) == label, (i, ctrl_text(i))
+        assert send(i, BM_GETCHECK) == 0, i
+    rects, _, _ = check_visible_layout("daily-market")
+    for i in MARKET_OPTIONS:
+        assert rects[i][0] >= rects[DETAIL_BODY][0] and rects[i][2] <= rects[DETAIL_BODY][2], (i, rects[i], rects[DETAIL_BODY])
+        assert rects[i][1] >= rects[DETAIL_BODY][3], (i, rects[i], rects[DETAIL_BODY])
+    screenshot("ui-daily-market.png")
+    click(CHECK_MARKET)
+    assert send(CHECK_MARKET, BM_GETCHECK) == 1
+    log_has("已勾选“市集”。")
+    assert enabled(LOGIN)
+    for i, label in zip(MARKET_OPTIONS, MARKET_LABELS):
+        assert send(i, BM_GETCHECK) == 0, i
+        click(i)
+        assert send(i, BM_GETCHECK) == 1, i
+        log_has(f"已开启市集购买项：{label}（每类至多购买 1 件）。")
+        click(i)
+        assert send(i, BM_GETCHECK) == 0, i
+        log_has(f"已关闭市集购买项：{label}。")
+    passed("market task panel: description, six labelled options, layout, default off and independent toggles")
+
+    # Market options follow the daily market panel and disappear on the settings tab.
+    before_log = read(LOG)
+    click(TAB_SETTINGS)
+    for i in MARKET_OPTIONS:
+        assert not visible(i), (i, "should be hidden on settings tab")
+    assert visible(LOGIN) and not enabled(LOGIN) and read(LOG) == before_log
+    click(TAB_DAILY)
+    assert read(PANEL_TITLE) == "任务设置 · 市集"
+    for i in MARKET_OPTIONS:
+        assert visible(i), i
+    assert send(CHECK_MARKET, BM_GETCHECK) == 1 and enabled(LOGIN)
+    check_visible_layout("daily-market-restored")
+    passed("market options hide on the settings tab and return with the focused market panel")
+
+    market_files = ["market_active", "market_mode", "market_page", "market_mask0", "market_mask1",
+                    "market_kind", "market_pending", "market_swipes", "market_taps", "market_swipes_log"]
+
+    # 市集 default run: claims the first FREE item only, scrolls the grid and returns to the lobby.
+    for i in MARKET_OPTIONS:
+        assert send(i, BM_GETCHECK) == 0, i
+    click(CLEAR)
+    wait(lambda: read(LOG) == "", "log cleared for market default run")
+    for name in ["update", "tapped", "title_tapped", "loginform", "unknown_tap", "popup",
+                 "popup_prechecked", "popup_ticked", "popup_closed"] + market_files:
+        (clear / name).unlink(missing_ok=True)
+    (clear / "title_tapped").touch()
+    click(LOGIN)
+    log_has("运行任务“市集”：127.0.0.1:16384（免费领取；付费项：仅免费领取）")
+    log_has("市集流程完成：领取免费商品 1 件，购买付费铃铛 0 件，跳过 0 项。", 30)
+    log_has("· 已领取免费商品（第 1 行第 1 列），购买 1 件。")
+    wait(lambda: enabled(LOGIN) and enabled(REFRESH), "market default idle", 10)
+    assert "本轮已购买" not in read(LOG)
+    assert (clear / "market_taps").read_text().splitlines() == ["126 782", "689 1214", "540 1824", "56 1818"]
+    assert (clear / "market_swipes_log").read_text().splitlines() == ["540 1500 540 960 400"] * 3
+    assert not (clear / "unknown_tap").exists()
+    assert (clear / "market_mask0").read_text().strip() == "1"
+    assert (clear / "market_mask1").read_text().strip() == "0"
+    assert not (clear / "market_active").exists()
+    screenshot("ui-market-default.png")
+    passed("market default run: claims only FREE, scrolls with swipe, logs result and returns to the lobby")
+
+    # 市集 all options: buys each selected discounted bell and both coin bells, one piece each.
+    for i in MARKET_OPTIONS:
+        click(i)
+        assert send(i, BM_GETCHECK) == 1, i
+    click(CLEAR)
+    wait(lambda: read(LOG) == "", "log cleared for market all-options run")
+    for name in ["unknown_tap"] + market_files:
+        (clear / name).unlink(missing_ok=True)
+    click(LOGIN)
+    log_has("运行任务“市集”：127.0.0.1:16384（免费领取；付费项：20%OFF 银酒铃、50%OFF 银酒铃、20%OFF 金酒铃、50%OFF 金酒铃、金币 银酒铃、金币 金酒铃）")
+    log_has("市集流程完成：领取免费商品 1 件，购买付费铃铛 6 件，跳过 0 项。", 60)
+    log_has("· 已领取免费商品（第 1 行第 1 列），购买 1 件。")
+    for note in ["· 已购买20%OFF 银酒铃 1 件（第 1 行第 2 列）。",
+                 "· 已购买50%OFF 金酒铃 1 件（第 1 行第 3 列）。",
+                 "· 已购买50%OFF 银酒铃 1 件（第 1 行第 4 列）。",
+                 "· 已购买20%OFF 金酒铃 1 件（第 1 行第 5 列）。",
+                 "· 已购买金币 银酒铃 1 件（第 1 行第 1 列）。",
+                 "· 已购买金币 金酒铃 1 件（第 1 行第 2 列）。"]:
+        log_has(note, 5)
+    log_has("本轮已购买：已购买20%OFF 银酒铃 1 件（第 1 行第 2 列）；已购买50%OFF 金酒铃 1 件（第 1 行第 3 列）；已购买50%OFF 银酒铃 1 件（第 1 行第 4 列）；已购买20%OFF 金酒铃 1 件（第 1 行第 5 列）；已购买金币 银酒铃 1 件（第 1 行第 1 列）；已购买金币 金酒铃 1 件（第 1 行第 2 列）。")
+    wait(lambda: enabled(LOGIN) and enabled(REFRESH), "market all-options idle", 10)
+    expected_taps = ["126 782", "689 1214", "540 1824",
+                     "341 782", "689 1214", "540 1824",
+                     "555 782", "689 1214", "540 1824",
+                     "770 782", "689 1214", "540 1824",
+                     "978 782", "689 1214", "540 1824",
+                     "126 782", "689 1214", "540 1824",
+                     "341 782", "689 1214", "540 1824",
+                     "56 1818"]
+    assert (clear / "market_taps").read_text().splitlines() == expected_taps
+    assert (clear / "market_swipes_log").read_text().splitlines() == ["540 1500 540 960 400"] * 3
+    assert not (clear / "unknown_tap").exists()
+    assert (clear / "market_mask0").read_text().strip() == "31"
+    assert (clear / "market_mask1").read_text().strip() == "3"
+    assert not (clear / "market_active").exists()
+    screenshot("ui-market-all-options.png")
+    passed("market all-options run: buys free item, four discounted bells and two coin bells, one each")
+
+    # Restore the initial login focus before the remaining shared panel checks.
+    for i in MARKET_OPTIONS:
+        click(i)
+        assert send(i, BM_GETCHECK) == 0, i
+    click(NONE)
+    log_has("已清空任务勾选。")
+    assert send(CHECK_LOGIN, BM_GETCHECK) == 0 and send(CHECK_MARKET, BM_GETCHECK) == 0
+    click(CHECK_LOGIN)
+    log_has("已勾选“登录”。")
+    assert send(CHECK_LOGIN, BM_GETCHECK) == 1
+    assert read(PANEL_TITLE) == "任务设置 · 登录"
+    assert enabled(LOGIN)
+    passed("market test state resets to the login task")
 
     # Connect port on Settings tab, invalid port, empty list.
     click(TAB_SETTINGS)
@@ -684,6 +1021,7 @@ def main():
         base_popup(ROOT / "assets" / "login", True).save(adb.with_name("popup_on.png"))
         base_popup(ROOT / "assets" / "login", False).save(adb.with_name("popup_off.png"))
         Image.new("RGB", (1080, 1920), (8, 10, 14)).save(adb.with_name("waiting.png"))
+        write_market_frames(adb)
         passed("Windows x64 app and compiled ADB fixture")
         appdata = sdk / "appdata"
         appdata.mkdir()

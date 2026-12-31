@@ -22,7 +22,7 @@ pub struct Version {
     pub api: u16,
     pub release: String,
 }
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Frame {
     pub width: u32,
     pub height: u32,
@@ -431,6 +431,33 @@ impl<T: Transport> Adb<T> {
         let _ = std::fs::remove_file(&local);
         ran?;
         self.check(d)?;
+        Ok(())
+    }
+
+    /// Swipe between two points on the selected device. Only call this for an
+    /// explicitly authorized in-game action such as scrolling the market grid.
+    pub fn swipe(
+        &self,
+        d: &Device,
+        x1: u32,
+        y1: u32,
+        x2: u32,
+        y2: u32,
+        duration_ms: u32,
+    ) -> Result<(), String> {
+        self.check(d)?;
+        self.0.run(&[
+            "-s",
+            &d.serial,
+            "shell",
+            "input",
+            "swipe",
+            &x1.to_string(),
+            &y1.to_string(),
+            &x2.to_string(),
+            &y2.to_string(),
+            &duration_ms.to_string(),
+        ])?;
         Ok(())
     }
 
