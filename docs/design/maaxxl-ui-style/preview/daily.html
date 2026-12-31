@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>MaaXXL — 松岚 Pine Mist — 日常</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="brand">
+      <span class="mark"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="#FFFFFF" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 10.5 8.2 14l7.3-8"/></svg></span>
+      <span class="wordmark">MaaXXL</span>
+    </div>
+    <nav class="tabs">
+      <span class="tab active">日常</span>
+      <span class="tab">设置</span>
+    </nav>
+    <div class="conn"><span class="led"></span>已连接<span class="ip">127.0.0.1:16384</span></div>
+  </header>
+
+  <main class="main daily">
+    <input type="checkbox" id="dragMode" class="drag-toggle">
+    <div class="leftbar">
+      <section class="panel tasks-panel">
+        <div class="panel-head tasks-head">
+          <div class="head-left">
+            <span class="panel-title">任务</span>
+            <span class="panel-meta meta-normal">已选 3 / 3</span>
+          </div>
+          <div class="head-actions">
+            <button class="btn sm" type="button">全选</button>
+            <button class="btn sm" type="button">清空</button>
+          </div>
+        </div>
+        <div class="card-hint">拖动调整顺序 · 再次点击完成</div>
+        <div class="tasklist">
+            <div class="task sel" title="打开 XXL，等待开场动画结束；如出现版本更新确认，只点击确认更新，然后点击标题画面 TAP TO START 进入游戏大厅并停在大厅；若弹出「主页推荐」公告（底部有「今日不再显示」），未勾选时先点复选框，再点左下角返回按钮关闭弹窗；若填写并保存了账号密码，遇到平台会员登录表单或滑块验证时会自动用账号密码登录；未填写账号密码或出现已登入提示时直接报错并暂停。">
+              <span class="seq">1</span>
+              <span class="cb"><svg viewBox="0 0 12 12" fill="none" stroke="#FFFFFF" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2.2 6.3 4.9 9l4.9-5.6"/></svg></span>
+              <span class="ico"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4h4a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 15 16h-4"/><path d="M3 10h9.5M9.5 6.5 13 10l-3.5 3.5"/></svg></span>
+              <span class="t-name">登录</span>
+              <span class="t-actions">
+                <button class="iconbtn t-gear" type="button" title="任务设置" aria-label="任务设置"><svg class="i-gear" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="5.4"/><circle cx="10" cy="10" r="2.2"/><path d="M10 2.4v2.2M10 15.4v2.2M2.4 10h2.2M15.4 10h2.2M4.63 4.63l1.56 1.56M13.81 13.81l1.56 1.56M15.37 4.63l-1.56 1.56M6.19 13.81l-1.56 1.56"/></svg><svg class="i-grip" viewBox="0 0 20 20" fill="currentColor"><circle cx="7.6" cy="5" r="1.25"/><circle cx="12.4" cy="5" r="1.25"/><circle cx="7.6" cy="10" r="1.25"/><circle cx="12.4" cy="10" r="1.25"/><circle cx="7.6" cy="15" r="1.25"/><circle cx="12.4" cy="15" r="1.25"/></svg></button>
+                <label class="dragbtn" for="dragMode" title="拖动排序"><svg class="i-drag" viewBox="0 0 20 20" fill="currentColor"><circle cx="7.6" cy="5" r="1.25"/><circle cx="12.4" cy="5" r="1.25"/><circle cx="7.6" cy="10" r="1.25"/><circle cx="12.4" cy="10" r="1.25"/><circle cx="7.6" cy="15" r="1.25"/><circle cx="12.4" cy="15" r="1.25"/></svg><svg class="i-done" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 10.3 3.6 3.6 7.4-7.6"/></svg><span class="lbl-normal">拖动</span><span class="lbl-done">完成</span></label>
+              </span>
+            </div>
+            <div class="task ck" title="选择主线、支线、活动或挑战；主线普通刷升级材料、困难刷碎片与突破材料等，可指定章节关卡；支线刷升级材料，活动速通「出包-4」。">
+              <span class="seq">2</span>
+              <span class="cb"><svg viewBox="0 0 12 12" fill="none" stroke="#FFFFFF" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2.2 6.3 4.9 9l4.9-5.6"/></svg></span>
+              <span class="ico"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="5.5"/><path d="M10 2v5M10 13v5M2 10h5M13 10h5"/></svg></span>
+              <span class="t-name">出击</span>
+              <span class="t-actions">
+                <button class="iconbtn t-gear" type="button" title="任务设置" aria-label="任务设置"><svg class="i-gear" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="5.4"/><circle cx="10" cy="10" r="2.2"/><path d="M10 2.4v2.2M10 15.4v2.2M2.4 10h2.2M15.4 10h2.2M4.63 4.63l1.56 1.56M13.81 13.81l1.56 1.56M15.37 4.63l-1.56 1.56M6.19 13.81l-1.56 1.56"/></svg><svg class="i-grip" viewBox="0 0 20 20" fill="currentColor"><circle cx="7.6" cy="5" r="1.25"/><circle cx="12.4" cy="5" r="1.25"/><circle cx="7.6" cy="10" r="1.25"/><circle cx="12.4" cy="10" r="1.25"/><circle cx="7.6" cy="15" r="1.25"/><circle cx="12.4" cy="15" r="1.25"/></svg></button>
+                <label class="dragbtn" for="dragMode" title="拖动排序"><svg class="i-drag" viewBox="0 0 20 20" fill="currentColor"><circle cx="7.6" cy="5" r="1.25"/><circle cx="12.4" cy="5" r="1.25"/><circle cx="7.6" cy="10" r="1.25"/><circle cx="12.4" cy="10" r="1.25"/><circle cx="7.6" cy="15" r="1.25"/><circle cx="12.4" cy="15" r="1.25"/></svg><svg class="i-done" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 10.3 3.6 3.6 7.4-7.6"/></svg><span class="lbl-normal">拖动</span><span class="lbl-done">完成</span></label>
+              </span>
+            </div>
+            <div class="task ck" title="进入每日市集，自动领取带 FREE 标识的免费商品，并按下方勾选尝试购买打折或金币出售的金、银酒铃；每次购买只买 1 件，默认不勾选任何付费项。购买前会在购买面板复核币种与按钮，无法确认结果时立即停止并提示人工核对。">
+              <span class="seq">3</span>
+              <span class="cb"><svg viewBox="0 0 12 12" fill="none" stroke="#FFFFFF" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2.2 6.3 4.9 9l4.9-5.6"/></svg></span>
+              <span class="ico"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h12l-1 9.5H5z"/><path d="M7.5 7V5.5a2.5 2.5 0 0 1 5 0V7"/></svg></span>
+              <span class="t-name">市集</span>
+              <span class="t-actions">
+                <button class="iconbtn t-gear" type="button" title="任务设置" aria-label="任务设置"><svg class="i-gear" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="5.4"/><circle cx="10" cy="10" r="2.2"/><path d="M10 2.4v2.2M10 15.4v2.2M2.4 10h2.2M15.4 10h2.2M4.63 4.63l1.56 1.56M13.81 13.81l1.56 1.56M15.37 4.63l-1.56 1.56M6.19 13.81l-1.56 1.56"/></svg><svg class="i-grip" viewBox="0 0 20 20" fill="currentColor"><circle cx="7.6" cy="5" r="1.25"/><circle cx="12.4" cy="5" r="1.25"/><circle cx="7.6" cy="10" r="1.25"/><circle cx="12.4" cy="10" r="1.25"/><circle cx="7.6" cy="15" r="1.25"/><circle cx="12.4" cy="15" r="1.25"/></svg></button>
+                <label class="dragbtn" for="dragMode" title="拖动排序"><svg class="i-drag" viewBox="0 0 20 20" fill="currentColor"><circle cx="7.6" cy="5" r="1.25"/><circle cx="12.4" cy="5" r="1.25"/><circle cx="7.6" cy="10" r="1.25"/><circle cx="12.4" cy="10" r="1.25"/><circle cx="7.6" cy="15" r="1.25"/><circle cx="12.4" cy="15" r="1.25"/></svg><svg class="i-done" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 10.3 3.6 3.6 7.4-7.6"/></svg><span class="lbl-normal">拖动</span><span class="lbl-done">完成</span></label>
+              </span>
+            </div>
+          <details class="add-wrap">
+            <summary class="add-task"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M10 4.5v11M4.5 10h11"/></svg>添加任务</summary>
+            <div class="add-menu">
+                <div class="add-menu-head">可添加的任务</div>
+                <div class="add-item dis"><span class="ai-ico"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2.8 16 5v4.6c0 3.6-2.4 6.6-6 7.9-3.6-1.3-6-4.3-6-7.9V5z"/></svg></span><span class="nm">公会</span><span class="st neutral">待开发</span></div>
+                <div class="add-item dis"><span class="ai-ico"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 16.5s-5.8-3.4-5.8-7.7A3.3 3.3 0 0 1 10 6.2a3.3 3.3 0 0 1 5.8 2.6c0 4.3-5.8 7.7-5.8 7.7z"/></svg></span><span class="nm">培欲</span><span class="st neutral">待开发</span></div>
+                <div class="add-item dis"><span class="ai-ico"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="14" height="10.5" rx="2"/><path d="M7.5 6V4.8A1.8 1.8 0 0 1 9.3 3h1.4a1.8 1.8 0 0 1 1.8 1.8V6"/></svg></span><span class="nm">打工</span><span class="st neutral">待开发</span></div>
+                <div class="add-item dis"><span class="ai-ico"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2.5 11.7 8.3 17.5 10l-5.8 1.7L10 17.5l-1.7-5.8L2.5 10l5.8-1.7z"/></svg></span><span class="nm">召唤</span><span class="st neutral">待开发</span></div>
+                <div class="add-item dis"><span class="ai-ico"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="14" height="14" rx="3"/><path d="m6.5 10 2.2 2.2 4.6-4.6"/></svg></span><span class="nm">任务</span><span class="st neutral">待开发</span></div>
+              </div>
+          </details>
+        </div>
+      </section>
+      <div class="runbar">
+        <button class="btn primary run full" type="button"><svg viewBox="0 0 12 12" fill="#FFFFFF"><path d="M2.5 1.4v9.2a.6.6 0 0 0 .92.5l7.2-4.6a.6.6 0 0 0 0-1L3.42.9a.6.6 0 0 0-.92.5z"/></svg>运行任务</button>
+      </div>
+    </div>
+
+    <section class="panel settings-panel">
+        <div class="panel-head">
+          <span class="panel-title">任务设置：登录</span>
+          <span class="chip ok">已接入</span>
+        </div>
+        <div class="panel-body scroll sbody">
+          <p class="desc">打开 XXL 进入游戏大厅并停留在大厅；出现公告弹窗时勾选「今日不再显示」再关闭；如提示版本更新，只点击确认更新，随后点击 TAP TO START。… <span class="more">展开</span></p>
+
+          <div class="group">
+            <div class="glabel"><span>执行设备</span><span class="hint">客户端类型：官服</span></div>
+            <div class="devlist">
+              <div class="dev sel">
+                <span class="d-dot"></span>
+                <span class="d-main"><span class="d-name">127.0.0.1:16384</span><span class="d-sub">MuMu-12 · Android 12</span></span>
+                <span class="st ok">device</span>
+              </div>
+              <div class="dev">
+                <span class="d-dot"></span>
+                <span class="d-main"><span class="d-name">127.0.0.1:15556</span><span class="d-sub">MuMu-12 · Android 12</span></span>
+                <span class="st ok">device</span>
+              </div>
+              <div class="dev">
+                <span class="d-dot warn"></span>
+                <span class="d-main"><span class="d-name">127.0.0.1:15555</span><span class="d-sub">MuMu-12 · Android 12</span></span>
+                <span class="st warn">unauthorized</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="group linkgroup">
+            <div class="crow">
+              <div class="igroup">
+                <span class="flabel">ADB 路径</span>
+                <div class="fieldrow">
+                  <div class="input path">D:\…\platform-tools\adb.exe</div>
+                  <button class="btn" type="button">选择</button>
+                </div>
+              </div>
+              <div class="igroup">
+                <span class="flabel">连接地址</span>
+                <div class="addrrow">
+                  <div class="addr"><span>127.0.0.1</span><span class="sep">:</span><span class="port ph">留空</span></div>
+                  <button class="btn tonal" type="button">连接端口</button>
+                  <button class="btn" type="button">刷新</button>
+                  <button class="btn" type="button">诊断</button>
+                </div>
+              </div>
+            </div>
+            <div class="arow">
+              <div class="acct">
+                <div class="igroup">
+                  <span class="flabel">账号</span>
+                  <div class="input placeholder">可留空</div>
+                </div>
+                <div class="igroup">
+                  <span class="flabel">密码</span>
+                  <div class="input placeholder">可留空</div>
+                </div>
+                <button class="btn" type="button">保存</button>
+              </div>
+              <div class="igroup donegrp">
+                <span class="flabel">完成后</span>
+                <div class="done">
+                  <span class="ckdot"><svg viewBox="0 0 12 12" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.2 6.3 4.9 9l4.9-5.6"/></svg></span>
+                  <span>停在 XXL 游戏大厅</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+    <section class="panel daily-log">
+      <div class="panel-head">
+        <span class="panel-title">运行日志</span>
+        <div class="log-head-right">
+          <span class="status"><span class="led"></span>就绪</span>
+          <button class="btn ghost sm" type="button">清空日志</button>
+        </div>
+      </div>
+      <div class="logframe">
+        <div class="logscroll">
+        <div class="lg"><span class="t">23:34:57</span><span class="m">MaaXXL 已启动。</span></div>
+        <div class="lg"><span class="t">23:34:57</span><span class="m">已载入保存的登录账号。</span></div>
+        <div class="lg"><span class="t">23:34:57</span><span class="m">配置文件：maaxxl.json（已载入）。</span></div>
+        <div class="lg"><span class="t">23:34:57</span><span class="m">已加载 ADB 路径 D:\code\XXL MAA\local\maa-studio\local\android-sdk\platform-tools\adb.exe</span></div>
+        <div class="lg"><span class="t">23:34:58</span><span class="m">正在扫描 MuMu 模拟器实例…</span></div>
+        <div class="lg"><span class="t">23:34:58</span><span class="m">发现 3 个实例，其中 1 个待授权。</span></div>
+        <div class="lg warn"><span class="t">23:34:58</span><span class="m">127.0.0.1:15555 连接失败：device unauthorized</span></div>
+        <div class="lg"><span class="t">23:34:59</span><span class="m">已连接 127.0.0.1:16384（MuMu-12）</span></div>
+        <div class="lg"><span class="t">23:35:00</span><span class="m">开始执行：登录</span></div>
+        <div class="lg"><span class="t">23:35:00</span><span class="m">正在启动 XXL…</span></div>
+        <div class="lg"><span class="t">23:35:01</span><span class="m">等待开场动画结束。</span></div>
+        <div class="lg"><span class="t">23:35:02</span><span class="m">检测到游戏标题画面，点击 TAP TO START。</span></div>
+        <div class="lg"><span class="t">23:35:02</span><span class="m">等待游戏大厅加载…</span></div>
+        <div class="lg"><span class="t">23:35:03</span><span class="m">已进入游戏大厅，登录任务完成（用时 4.2 秒）。</span></div>
+        <div class="lg"><span class="t">23:35:03</span><span class="m">运行结束：1 项任务成功，0 项失败。</span></div>
+        <div class="lg ok"><span class="t">23:35:03</span><span class="m">完成后停在：XXL 游戏大厅。</span></div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+</body>
+</html>
