@@ -8,6 +8,7 @@ use maa_xxl::credentials::{self, Credentials};
 use maa_xxl::login::{self, LoginOutcome};
 use maa_xxl::market::{self, MarketOptions, MarketOutcome};
 use maa_xxl::ports::{self, Discovery};
+use maa_xxl::sausage::{self, SausageOutcome};
 use maa_xxl::sortie::{
     self, SortieMode, SortieOutcome, SortieSettings, StoryDifficulty, StoryTarget,
 };
@@ -80,6 +81,7 @@ const CHECK_WORK: usize = 136;
 const CHECK_SUMMON: usize = 137;
 const CHECK_QUEST: usize = 138;
 const CHECK_MARKET: usize = 139;
+const CHECK_SAUSAGE: usize = 170;
 const OPT_SILVER_20: usize = 116;
 const OPT_SILVER_50: usize = 117;
 const OPT_GOLD_20: usize = 118;
@@ -130,7 +132,7 @@ const SORTIE_STAGE: usize = 169;
 const SORTIE_DIFF_CONTROLS: [usize; 2] = [SORTIE_DIFF_NORMAL, SORTIE_DIFF_HARD];
 const SORTIE_TARGET_CONTROLS: [usize; 3] = [SORTIE_TARGET_CAPTION, SORTIE_CHAPTER, SORTIE_STAGE];
 const CONTROL_LIMIT: usize = 180;
-const TASK_CONTROLS: [usize; 8] = [
+const TASK_CONTROLS: [usize; 9] = [
     CHECK_LOGIN,
     CHECK_GUILD,
     CHECK_PET,
@@ -139,8 +141,9 @@ const TASK_CONTROLS: [usize; 8] = [
     CHECK_SUMMON,
     CHECK_QUEST,
     CHECK_MARKET,
+    CHECK_SAUSAGE,
 ];
-const CHECK_TASKS: [usize; 7] = [
+const CHECK_TASKS: [usize; 8] = [
     CHECK_GUILD,
     CHECK_PET,
     CHECK_SORTIE,
@@ -148,6 +151,7 @@ const CHECK_TASKS: [usize; 7] = [
     CHECK_SUMMON,
     CHECK_QUEST,
     CHECK_MARKET,
+    CHECK_SAUSAGE,
 ];
 const BM_GETCHECK: u32 = 0x00F0;
 const BM_SETCHECK: u32 = 0x00F1;
@@ -192,6 +196,8 @@ const WARN_SOFT: u32 = rgb(254, 243, 226);
 const LOGIN_DESC: &str = "打开 XXL，等待开场动画结束；如出现版本更新确认，只点击确认更新，然后点击标题画面 TAP TO START 进入游戏大厅并停在大厅；若弹出「主页推荐」公告（底部有「今日不再显示」），未勾选时先点复选框，再点左下角返回按钮关闭弹窗；若填写并保存了账号密码，遇到平台会员登录表单或滑块验证时会自动用账号密码登录；未填写账号密码或出现已登入提示时直接报错并暂停。";
 const MARKET_DESC: &str = "进入每日市集，自动领取带 FREE 标识的免费商品，并按下方勾选尝试购买打折或金币出售的金、银酒铃；每次购买只买 1 件，默认不勾选任何付费项。购买前会在购买面板复核币种与按钮，无法确认结果时立即停止并提示人工核对。";
 const MARKET_NOTE: &str = "免费商品：带 FREE 标识且未售完的直接领取 1 件。\r\n付费铃铛：只购买下方已勾选的类别，每类至多 1 件；默认全部不勾选。\r\n打折铃铛使用钻石（彩色宝石）支付；金币铃铛使用金币支付。\r\n每次购买只买 1 件，不会点击数量加号；面板校验不符会取消并跳过。";
+const SAUSAGE_DESC: &str = "从游戏大厅右侧进入香肠伯页面，在活动开放且今日未领取时点击“掷骰拼一波”免费领取一次体力（+20~180），核对领奖收据与结算结果页后返回大厅；不会点击付费的“直接领香肠”。页面显示今日已领取或非活动时间时直接返回；大厅未找到入口时只提示未找到入口，不推断已领取。";
+const SAUSAGE_NOTE: &str = "免费体力：默认点击“掷骰拼一波”（免费，+20~180 体力），每日一次；不会点击付费的“直接领香肠”。\r\n领奖核对：点击后先等领奖收据，出现时点击空白处关闭；再核对结算结果页（含“获得体力”紫色条），核对后点击左下角返回并确认关闭页。\r\n已领取或非活动时间：页面出现“目前非活动时间或已完成香肠领取”横幅时直接返回大厅，不重复点击。\r\n返回大厅：结算页返回后若停在中间页，会先点主页按钮，再在主界面页按一次返回键；无法确认大厅时停止并提示人工核对。";
 const DONE_LABEL_TEXT: &str = "停在此画面：游戏大厅";
 
 fn market_option_label(id: usize) -> &'static str {
@@ -227,7 +233,7 @@ struct Task {
     plan: &'static [&'static str],
 }
 
-const TASKS: [Task; 8] = [
+const TASKS: [Task; 9] = [
     Task {
         name: "登录",
         desc: LOGIN_DESC,
@@ -294,6 +300,15 @@ const TASKS: [Task; 8] = [
             "返回游戏大厅并记录结果",
         ],
     },
+    Task {
+        name: "香肠伯",
+        desc: SAUSAGE_DESC,
+        plan: &[
+            "从游戏大厅右侧进入香肠伯页面",
+            "点击“掷骰拼一波”一次并核对领奖收据与结算结果",
+            "返回游戏大厅并记录结果",
+        ],
+    },
 ];
 
 fn task_index(id: usize) -> Option<usize> {
@@ -306,6 +321,7 @@ fn task_index(id: usize) -> Option<usize> {
         CHECK_SUMMON => Some(5),
         CHECK_QUEST => Some(6),
         CHECK_MARKET => Some(7),
+        CHECK_SAUSAGE => Some(8),
         _ => None,
     }
 }
@@ -598,8 +614,9 @@ impl Geometry {
         let tasks_title_y = top + 14;
         let rows_y = top + 54;
         let all_y = bottom - 12 - 34;
-        let avail = (all_y - 10 - rows_y).max(8 * 40);
-        let row_step = (avail / 8).clamp(40, 60);
+        let rows = TASK_CONTROLS.len() as i32;
+        let avail = (all_y - 10 - rows_y).max(rows * 40);
+        let row_step = (avail / rows).clamp(40, 60);
         let row_h = (row_step - 6).max(34);
         let bw = (left.w - 24 - 8) / 2;
         let all = B4 {
@@ -888,6 +905,7 @@ enum Request {
     Login(Device, Option<Credentials>),
     Market(Device, MarketOptions),
     Sortie(Device, SortieSettings),
+    Sausage(Device),
 }
 enum Response {
     Devices(Discovery, bool),
@@ -895,6 +913,7 @@ enum Response {
     Login(Device, LoginOutcome),
     Market(Device, MarketOutcome),
     Sortie(Device, Result<SortieOutcome, String>),
+    Sausage(Device, Result<SausageOutcome, String>),
 }
 type Outcome = Result<Response, String>;
 
@@ -922,6 +941,10 @@ impl Request {
                     Err(sortie::unsupported_reason(settings.mode))
                 };
                 Ok(Response::Sortie(device, outcome))
+            }
+            Self::Sausage(device) => {
+                let outcome = sausage::run(&adb, &device);
+                Ok(Response::Sausage(device, outcome))
             }
         }
     }
@@ -1311,6 +1334,7 @@ impl App {
             (CHECK_SUMMON, w!("BUTTON"), "召唤 · 待开发", button),
             (CHECK_QUEST, w!("BUTTON"), "任务 · 待开发", button),
             (CHECK_MARKET, w!("BUTTON"), "市集", button),
+            (CHECK_SAUSAGE, w!("BUTTON"), "香肠伯", button),
             (OPT_SILVER_20, w!("BUTTON"), "20%OFF 银酒铃", button),
             (OPT_SILVER_50, w!("BUTTON"), "50%OFF 银酒铃", button),
             (OPT_GOLD_20, w!("BUTTON"), "20%OFF 金酒铃", button),
@@ -1329,7 +1353,7 @@ impl App {
             (
                 SETTINGS_HELP,
                 w!("STATIC"),
-                "1. 在 MuMu 中开启本机 ADB 调试。\r\n2. 保持 ADB 路径为 MuMu 自带的 adb.exe。\r\n3. 端口默认留空，自动匹配正在运行的实例；多开时可手动填写后点击“连接端口”。\r\n4. 回到“日常”页，选中要运行的任务（登录、出击或市集）并确认其已勾选（市集付费项按需勾选）；出击需在任务设置中选择模式（主线可选普通/困难并填写目标章节与关卡），选择设备后点击右上角“运行任务”。\r\n5. 执行过程与结果会记录在右侧“运行日志”中，可随时清空。\r\n6. 在“日常”页的“登录”任务下可填写平台账号与密码并点击“保存”（使用 Windows DPAPI 加密保存在本机，仅当前用户可解密）；遇到平台会员登录表单或滑块验证时会自动用保存的账号密码登录（拖动滑块需模拟器已开启 root）；出现已登入提示时仍会暂停。\r\n7. 出击模式：主线普通难度刷取升级材料、困难难度刷取角色碎片与突破材料等（均可指定章节与关卡，留空自动选最上方已解锁的三星关卡）；支线刷取观光工坊果冻工坊 LV1（升级材料）；活动速通「出包-4」；挑战中的其他入口仍在开发。",
+                "1. 在 MuMu 中开启本机 ADB 调试。\r\n2. 保持 ADB 路径为 MuMu 自带的 adb.exe。\r\n3. 端口默认留空，自动匹配正在运行的实例；多开时可手动填写后点击“连接端口”。\r\n4. 回到“日常”页，选中要运行的任务（登录、出击、市集或香肠伯）并确认其已勾选（市集付费项按需勾选；香肠伯仅使用每日免费掷骰，不点付费的直接领香肠）；出击需在任务设置中选择模式（主线可选普通/困难并填写目标章节与关卡），选择设备后点击右上角“运行任务”。\r\n5. 执行过程与结果会记录在右侧“运行日志”中，可随时清空。\r\n6. 在“日常”页的“登录”任务下可填写平台账号与密码并点击“保存”（使用 Windows DPAPI 加密保存在本机，仅当前用户可解密）；遇到平台会员登录表单或滑块验证时会自动用保存的账号密码登录（拖动滑块需模拟器已开启 root）；出现已登入提示时仍会暂停。\r\n7. 出击模式：主线普通难度刷取升级材料、困难难度刷取角色碎片与突破材料等（均可指定章节与关卡，留空自动选最上方已解锁的三星关卡）；支线刷取观光工坊果冻工坊 LV1（升级材料）；活动速通「出包-4」；挑战中的其他入口仍在开发。",
                 SS_NOPREFIX,
             ),
             (DETAIL_BODY, w!("EDIT"), "", memo),
@@ -1530,6 +1554,8 @@ impl App {
         if index > 0 {
             if index == 7 {
                 self.set(DETAIL_BODY, MARKET_NOTE);
+            } else if index == 8 {
+                self.set(DETAIL_BODY, SAUSAGE_NOTE);
             } else if index == 3 {
                 self.refresh_sortie_detail();
             } else {
@@ -2493,7 +2519,8 @@ impl App {
         let hdc = ds.hDC;
         let rect = ds.rcItem;
         let enabled = (ds.itemState & ODS_DISABLED_RAW) == 0;
-        let supported = id == CHECK_LOGIN || id == CHECK_SORTIE || id == CHECK_MARKET;
+        let supported =
+            id == CHECK_LOGIN || id == CHECK_SORTIE || id == CHECK_MARKET || id == CHECK_SAUSAGE;
         let checked = supported && check_state(id);
         let focused = task_index(id) == Some(self.focus_task.get());
         let full = self.text(id);
@@ -2810,6 +2837,7 @@ impl App {
         let on_daily = self.tab.get() == 0;
         let runnable = (focus == 0 && check_state(CHECK_LOGIN))
             || (focus == 7 && check_state(CHECK_MARKET))
+            || (focus == 8 && check_state(CHECK_SAUSAGE))
             || (focus == 3 && check_state(CHECK_SORTIE) && sortie_mode.available());
         EnableWindow(
             self.control(LOGIN),
@@ -2848,6 +2876,7 @@ impl App {
             CHECK_SUMMON,
             CHECK_QUEST,
             CHECK_MARKET,
+            CHECK_SAUSAGE,
             SORTIE_MODE_STORY,
             SORTIE_MODE_SIDE,
             SORTIE_MODE_ACTIVITY,
@@ -2927,7 +2956,11 @@ impl App {
                 self.enable_actions();
             }
             (id, 0) if id == CHECK_LOGIN || CHECK_TASKS.contains(&id) => {
-                if id == CHECK_LOGIN || id == CHECK_SORTIE || id == CHECK_MARKET {
+                if id == CHECK_LOGIN
+                    || id == CHECK_SORTIE
+                    || id == CHECK_MARKET
+                    || id == CHECK_SAUSAGE
+                {
                     let checked = !check_state(id);
                     set_check_state(id, checked);
                     InvalidateRect(self.control(id), ptr::null(), 1);
@@ -2943,26 +2976,32 @@ impl App {
                         } else {
                             "已取消勾选“出击”；运行任务已禁用。"
                         });
-                    } else {
+                    } else if id == CHECK_MARKET {
                         self.append_log(if checked {
                             "已勾选“市集”。"
                         } else {
                             "已取消勾选“市集”；运行任务已禁用。"
+                        });
+                    } else {
+                        self.append_log(if checked {
+                            "已勾选“香肠伯”。"
+                        } else {
+                            "已取消勾选“香肠伯”；运行任务已禁用。"
                         });
                     }
                 }
                 self.set_focus_task(task_index(id).unwrap_or(0));
             }
             (ALL, 0) => {
-                for id in [CHECK_LOGIN, CHECK_SORTIE, CHECK_MARKET] {
+                for id in [CHECK_LOGIN, CHECK_SORTIE, CHECK_MARKET, CHECK_SAUSAGE] {
                     set_check_state(id, true);
                     InvalidateRect(self.control(id), ptr::null(), 1);
                 }
-                self.append_log("已全选可执行任务（登录、市集、出击）。");
+                self.append_log("已全选可执行任务（登录、市集、出击、香肠伯）。");
                 self.enable_actions();
             }
             (NONE, 0) => {
-                for id in [CHECK_LOGIN, CHECK_SORTIE, CHECK_MARKET] {
+                for id in [CHECK_LOGIN, CHECK_SORTIE, CHECK_MARKET, CHECK_SAUSAGE] {
                     set_check_state(id, false);
                     InvalidateRect(self.control(id), ptr::null(), 1);
                 }
@@ -3088,6 +3127,7 @@ impl App {
                                 self.start(Request::Login(d, credentials));
                             }
                             7 => self.start(Request::Market(d, market_options_from_state())),
+                            8 => self.start(Request::Sausage(d)),
                             3 => {
                                 let mode = self.sortie_mode.get();
                                 if mode.available() {
@@ -3138,6 +3178,7 @@ impl App {
             Request::Login(..) => 1u8,
             Request::Market(..) => 2u8,
             Request::Sortie(..) => 3u8,
+            Request::Sausage(..) => 4u8,
             _ => 0u8,
         };
         let start_msg = match &request {
@@ -3201,6 +3242,10 @@ impl App {
                     label, d.serial
                 )
             }
+            Request::Sausage(d) => format!(
+                "运行任务“香肠伯”：{}（免费掷骰拼一波领取一次体力，最长等待 120 秒）",
+                d.serial
+            ),
         };
         if matches!(request, Request::Refresh) {
             self.set(PORT, "");
@@ -3342,6 +3387,27 @@ impl App {
                         Err(error) => self.append_log(&format!("失败：{error}")),
                     }
                 }
+                Ok(Response::Sausage(d, outcome)) if self.selected().as_ref() == Some(&d) => {
+                    match outcome {
+                        Ok(outcome) => {
+                            self.append_log(&format!(
+                                "香肠伯流程完成：{} - {}（{}×{}）。",
+                                outcome.status.label(),
+                                outcome.status.summary(),
+                                outcome.frame.width,
+                                outcome.frame.height
+                            ));
+                            for note in &outcome.notes {
+                                self.append_log(&format!("· {note}"));
+                            }
+                            self.append_log(&format!(
+                                "用时 {:.1} 秒。",
+                                outcome.elapsed.as_secs_f64()
+                            ));
+                        }
+                        Err(error) => self.append_log(&format!("失败：{error}")),
+                    }
+                }
                 _ => self.append_log("选择已变化，上一条结果已丢弃。"),
             }
         }
@@ -3361,6 +3427,8 @@ impl App {
                 self.append_log(&format!("正在进行市集领取与购买…（已用时 {secs} 秒）"));
             } else if self.task_kind.get() == 3 {
                 self.append_log(&format!("正在进行出击流程…（已用时 {secs} 秒）"));
+            } else if self.task_kind.get() == 4 {
+                self.append_log(&format!("正在进行香肠伯体力领取…（已用时 {secs} 秒）"));
             } else {
                 self.append_log(&format!(
                     "仍在等待 XXL 标题画面或游戏大厅…（已等待 {secs} 秒，最长 120 秒）"
