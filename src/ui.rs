@@ -146,7 +146,7 @@ const WARN: u32 = rgb(180, 83, 9);
 const WARN_DOT: u32 = rgb(217, 119, 6);
 const WARN_SOFT: u32 = rgb(254, 243, 226);
 
-const LOGIN_DESC: &str = "打开 XXL，等待开场动画结束；如出现版本更新确认，只点击确认更新，然后点击标题画面 TAP TO START 进入游戏大厅并停在大厅；若出现平台会员登录表单、滑块验证或已登入提示，直接报错并暂停。";
+const LOGIN_DESC: &str = "打开 XXL，等待开场动画结束；如出现版本更新确认，只点击确认更新，然后点击标题画面 TAP TO START 进入游戏大厅并停在大厅；若弹出「主页推荐」公告（底部有「今日不再显示」），未勾选时先点复选框，再点左下角返回按钮关闭弹窗；若出现平台会员登录表单、滑块验证或已登入提示，直接报错并暂停。";
 const DONE_LABEL_TEXT: &str = "停在此画面：游戏大厅";
 
 const fn rgb(r: u32, g: u32, b: u32) -> u32 {
@@ -2494,10 +2494,11 @@ impl App {
                         outcome.frame.width, outcome.frame.height
                     ));
                     self.append_log(&format!(
-                        "用时 {:.1} 秒，更新确认点击 {} 次，点击 TAP TO START {} 次。",
+                        "用时 {:.1} 秒，更新确认点击 {} 次，点击 TAP TO START {} 次，主页推荐弹窗点击 {} 次。",
                         outcome.elapsed.as_secs_f64(),
                         outcome.update_taps,
-                        outcome.title_taps
+                        outcome.title_taps,
+                        outcome.popup_taps
                     ));
                 }
                 _ => self.append_log("选择已变化，上一条结果已丢弃。"),

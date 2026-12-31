@@ -1,9 +1,12 @@
 //! Login flow for XXL on an explicitly selected local emulator.
 //!
 //! This step launches the game, waits for the settled title screen, taps
-//! `TAP TO START` once and then waits for the lobby. If a platform member
-//! login form, a slider captcha or an "already logged in" dialog appears, the
-//! flow returns an error and stops without touching any login control.
+//! `TAP TO START` once and then waits for the lobby. A 主页推荐 popup shown
+//! after entering the game is dismissed first: ensure `今日不再显示` is ticked
+//! (tap the checkbox only when it is not), then tap the lower-left close
+//! button. If a platform member login form, a slider captcha or an "already
+//! logged in" dialog appears, the flow returns an error and stops without
+//! touching any login control.
 use crate::adb::{decode, Adb, Device, Frame, Transport, MIN_API};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
@@ -30,6 +33,29 @@ const TITLE_MAX_RMS: f64 = 40.0;
 /// RGB RMS ceiling for the settled lobby: measured lobby frames score 4.7-10.9,
 /// the loading-to-lobby transition scores ~39.5 and non-lobby screens >=87.7.
 const LOBBY_MAX_RMS: f64 = 25.0;
+/// `今日不再显示` text row at the bottom of the 主页推荐 popup (1080x1920
+/// canvas coordinates, measured from the popup screenshot of 2026-12-31).
+const POPUP_TEXT_AREA: [u32; 4] = [484, 1798, 184, 42];
+/// Checkbox left of `今日不再显示` inside the 主页推荐 popup.
+const POPUP_BOX_AREA: [u32; 4] = [424, 1794, 52, 52];
+/// Point hitting the checkbox in the popup (the green tick sits in its centre).
+const POPUP_BOX_POINT: (u32, u32) = (449, 1819);
+/// Lower-left grey button of the popup (white wedge + bars icon); tapping it
+/// closes the popup and enters the lobby.
+const POPUP_CLOSE_POINT: (u32, u32) = (63, 1811);
+/// The popup text template was cut from a 1080x1920 canvas; accept a few
+/// pixels of translation so re-encoded or slightly shifted frames still match.
+const POPUP_SHIFT: i32 = 16;
+/// Best RGB RMS ceiling for the popup text row: the same art re-encoded scores
+/// ~20, while lobby and platform-login frames score >= 77.
+const POPUP_MAX_RMS: f64 = 40.0;
+/// Minimum count of green tick pixels in `POPUP_BOX_AREA`: checked frames
+/// measure 220+, unchecked or non-popup frames measure 0.
+const POPUP_CHECK_MIN_PIXELS: u64 = 30;
+const MAX_POPUP_TICKS: u32 = 2;
+const MAX_POPUP_CLOSES: u32 = 3;
+const POPUP_TICK_COOLDOWN: Duration = Duration::from_millis(650);
+const POPUP_CLOSE_RETRY: Duration = Duration::from_millis(900);
 const POLL: Duration = Duration::from_millis(350);
 const TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_UPDATE_TAPS: u32 = 4;
@@ -46,6 +72,7 @@ struct Templates {
     tap: Frame,
     clean: Frame,
     lobby: Frame,
+    recommend_text: Frame,
 }
 
 fn templates() -> Result<&'static Templates, String> {
@@ -61,6 +88,8 @@ fn templates() -> Result<&'static Templates, String> {
                     .map_err(|e| format!("标题静帧模板损坏：{e}"))?,
                 lobby: decode(include_bytes!("../assets/login/lobby_market.png"))
                     .map_err(|e| format!("大厅模板损坏：{e}"))?,
+                recommend_text: decode(include_bytes!("../assets/login/recommend_text.png"))
+                    .map_err(|e| format!("主页推荐弹窗文字模板损坏：{e}"))?,
             })
         })
         .as_ref()
@@ -119,6 +148,105 @@ pub fn lobby_ready(image: &Frame) -> bool {
         return false;
     };
     match_rms(image, &tpl.lobby, LOBBY_AREA, CANVAS) <= LOBBY_MAX_RMS
+}
+
+fn shift_area(area: [u32; 4], dx: i32, dy: i32) -> Option<[u32; 4]> {
+    let x = i64::from(area[0]) + i64::from(dx);
+    let y = i64::from(area[1]) + i64::from(dy);
+    if x < 0 || y < 0 {
+        return None;
+    }
+    Some([x as u32, y as u32, area[2], area[3]])
+}
+
+/// Best RGB RMS of `template` over small canvas-space translations around
+/// `area`: a coarse step-2 scan of `-radius..=radius`, then a step-1 refinement
+/// around the best coarse offset.
+fn match_rms_near(
+    image: &Frame,
+    template: &Frame,
+    area: [u32; 4],
+    canvas: (u32, u32),
+    radius: i32,
+) -> f64 {
+    let mut best = f64::INFINITY;
+    let mut at = (0_i32, 0_i32);
+    let mut dy = -radius;
+    while dy <= radius {
+        let mut dx = -radius;
+        while dx <= radius {
+            if let Some(shifted) = shift_area(area, dx, dy) {
+                let rms = match_rms(image, template, shifted, canvas);
+                if rms < best {
+                    best = rms;
+                    at = (dx, dy);
+                }
+            }
+            dx += 2;
+        }
+        dy += 2;
+    }
+    for fy in -1..=1 {
+        for fx in -1..=1 {
+            if let Some(shifted) = shift_area(area, at.0 + fx, at.1 + fy) {
+                let rms = match_rms(image, template, shifted, canvas);
+                if rms < best {
+                    best = rms;
+                }
+            }
+        }
+    }
+    best
+}
+
+/// Detect the 主页推荐 popup auto-shown after `TAP TO START` (the 乖孩子的礼物
+/// I / II variants share the same bottom dismiss row). The template covers only
+/// `今日不再显示` and deliberately excludes the checkbox so both ticked and
+/// unticked frames match.
+pub fn recommend_popup(image: &Frame) -> bool {
+    let Ok(tpl) = templates() else {
+        return false;
+    };
+    match_rms_near(
+        image,
+        &tpl.recommend_text,
+        POPUP_TEXT_AREA,
+        CANVAS,
+        POPUP_SHIFT,
+    ) <= POPUP_MAX_RMS
+}
+
+/// Whether the `今日不再显示` checkbox inside the popup currently shows the
+/// bright green tick. Green is unique to the tick in that area, so counting
+/// green pixels distinguishes "already ticked" from "unticked" without
+/// risking a blind tap that would untick it.
+pub fn popup_box_checked(image: &Frame) -> bool {
+    if image.width == 0 || image.height == 0 {
+        return false;
+    }
+    let [ax, ay, aw, ah] = POPUP_BOX_AREA;
+    let (img_w, img_h) = (image.width as f64, image.height as f64);
+    let (can_w, can_h) = (CANVAS.0 as f64, CANVAS.1 as f64);
+    let mut green = 0_u64;
+    for ty in 0..ah {
+        let y = (((ay as f64 + ty as f64 + 0.5) / can_h) * img_h).floor() as i64;
+        let y = y.clamp(0, image.height as i64 - 1) as usize;
+        for tx in 0..aw {
+            let x = (((ax as f64 + tx as f64 + 0.5) / can_w) * img_w).floor() as i64;
+            let x = x.clamp(0, image.width as i64 - 1) as usize;
+            let i = (y * image.width as usize + x) * 4;
+            let b = i64::from(image.bgra[i]);
+            let g = i64::from(image.bgra[i + 1]);
+            let r = i64::from(image.bgra[i + 2]);
+            if g > 140 && g > r + 35 && g > b + 35 {
+                green += 1;
+                if green >= POPUP_CHECK_MIN_PIXELS {
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }
 
 /// The frames are close enough to be considered an unchanged screen. Used only
@@ -303,11 +431,13 @@ pub struct LoginOutcome {
     pub elapsed: Duration,
     pub update_taps: u32,
     pub title_taps: u32,
+    pub popup_taps: u32,
 }
 
 /// Launch XXL, wait for the settled title cover, tap `TAP TO START` once and
-/// wait for the lobby. Only update confirmation dialogs and that single title
-/// tap may be sent; native login forms, captchas and "already logged in"
+/// wait for the lobby. Update confirmation dialogs, that single title tap, the
+/// `今日不再显示` checkbox (only when unticked) and the popup's lower-left close
+/// button may be sent; native login forms, captchas and "already logged in"
 /// dialogs stop the flow with an error.
 pub fn login<T: Transport>(adb: &Adb<T>, device: &Device) -> Result<LoginOutcome, String> {
     let version = adb.diagnose(device)?;
@@ -319,6 +449,11 @@ pub fn login<T: Transport>(adb: &Adb<T>, device: &Device) -> Result<LoginOutcome
     let deadline = started + TIMEOUT;
     let mut update_taps = 0_u32;
     let mut title_taps = 0_u32;
+    let mut popup_ticks = 0_u32;
+    let mut popup_closes = 0_u32;
+    let mut popup_taps = 0_u32;
+    let mut last_popup_tick: Option<Instant> = None;
+    let mut last_popup_close: Option<Instant> = None;
     let mut last: Option<Frame> = None;
     let mut stable = 0_u32;
     let mut last_dump: Option<Instant> = None;
@@ -334,12 +469,37 @@ pub fn login<T: Transport>(adb: &Adb<T>, device: &Device) -> Result<LoginOutcome
                 last = None;
                 last_dump = None;
             }
+        } else if recommend_popup(&frame) {
+            if popup_box_checked(&frame) {
+                let due = last_popup_close.is_none_or(|t| t.elapsed() >= POPUP_CLOSE_RETRY);
+                if popup_closes < MAX_POPUP_CLOSES && due {
+                    adb.tap(device, POPUP_CLOSE_POINT.0, POPUP_CLOSE_POINT.1)?;
+                    popup_closes += 1;
+                    popup_taps += 1;
+                    last_popup_close = Some(Instant::now());
+                    stable = 0;
+                    last = None;
+                    last_dump = None;
+                }
+            } else {
+                let due = last_popup_tick.is_none_or(|t| t.elapsed() >= POPUP_TICK_COOLDOWN);
+                if popup_ticks < MAX_POPUP_TICKS && due {
+                    adb.tap(device, POPUP_BOX_POINT.0, POPUP_BOX_POINT.1)?;
+                    popup_ticks += 1;
+                    popup_taps += 1;
+                    last_popup_tick = Some(Instant::now());
+                    stable = 0;
+                    last = None;
+                    last_dump = None;
+                }
+            }
         } else if lobby_ready(&frame) {
             return Ok(LoginOutcome {
                 frame,
                 elapsed: started.elapsed(),
                 update_taps,
                 title_taps,
+                popup_taps,
             });
         }
         let now = Instant::now();
@@ -347,6 +507,11 @@ pub fn login<T: Transport>(adb: &Adb<T>, device: &Device) -> Result<LoginOutcome
             return Err(if title_taps == 0 {
                 format!(
                     "等待 XXL 标题画面超时（{} 秒）。请确认 XXL 已在前台、网络正常后重试。",
+                    TIMEOUT.as_secs()
+                )
+            } else if popup_taps > 0 {
+                format!(
+                    "处理「主页推荐」弹窗后等待进入 XXL 大厅超时（{} 秒）。请确认 XXL 已在前台、网络正常后重试。",
                     TIMEOUT.as_secs()
                 )
             } else {
@@ -515,6 +680,8 @@ mod tests {
         Title,
         Lobby,
         LoginForm,
+        PopupUnchecked,
+        PopupChecked,
     }
 
     fn title_frame() -> Frame {
@@ -533,10 +700,29 @@ mod tests {
         shot
     }
 
+    fn popup_frame(checked: bool) -> Frame {
+        let tpl = templates().unwrap();
+        let mut shot = opaque_frame(CANVAS.0, CANVAS.1);
+        paste(
+            &mut shot,
+            &tpl.recommend_text,
+            POPUP_TEXT_AREA[0],
+            POPUP_TEXT_AREA[1],
+        );
+        if checked {
+            // The ticked checkbox art is only needed to build fixtures.
+            let box_on = decode(include_bytes!("../assets/login/recommend_box_on.png")).unwrap();
+            paste(&mut shot, &box_on, POPUP_BOX_AREA[0], POPUP_BOX_AREA[1]);
+        }
+        shot
+    }
+
     fn screen_png(kind: ScreenKind) -> Vec<u8> {
         let shot = match kind {
             ScreenKind::Title => title_frame(),
             ScreenKind::Lobby => lobby_frame(),
+            ScreenKind::PopupUnchecked => popup_frame(false),
+            ScreenKind::PopupChecked => popup_frame(true),
             ScreenKind::Waiting | ScreenKind::LoginForm => opaque_frame(CANVAS.0, CANVAS.1),
         };
         png_bytes(&shot)
@@ -546,6 +732,8 @@ mod tests {
     enum AfterTap {
         Lobby,
         LoginForm,
+        PopupUnchecked,
+        PopupChecked,
     }
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -553,6 +741,7 @@ mod tests {
         Title,
         Lobby,
         LoginForm,
+        Popup,
     }
 
     struct FakeScene {
@@ -560,6 +749,9 @@ mod tests {
         update_confirmed: bool,
         after_tap: AfterTap,
         stage: Stage,
+        popup_checked: bool,
+        popup_ticks: u32,
+        popup_closes: u32,
         taps: Vec<(u32, u32)>,
     }
 
@@ -575,6 +767,9 @@ mod tests {
                 update_confirmed: false,
                 after_tap,
                 stage: Stage::Title,
+                popup_checked: false,
+                popup_ticks: 0,
+                popup_closes: 0,
                 taps: Vec::new(),
             }))
         }
@@ -610,6 +805,13 @@ mod tests {
                                 Stage::Title => ScreenKind::Title,
                                 Stage::Lobby => ScreenKind::Lobby,
                                 Stage::LoginForm => ScreenKind::LoginForm,
+                                Stage::Popup => {
+                                    if scene.popup_checked {
+                                        ScreenKind::PopupChecked
+                                    } else {
+                                        ScreenKind::PopupUnchecked
+                                    }
+                                }
                             }
                         }
                     };
@@ -626,7 +828,23 @@ mod tests {
                         scene.stage = match scene.after_tap {
                             AfterTap::Lobby => Stage::Lobby,
                             AfterTap::LoginForm => Stage::LoginForm,
+                            AfterTap::PopupUnchecked => {
+                                scene.popup_checked = false;
+                                Stage::Popup
+                            }
+                            AfterTap::PopupChecked => {
+                                scene.popup_checked = true;
+                                Stage::Popup
+                            }
                         };
+                    } else if scene.stage == Stage::Popup {
+                        if (x, y) == POPUP_BOX_POINT {
+                            scene.popup_ticks += 1;
+                            scene.popup_checked = true;
+                        } else if (x, y) == POPUP_CLOSE_POINT {
+                            scene.popup_closes += 1;
+                            scene.stage = Stage::Lobby;
+                        }
                     }
                     Ok(Vec::new())
                 }
@@ -727,5 +945,74 @@ mod tests {
         let scene = adb.0 .0.borrow();
         assert_eq!(scene.stage, Stage::LoginForm);
         assert_eq!(scene.taps, vec![TAP_POINT]);
+    }
+
+    #[test]
+    fn bundled_recommend_popup_template_matches_popup_with_any_tick_state() {
+        assert!(templates().is_ok());
+        let checked = popup_frame(true);
+        assert!(recommend_popup(&checked));
+        assert!(popup_box_checked(&checked));
+        let unchecked = popup_frame(false);
+        assert!(recommend_popup(&unchecked));
+        assert!(!popup_box_checked(&unchecked));
+
+        // A re-encoded screenshot with a few pixels of shift still matches.
+        let mut shifted = opaque_frame(CANVAS.0, CANVAS.1);
+        paste(
+            &mut shifted,
+            &templates().unwrap().recommend_text,
+            POPUP_TEXT_AREA[0] + 5,
+            POPUP_TEXT_AREA[1] - 4,
+        );
+        assert!(recommend_popup(&shifted));
+
+        // The other 乖孩子的礼物 tier differs above the bottom row only.
+        let mut variant = popup_frame(false);
+        for y in (400..1200).step_by(4) {
+            for x in (200..900).step_by(4) {
+                put(&mut variant, x, y, 30, 120, 210);
+            }
+        }
+        assert!(recommend_popup(&variant));
+        assert!(!popup_box_checked(&variant));
+
+        assert!(!recommend_popup(&lobby_frame()));
+        assert!(!recommend_popup(&title_frame()));
+        assert!(!recommend_popup(&frame(1080, 1920)));
+        assert!(!popup_box_checked(&lobby_frame()));
+    }
+
+    #[test]
+    fn login_ticks_dismiss_checkbox_then_closes_popup_and_enters_lobby() {
+        let adb = Adb(Fake::new(false, AfterTap::PopupUnchecked));
+        let outcome = login(&adb, &fake_device()).unwrap();
+        assert_eq!(outcome.update_taps, 0);
+        assert_eq!(outcome.title_taps, 1);
+        assert_eq!(outcome.popup_taps, 2);
+        let scene = adb.0 .0.borrow();
+        assert_eq!(scene.stage, Stage::Lobby);
+        assert_eq!(
+            scene.taps,
+            vec![TAP_POINT, POPUP_BOX_POINT, POPUP_CLOSE_POINT]
+        );
+        assert_eq!(scene.popup_ticks, 1);
+        assert_eq!(scene.popup_closes, 1);
+        assert!(scene.popup_checked);
+    }
+
+    #[test]
+    fn login_keeps_already_ticked_popup_checkbox_and_only_closes() {
+        let adb = Adb(Fake::new(false, AfterTap::PopupChecked));
+        let outcome = login(&adb, &fake_device()).unwrap();
+        assert_eq!(outcome.update_taps, 0);
+        assert_eq!(outcome.title_taps, 1);
+        assert_eq!(outcome.popup_taps, 1);
+        let scene = adb.0 .0.borrow();
+        assert_eq!(scene.stage, Stage::Lobby);
+        assert_eq!(scene.taps, vec![TAP_POINT, POPUP_CLOSE_POINT]);
+        assert_eq!(scene.popup_ticks, 0);
+        assert_eq!(scene.popup_closes, 1);
+        assert!(scene.popup_checked);
     }
 }
