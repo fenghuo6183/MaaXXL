@@ -4,6 +4,8 @@
 /screenshots/
 /logs/
 /debug/
+/probe_story/
+/.merge-tmp/
 /参考/
 /templates/
 .env

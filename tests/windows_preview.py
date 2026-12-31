@@ -67,20 +67,25 @@ callback = C.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
  OPT_GOLD_50, OPT_COIN_SILVER, OPT_COIN_GOLD, ALL, NONE, DONE_LABEL,
  TASKS_TITLE, TASK_NOTE, PANEL_TITLE, PANEL_DESC, DEV_LABEL, SETTINGS_TITLE,
  SETTINGS_BODY, SETTINGS_HELP_TITLE, SETTINGS_HELP, DETAIL_BODY, DEV_EMPTY,
- ACCOUNT, PASSWORD, SAVE, ACCOUNT_LABEL, PASSWORD_LABEL) = (
+ ACCOUNT, PASSWORD, SAVE, ACCOUNT_LABEL, PASSWORD_LABEL,
+ SORTIE_MODE_STORY, SORTIE_MODE_SIDE, SORTIE_MODE_ACTIVITY,
+ SORTIE_MODE_CHALLENGE, SORTIE_ACTION) = (
  100, 101, 102, 103, 104, 106, 108, 109, 111, 112, 113, 114, 115, 127, 128,
  129, 131, 132, 133, 134, 135, 136, 137, 138, 139, 116, 117, 118, 119, 120,
  121, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153,
- 154, 155, 156, 157, 158)
+  154, 155, 156, 157, 158, 160, 161, 162, 163, 164)
 TASKS = [CHECK_LOGIN, CHECK_GUILD, CHECK_PET, CHECK_SORTIE, CHECK_WORK,
          CHECK_SUMMON, CHECK_QUEST, CHECK_MARKET]
 TASK_NAMES = ["登录", "公会", "培欲", "出击", "打工", "召唤", "任务", "市集"]
 MARKET_OPTIONS = [OPT_SILVER_20, OPT_SILVER_50, OPT_GOLD_20, OPT_GOLD_50,
                   OPT_COIN_SILVER, OPT_COIN_GOLD]
+SORTIE_MODES = [SORTIE_MODE_STORY, SORTIE_MODE_SIDE, SORTIE_MODE_ACTIVITY,
+                SORTIE_MODE_CHALLENGE]
+SORTIE_LABELS = ["主线", "支线", "活动", "挑战"]
 MARKET_LABELS = ["20%OFF 银酒铃", "50%OFF 银酒铃", "20%OFF 金酒铃",
                  "50%OFF 金酒铃", "金币 银酒铃", "金币 金酒铃"]
 OWNER_BUTTONS = [TAB_DAILY, TAB_SETTINGS, CONNECT, REFRESH, DIAGNOSE, CLEAR,
-                 BROWSE, LOGIN, ALL, NONE, SAVE] + TASKS + MARKET_OPTIONS
+                 BROWSE, LOGIN, ALL, NONE, SAVE] + TASKS + MARKET_OPTIONS + SORTIE_MODES + [SORTIE_ACTION]
 REMOVED = [105, 107, 110, 113, 122, 123, 124, 125, 126, 144, 149]
 LB_GETCURSEL, LB_GETTEXT, LB_GETTEXTLEN, LB_GETCOUNT = range(0x188, 0x18c)
 BM_GETCHECK, BM_CLICK = 0xF0, 0xF5
@@ -616,8 +621,9 @@ def test(adb, appdata):
     log_has("已清空任务勾选。")
     click(ALL)
     assert send(CHECK_LOGIN, BM_GETCHECK) == 1
-    log_has("已全选可执行任务（登录、市集）。")
+    log_has("已全选可执行任务（登录、市集、出击）。")
     assert send(CHECK_MARKET, BM_GETCHECK) == 1
+    assert send(CHECK_SORTIE, BM_GETCHECK) == 1
     passed("task rows: focus preview, login toggle, only-login check state, ALL/NONE")
 
     # Settings tab shares connection controls and keeps the log; focus persists.
@@ -625,8 +631,8 @@ def test(adb, appdata):
     before_log = read(LOG)
     click(TAB_SETTINGS)
     assert visible(SETTINGS_TITLE) and visible(SETTINGS_HELP) and ctrl_text(SETTINGS_TITLE) == "连接设置"
-    assert "回到“日常”页，选中要运行的任务（登录或市集）" in ctrl_text(SETTINGS_HELP)
-    for i in TASKS + MARKET_OPTIONS + [ALL, NONE, TASKS_TITLE, PANEL_TITLE, PANEL_DESC, DETAIL_BODY, DEV_LABEL, DEVICES,
+    assert "回到“日常”页，选中要运行的任务（登录、出击或市集）" in ctrl_text(SETTINGS_HELP)
+    for i in TASKS + MARKET_OPTIONS + SORTIE_MODES + [SORTIE_ACTION, ALL, NONE, TASKS_TITLE, PANEL_TITLE, PANEL_DESC, DETAIL_BODY, DEV_LABEL, DEVICES,
                       ACCOUNT_LABEL, ACCOUNT, PASSWORD_LABEL, PASSWORD, SAVE]:
         assert not visible(i), (i, "should be hidden on settings tab")
     assert visible(LOGIN) and not enabled(LOGIN), "run task stays visible but disabled on settings"
@@ -916,6 +922,48 @@ def test(adb, appdata):
     screenshot("ui-market-all-options.png")
     passed("market all-options run: buys free item, four discounted bells and two coin bells, one each")
 
+    # 出击 task panel: four sortie modes, default activity, challenge disabled and story/side descriptions.
+    click(CLEAR)
+    wait(lambda: read(LOG) == "", "log cleared for sortie panel")
+    click(CHECK_SORTIE)
+    assert read(PANEL_TITLE) == "任务设置 · 出击"
+    assert send(CHECK_SORTIE, BM_GETCHECK) == 0
+    log_has("已取消勾选“出击”；运行任务已禁用。")
+    assert not enabled(LOGIN)
+    click(CHECK_SORTIE)
+    assert send(CHECK_SORTIE, BM_GETCHECK) == 1
+    log_has("已勾选“出击”。")
+    assert enabled(LOGIN)
+    detail = read(DETAIL_BODY)
+    for needle in ["当前模式：活动", "出包-4", "速通", "补充能量至满"]:
+        assert needle in detail, needle
+    for i, label in zip(SORTIE_MODES, SORTIE_LABELS):
+        assert visible(i) and enabled(i) and ctrl_text(i) == label, (i, ctrl_text(i))
+    assert visible(SORTIE_ACTION) and ctrl_text(SORTIE_ACTION) == "出发"
+    check_visible_layout("daily-sortie-activity")
+    screenshot("ui-daily-sortie-activity.png")
+    click(SORTIE_MODE_STORY)
+    log_has("出击模式已选择“主线”。")
+    assert "当前模式：主线" in read(DETAIL_BODY) and "困难" in read(DETAIL_BODY)
+    assert "角色碎片与突破材料等" in read(DETAIL_BODY)
+    click(SORTIE_MODE_SIDE)
+    log_has("出击模式已选择“支线”。")
+    assert "当前模式：支线" in read(DETAIL_BODY) and "果冻工坊" in read(DETAIL_BODY)
+    click(SORTIE_MODE_CHALLENGE)
+    log_has("出击模式已选择“挑战”。")
+    assert "当前模式：挑战" in read(DETAIL_BODY) and "尚未接入" in read(DETAIL_BODY)
+    assert not enabled(LOGIN), "challenge mode keeps run disabled"
+    click(SORTIE_MODE_SIDE)
+    assert enabled(LOGIN), "supported mode enables run for selected device"
+    check_visible_layout("daily-sortie-side")
+    screenshot("ui-daily-sortie-side.png")
+    click(CHECK_SORTIE)
+    assert send(CHECK_SORTIE, BM_GETCHECK) == 0
+    log_has("已取消勾选“出击”；运行任务已禁用。")
+    assert not enabled(LOGIN)
+    click(SORTIE_MODE_ACTIVITY)
+    passed("sortie panel: four modes, descriptions, check toggle and supported-mode run enablement")
+
     # Restore the initial login focus before the remaining shared panel checks.
     for i in MARKET_OPTIONS:
         click(i)
@@ -923,6 +971,7 @@ def test(adb, appdata):
     click(NONE)
     log_has("已清空任务勾选。")
     assert send(CHECK_LOGIN, BM_GETCHECK) == 0 and send(CHECK_MARKET, BM_GETCHECK) == 0
+    assert send(CHECK_SORTIE, BM_GETCHECK) == 0
     click(CHECK_LOGIN)
     log_has("已勾选“登录”。")
     assert send(CHECK_LOGIN, BM_GETCHECK) == 1

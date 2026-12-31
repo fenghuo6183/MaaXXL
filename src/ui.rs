@@ -8,6 +8,7 @@ use maa_xxl::credentials::{self, Credentials};
 use maa_xxl::login::{self, LoginOutcome};
 use maa_xxl::market::{self, MarketOptions, MarketOutcome};
 use maa_xxl::ports::{self, Discovery};
+use maa_xxl::sortie::{self, SortieMode, SortieOutcome, SortieSettings};
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -108,6 +109,17 @@ const PASSWORD: usize = 155;
 const SAVE: usize = 156;
 const ACCOUNT_LABEL: usize = 157;
 const PASSWORD_LABEL: usize = 158;
+const SORTIE_MODE_STORY: usize = 160;
+const SORTIE_MODE_SIDE: usize = 161;
+const SORTIE_MODE_ACTIVITY: usize = 162;
+const SORTIE_MODE_CHALLENGE: usize = 163;
+const SORTIE_ACTION: usize = 164;
+const SORTIE_MODE_CONTROLS: [usize; 4] = [
+    SORTIE_MODE_STORY,
+    SORTIE_MODE_SIDE,
+    SORTIE_MODE_ACTIVITY,
+    SORTIE_MODE_CHALLENGE,
+];
 const TASK_CONTROLS: [usize; 8] = [
     CHECK_LOGIN,
     CHECK_GUILD,
@@ -231,11 +243,13 @@ const TASKS: [Task; 8] = [
     },
     Task {
         name: "出击",
-        desc: "按配置的关卡与次数执行出击，消耗体力前先确认剩余次数。",
+        desc: "选择主线、支线、活动或挑战模式；主线困难刷取角色碎片与突破材料等，支线素材关刷取升级材料，活动模式速通「出包-4」。",
         plan: &[
-            "读取剩余体力与可用次数",
-            "按配置选择关卡与次数",
-            "执行出击并记录结果",
+            "在任务设置中选择出击模式（主线 / 支线 / 活动 / 挑战）",
+            "主线：出击 → STORY → 困难难度 → 已解锁三星关卡 → 速通",
+            "支线：出击 → 挑战 → 观光工坊 → 果冻工坊 LV1 → 速通或自动战斗",
+            "活动：出击 → 活动 → 出发 → 出包-4 → 速通",
+            "返回大厅后使用道具或钻石补充能量至满",
         ],
     },
     Task {
@@ -296,6 +310,51 @@ fn detail_text(task: &Task) -> String {
     }
     text.push_str("\r\n当前状态\r\n  此页仅为任务规划预览，不会向模拟器发送任何操作。\r\n  接入真实流程后，这里会显示可调整的选项。");
     text
+}
+
+fn mode_from_control(id: usize) -> Option<SortieMode> {
+    match id {
+        SORTIE_MODE_STORY => Some(SortieMode::Story),
+        SORTIE_MODE_SIDE => Some(SortieMode::Side),
+        SORTIE_MODE_ACTIVITY => Some(SortieMode::Activity),
+        SORTIE_MODE_CHALLENGE => Some(SortieMode::Challenge),
+        _ => None,
+    }
+}
+
+fn sortie_detail(mode: SortieMode) -> String {
+    let mut text = format!("当前模式：{}\r\n", mode.label());
+    if mode.available() {
+        let path = match mode {
+            SortieMode::Story => "执行路径\r\n  出击 → STORY 主线 → 切换困难难度 → 最上方已解锁章节 → 已解锁困难三星关卡 → 核对 20 体力与 1 次本关次数 → 速通（1 次）→ 完成 → 返回大厅 → 补充能量至满\r\n  困难关卡可刷取角色碎片与突破材料等；速通缺票、无已解锁困难关卡或费用校验失败时会停止并报错。",
+            SortieMode::Side => "执行路径\r\n  出击 → 挑战 → 观光工坊 → 果冻工坊 → LV1 → 准备页（速通可用则速通 1 次，否则出击并自动战斗直到结算）→ 返回大厅 → 补充能量至满\r\n  准备页校验费用与次数；战斗失败会提示并返回大厅，不再补充能量。",
+            SortieMode::Activity => "执行路径\r\n  出击 → 活动 → 最下方活动票根 → 出发 → 出包-4 → 速通（1 次）→ 完成 → 返回大厅 → 补充能量至满\r\n  优先消耗能量道具；没有可用道具时使用钻石。",
+            SortieMode::Challenge => "",
+        };
+        text.push_str("状态：已接入\r\n\r\n");
+        text.push_str(path);
+        text.push_str("\r\n\r\n操作\r\n  点击下方“出发”立即执行；或在任务列表勾选“出击”后点击底部“运行任务”。");
+    } else {
+        text.push_str(&format!(
+            "状态：尚未接入\r\n\r\n{}\r\n\r\n请改选“主线”“支线”或“活动”后执行。",
+            sortie::unsupported_reason(mode)
+        ));
+    }
+    text
+}
+
+fn sortie_summary(outcome: &SortieOutcome) -> String {
+    match (outcome.mode, outcome.method) {
+        (SortieMode::Story, _) => "主线困难关卡已速通 1 次并返回大厅".to_string(),
+        (SortieMode::Side, sortie::SortieMethod::Sweep) => {
+            "支线素材关「果冻工坊 LV1」已速通 1 次并返回大厅".to_string()
+        }
+        (SortieMode::Side, sortie::SortieMethod::Battle) => {
+            "支线素材关「果冻工坊 LV1」已自动战斗通关并返回大厅".to_string()
+        }
+        (SortieMode::Activity, _) => "活动关卡「出包-4」已速通 1 次并返回大厅".to_string(),
+        _ => "出击流程完成并返回大厅".to_string(),
+    }
 }
 
 std::thread_local! {
@@ -759,12 +818,14 @@ enum Request {
     Diagnose(Device),
     Login(Device, Option<Credentials>),
     Market(Device, MarketOptions),
+    Sortie(Device, SortieSettings),
 }
 enum Response {
     Devices(Discovery, bool),
     Version(Device, Version),
     Login(Device, LoginOutcome),
     Market(Device, MarketOutcome),
+    Sortie(Device, Result<SortieOutcome, String>),
 }
 type Outcome = Result<Response, String>;
 
@@ -785,6 +846,14 @@ impl Request {
                 let outcome = market::run(&adb, &device, options)?;
                 Ok(Response::Market(device, outcome))
             }
+            Self::Sortie(device, settings) => {
+                let outcome = if settings.mode.available() {
+                    sortie::sortie(&adb, &device, settings)
+                } else {
+                    Err(sortie::unsupported_reason(settings.mode))
+                };
+                Ok(Response::Sortie(device, outcome))
+            }
         }
     }
 }
@@ -795,6 +864,7 @@ struct App {
     scale: Cell<f32>,
     tab: Cell<u8>,
     focus_task: Cell<usize>,
+    sortie_mode: Cell<SortieMode>,
     devices: RefCell<Vec<Device>>,
     pending: RefCell<Option<Receiver<Outcome>>>,
     discard: Cell<bool>,
@@ -869,6 +939,7 @@ pub fn run() -> Result<(), String> {
             scale: Cell::new(scale),
             tab: Cell::new(0),
             focus_task: Cell::new(0),
+            sortie_mode: Cell::new(SortieMode::Activity),
             devices: RefCell::default(),
             pending: RefCell::default(),
             discard: Cell::new(false),
@@ -1042,7 +1113,7 @@ impl App {
 
     unsafe fn apply_fonts(&self) {
         let f = self.fonts.get();
-        for id in 100usize..160 {
+        for id in 100usize..170 {
             let child = self.control(id);
             if child.is_null() {
                 continue;
@@ -1155,7 +1226,7 @@ impl App {
             (CHECK_LOGIN, w!("BUTTON"), "登录", button),
             (CHECK_GUILD, w!("BUTTON"), "公会 · 待开发", button),
             (CHECK_PET, w!("BUTTON"), "培欲 · 待开发", button),
-            (CHECK_SORTIE, w!("BUTTON"), "出击 · 待开发", button),
+            (CHECK_SORTIE, w!("BUTTON"), "出击", button),
             (CHECK_WORK, w!("BUTTON"), "打工 · 待开发", button),
             (CHECK_SUMMON, w!("BUTTON"), "召唤 · 待开发", button),
             (CHECK_QUEST, w!("BUTTON"), "任务 · 待开发", button),
@@ -1178,7 +1249,7 @@ impl App {
             (
                 SETTINGS_HELP,
                 w!("STATIC"),
-                "1. 在 MuMu 中开启本机 ADB 调试。\r\n2. 保持 ADB 路径为 MuMu 自带的 adb.exe。\r\n3. 端口默认留空，自动匹配正在运行的实例；多开时可手动填写后点击“连接端口”。\r\n4. 回到“日常”页，选中要运行的任务（登录或市集）并确认其已勾选（市集付费项按需勾选），选择设备后点击右上角“运行任务”。\r\n5. 执行过程与结果会记录在右侧“运行日志”中，可随时清空。\r\n6. 在“日常”页的“登录”任务下可填写平台账号与密码并点击“保存”（使用 Windows DPAPI 加密保存在本机，仅当前用户可解密）；遇到平台会员登录表单或滑块验证时会自动用保存的账号密码登录（拖动滑块需模拟器已开启 root）；出现已登入提示时仍会暂停。",
+                "1. 在 MuMu 中开启本机 ADB 调试。\r\n2. 保持 ADB 路径为 MuMu 自带的 adb.exe。\r\n3. 端口默认留空，自动匹配正在运行的实例；多开时可手动填写后点击“连接端口”。\r\n4. 回到“日常”页，选中要运行的任务（登录、出击或市集）并确认其已勾选（市集付费项按需勾选）；出击需在任务设置中选择模式，选择设备后点击右上角“运行任务”。\r\n5. 执行过程与结果会记录在右侧“运行日志”中，可随时清空。\r\n6. 在“日常”页的“登录”任务下可填写平台账号与密码并点击“保存”（使用 Windows DPAPI 加密保存在本机，仅当前用户可解密）；遇到平台会员登录表单或滑块验证时会自动用保存的账号密码登录（拖动滑块需模拟器已开启 root）；出现已登入提示时仍会暂停。\r\n7. 出击模式：主线刷取困难三星关卡（角色碎片与突破材料等）、支线刷取观光工坊果冻工坊 LV1（升级材料）、活动速通「出包-4」；挑战中的其他入口仍在开发。",
                 SS_NOPREFIX,
             ),
             (DETAIL_BODY, w!("EDIT"), "", memo),
@@ -1188,6 +1259,11 @@ impl App {
                 "未发现设备，点击“刷新”重试",
                 0x0001 | SS_NOPREFIX, // SS_CENTER | SS_NOPREFIX
             ),
+            (SORTIE_MODE_STORY, w!("BUTTON"), "主线", button),
+            (SORTIE_MODE_SIDE, w!("BUTTON"), "支线", button),
+            (SORTIE_MODE_ACTIVITY, w!("BUTTON"), "活动", button),
+            (SORTIE_MODE_CHALLENGE, w!("BUTTON"), "挑战", button),
+            (SORTIE_ACTION, w!("BUTTON"), "出发", button),
         ];
         for (id, class, text, style) in items {
             let child = CreateWindowExW(
@@ -1229,7 +1305,7 @@ impl App {
     }
 
     unsafe fn apply_visibility(&self) {
-        let mut visible = [false; 160];
+        let mut visible = [false; 170];
         visible[HEADER] = true;
         visible[TAB_DAILY] = true;
         visible[TAB_SETTINGS] = true;
@@ -1275,6 +1351,12 @@ impl App {
                         visible[id] = true;
                     }
                 }
+                if self.focus_task.get() == 3 {
+                    for id in SORTIE_MODE_CONTROLS {
+                        visible[id] = true;
+                    }
+                    visible[SORTIE_ACTION] = true;
+                }
             }
         } else {
             for id in [
@@ -1318,6 +1400,8 @@ impl App {
         if index > 0 {
             if index == 7 {
                 self.set(DETAIL_BODY, MARKET_NOTE);
+            } else if index == 3 {
+                self.set(DETAIL_BODY, &sortie_detail(self.sortie_mode.get()));
             } else {
                 self.set(DETAIL_BODY, &detail_text(task));
             }
@@ -1526,6 +1610,42 @@ impl App {
                         },
                     );
                 }
+            } else if self.focus_task.get() == 3 {
+                let gap = 8;
+                let mode_w = ((inner.w - gap * 3) / 4 - 1).max(48);
+                let mode_h = 36;
+                let mode_y = inner.y;
+                for (i, id) in SORTIE_MODE_CONTROLS.iter().enumerate() {
+                    self.place(
+                        *id,
+                        B4 {
+                            x: inner.x + (mode_w + gap) * i as i32,
+                            y: mode_y,
+                            w: mode_w,
+                            h: mode_h,
+                        },
+                    );
+                }
+                let action_y = mode_y + mode_h + 10;
+                self.place(
+                    SORTIE_ACTION,
+                    B4 {
+                        x: inner.x,
+                        y: action_y,
+                        w: 132,
+                        h: 38,
+                    },
+                );
+                let body_y = action_y + 38 + 12;
+                self.place(
+                    DETAIL_BODY,
+                    B4 {
+                        x: inner.x,
+                        y: body_y,
+                        w: inner.w,
+                        h: (inner.bottom() - body_y - 10).max(80),
+                    },
+                );
             } else {
                 self.place(DETAIL_BODY, inner);
             }
@@ -1816,6 +1936,7 @@ impl App {
 
     unsafe fn paint_daily_cards(&self, hdc: HDC, g: &Geometry) {
         let focus = self.focus_task.get();
+        let supported = focus == 0 || focus == 3 || focus == 7;
         let chip = RECT {
             left: g.middle.right() - 22 - 64,
             top: g.panel_title_y + 2,
@@ -1826,7 +1947,7 @@ impl App {
         if !gp.is_null() {
             gp_card(gp, rect_of(g.left));
             gp_card(gp, rect_of(g.middle));
-            let chip_bg = if focus == 0 { ACCENT_SOFT } else { PILL_BG };
+            let chip_bg = if supported { ACCENT_SOFT } else { PILL_BG };
             gp_round_rect(gp, chip, 12.0, Some((chip_bg, 255)), None);
             if focus == 0 {
                 gp_round_rect(
@@ -1916,7 +2037,7 @@ impl App {
             self.fonts().small_bold,
             DT_RIGHT | DT_VCENTER | DT_SINGLELINE,
         );
-        let (fg, label) = if focus == 0 || focus == 7 {
+        let (fg, label) = if supported {
             (ACCENT_DARK, "已接入")
         } else {
             (MUTED, "待开发")
@@ -2104,8 +2225,9 @@ impl App {
         let enabled = (ds.itemState & ODS_DISABLED_RAW) == 0;
         let pressed = (ds.itemState & ODS_SELECTED_RAW) != 0;
         let label = self.text(id);
-        let primary = id == LOGIN;
-        let soft = matches!(id, ALL | CONNECT | SAVE);
+        let primary = id == LOGIN || id == SORTIE_ACTION;
+        let mode_selected = mode_from_control(id) == Some(self.sortie_mode.get());
+        let soft = matches!(id, ALL | CONNECT | SAVE) || mode_selected;
         let ghost = matches!(id, CLEAR);
         let (bg, border, fg) = if primary && !enabled {
             (ACCENT_SOFT, Some(ACCENT_LINE), rgb(150, 202, 178))
@@ -2186,21 +2308,16 @@ impl App {
         let hdc = ds.hDC;
         let rect = ds.rcItem;
         let enabled = (ds.itemState & ODS_DISABLED_RAW) == 0;
-        let checked = (id == CHECK_LOGIN || id == CHECK_MARKET) && check_state(id);
+        let supported = id == CHECK_LOGIN || id == CHECK_SORTIE || id == CHECK_MARKET;
+        let checked = supported && check_state(id);
         let focused = task_index(id) == Some(self.focus_task.get());
-        let is_login = id == CHECK_LOGIN;
-        let is_market = id == CHECK_MARKET;
         let full = self.text(id);
         let (base, badge) = full.split_once(" · ").unwrap_or((full.as_str(), ""));
-        let badge_text = if is_login || is_market {
-            "已接入"
-        } else {
-            badge
-        };
+        let badge_text = if supported { "已接入" } else { badge };
         let badge_face = self.fonts().small_bold;
         let bw = if badge_text.is_empty() {
             0
-        } else if is_login || is_market {
+        } else if supported {
             (text_width(hdc, badge_text, badge_face) + 18).clamp(46, 72)
         } else {
             text_width(hdc, badge_text, badge_face) + 4
@@ -2248,7 +2365,7 @@ impl App {
                 let edge = if focused { ACCENT } else { FAINT };
                 gp_round_rect(gp, cb, 5.0, Some((CARD, 255)), Some((edge, 255, 1.3)));
             }
-            if (is_login || is_market) && bw > 0 {
+            if supported && bw > 0 {
                 gp_round_rect(gp, pill, 11.0, Some((ACCENT_SOFT, 255)), None);
             }
             GdipDeleteGraphics(gp);
@@ -2272,7 +2389,7 @@ impl App {
             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
         );
         if bw > 0 {
-            if is_login || is_market {
+            if supported {
                 draw_text(
                     hdc,
                     badge_text,
@@ -2504,11 +2621,22 @@ impl App {
         EnableWindow(self.control(DIAGNOSE), (idle && selected.is_some()) as i32);
         let ready = selected.is_some_and(|d| d.state == "device");
         let focus = self.focus_task.get();
-        let runnable =
-            (focus == 0 && check_state(CHECK_LOGIN)) || (focus == 7 && check_state(CHECK_MARKET));
+        let sortie_mode = self.sortie_mode.get();
+        let on_daily = self.tab.get() == 0;
+        let runnable = (focus == 0 && check_state(CHECK_LOGIN))
+            || (focus == 7 && check_state(CHECK_MARKET))
+            || (focus == 3 && check_state(CHECK_SORTIE) && sortie_mode.available());
         EnableWindow(
             self.control(LOGIN),
-            (idle && ready && runnable && self.tab.get() == 0) as i32,
+            (idle && ready && runnable && on_daily) as i32,
+        );
+        let editing_sortie = on_daily && focus == 3;
+        for id in SORTIE_MODE_CONTROLS {
+            EnableWindow(self.control(id), (idle && editing_sortie) as i32);
+        }
+        EnableWindow(
+            self.control(SORTIE_ACTION),
+            (idle && ready && editing_sortie && sortie_mode.available()) as i32,
         );
         for id in [
             LOGIN,
@@ -2528,6 +2656,11 @@ impl App {
             CHECK_SUMMON,
             CHECK_QUEST,
             CHECK_MARKET,
+            SORTIE_MODE_STORY,
+            SORTIE_MODE_SIDE,
+            SORTIE_MODE_ACTIVITY,
+            SORTIE_MODE_CHALLENGE,
+            SORTIE_ACTION,
         ] {
             let child = self.control(id);
             if !child.is_null() {
@@ -2598,7 +2731,7 @@ impl App {
                 self.enable_actions();
             }
             (id, 0) if id == CHECK_LOGIN || CHECK_TASKS.contains(&id) => {
-                if id == CHECK_LOGIN || id == CHECK_MARKET {
+                if id == CHECK_LOGIN || id == CHECK_SORTIE || id == CHECK_MARKET {
                     let checked = !check_state(id);
                     set_check_state(id, checked);
                     InvalidateRect(self.control(id), ptr::null(), 1);
@@ -2607,6 +2740,12 @@ impl App {
                             "已勾选“登录”。"
                         } else {
                             "已取消勾选“登录”；运行任务已禁用。"
+                        });
+                    } else if id == CHECK_SORTIE {
+                        self.append_log(if checked {
+                            "已勾选“出击”。"
+                        } else {
+                            "已取消勾选“出击”；运行任务已禁用。"
                         });
                     } else {
                         self.append_log(if checked {
@@ -2619,20 +2758,49 @@ impl App {
                 self.set_focus_task(task_index(id).unwrap_or(0));
             }
             (ALL, 0) => {
-                for id in [CHECK_LOGIN, CHECK_MARKET] {
+                for id in [CHECK_LOGIN, CHECK_SORTIE, CHECK_MARKET] {
                     set_check_state(id, true);
                     InvalidateRect(self.control(id), ptr::null(), 1);
                 }
-                self.append_log("已全选可执行任务（登录、市集）。");
+                self.append_log("已全选可执行任务（登录、市集、出击）。");
                 self.enable_actions();
             }
             (NONE, 0) => {
-                for id in [CHECK_LOGIN, CHECK_MARKET] {
+                for id in [CHECK_LOGIN, CHECK_SORTIE, CHECK_MARKET] {
                     set_check_state(id, false);
                     InvalidateRect(self.control(id), ptr::null(), 1);
                 }
                 self.append_log("已清空任务勾选。");
                 self.enable_actions();
+            }
+            (id, 0) if mode_from_control(id).is_some() => {
+                if let Some(mode) = mode_from_control(id) {
+                    self.sortie_mode.set(mode);
+                    if self.focus_task.get() == 3 {
+                        self.set(DETAIL_BODY, &sortie_detail(mode));
+                    }
+                    self.append_log(&format!("出击模式已选择“{}”。", mode.label()));
+                    if !mode.available() {
+                        self.append_log(&sortie::unsupported_reason(mode));
+                    }
+                    for control in SORTIE_MODE_CONTROLS {
+                        InvalidateRect(self.control(control), ptr::null(), 1);
+                    }
+                    InvalidateRect(self.control(SORTIE_ACTION), ptr::null(), 1);
+                    self.enable_actions();
+                }
+            }
+            (SORTIE_ACTION, 0) => {
+                if let Some(d) = self.selected() {
+                    if d.state == "device" {
+                        let mode = self.sortie_mode.get();
+                        if mode.available() {
+                            self.start(Request::Sortie(d, SortieSettings { mode }));
+                        } else {
+                            self.append_log(&format!("失败：{}", sortie::unsupported_reason(mode)));
+                        }
+                    }
+                }
             }
             (PATH, EN_CHANGE) => {
                 self.set(PORT, "");
@@ -2692,6 +2860,17 @@ impl App {
                                 self.start(Request::Login(d, credentials));
                             }
                             7 => self.start(Request::Market(d, market_options_from_state())),
+                            3 => {
+                                let mode = self.sortie_mode.get();
+                                if mode.available() {
+                                    self.start(Request::Sortie(d, SortieSettings { mode }));
+                                } else {
+                                    self.append_log(&format!(
+                                        "失败：{}",
+                                        sortie::unsupported_reason(mode)
+                                    ));
+                                }
+                            }
                             _ => {}
                         }
                     }
@@ -2727,6 +2906,7 @@ impl App {
         let task_kind = match &request {
             Request::Login(..) => 1u8,
             Request::Market(..) => 2u8,
+            Request::Sortie(..) => 3u8,
             _ => 0u8,
         };
         let start_msg = match &request {
@@ -2771,6 +2951,11 @@ impl App {
                 };
                 format!("运行任务“市集”：{}（免费领取；付费项：{picked}）", d.serial)
             }
+            Request::Sortie(d, settings) => format!(
+                "运行任务“出击（{}）”：{}（最长等待 600 秒）",
+                settings.mode.label(),
+                d.serial
+            ),
         };
         if matches!(request, Request::Refresh) {
             self.set(PORT, "");
@@ -2882,6 +3067,26 @@ impl App {
                         outcome.elapsed_ms as f64 / 1000.0
                     ));
                 }
+                Ok(Response::Sortie(d, outcome)) if self.selected().as_ref() == Some(&d) => {
+                    match outcome {
+                        Ok(outcome) => {
+                            self.append_log(&format!(
+                                "出击流程完成：{}（{}×{}）。",
+                                sortie_summary(&outcome),
+                                outcome.frame.width,
+                                outcome.frame.height
+                            ));
+                            self.append_log(&format!(
+                                "用时 {:.1} 秒，补充能量 {} 次（道具 {} 次、钻石 {} 次）。",
+                                outcome.elapsed.as_secs_f64(),
+                                outcome.refills,
+                                outcome.item_refills,
+                                outcome.gem_refills
+                            ));
+                        }
+                        Err(error) => self.append_log(&format!("失败：{error}")),
+                    }
+                }
                 _ => self.append_log("选择已变化，上一条结果已丢弃。"),
             }
         }
@@ -2899,6 +3104,8 @@ impl App {
             self.login_shown_secs.set(bucket);
             if self.task_kind.get() == 2 {
                 self.append_log(&format!("正在进行市集领取与购买…（已用时 {secs} 秒）"));
+            } else if self.task_kind.get() == 3 {
+                self.append_log(&format!("正在进行出击流程…（已用时 {secs} 秒）"));
             } else {
                 self.append_log(&format!(
                     "仍在等待 XXL 标题画面或游戏大厅…（已等待 {secs} 秒，最长 120 秒）"

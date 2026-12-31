@@ -316,6 +316,39 @@ impl<T: Transport> Adb<T> {
         Ok(())
     }
 
+    /// Swipe once on the selected device with an explicit duration in
+    /// milliseconds. Used for the short downward pull inside a level list.
+    pub fn swipe(
+        &self,
+        d: &Device,
+        x1: u32,
+        y1: u32,
+        x2: u32,
+        y2: u32,
+        duration_ms: u32,
+    ) -> Result<(), String> {
+        self.check(d)?;
+        let (x1s, y1s, x2s, y2s, dur) = (
+            x1.to_string(),
+            y1.to_string(),
+            x2.to_string(),
+            y2.to_string(),
+            duration_ms.to_string(),
+        );
+        self.0.run(&[
+            "-s", &d.serial, "shell", "input", "swipe", &x1s, &y1s, &x2s, &y2s, &dur,
+        ])?;
+        Ok(())
+    }
+
+    /// Press the Android BACK key once on the selected device.
+    pub fn back(&self, d: &Device) -> Result<(), String> {
+        self.check(d)?;
+        self.0
+            .run(&["-s", &d.serial, "shell", "input", "keyevent", "4"])?;
+        Ok(())
+    }
+
     /// Type printable ASCII text one character at a time through `input text`, so
     /// shell metacharacters and `%s` are never interpreted. Spaces use KEYCODE_SPACE.
     pub fn input_text(&self, d: &Device, text: &str) -> Result<(), String> {
@@ -431,33 +464,6 @@ impl<T: Transport> Adb<T> {
         let _ = std::fs::remove_file(&local);
         ran?;
         self.check(d)?;
-        Ok(())
-    }
-
-    /// Swipe between two points on the selected device. Only call this for an
-    /// explicitly authorized in-game action such as scrolling the market grid.
-    pub fn swipe(
-        &self,
-        d: &Device,
-        x1: u32,
-        y1: u32,
-        x2: u32,
-        y2: u32,
-        duration_ms: u32,
-    ) -> Result<(), String> {
-        self.check(d)?;
-        self.0.run(&[
-            "-s",
-            &d.serial,
-            "shell",
-            "input",
-            "swipe",
-            &x1.to_string(),
-            &y1.to_string(),
-            &x2.to_string(),
-            &y2.to_string(),
-            &duration_ms.to_string(),
-        ])?;
         Ok(())
     }
 
