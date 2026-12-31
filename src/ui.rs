@@ -5,6 +5,7 @@ compile_error!("MaaXXL requires a Windows x64 target.");
 
 use maa_xxl::adb::{find_adb, Adb, Device, Frame, Program, Version, MIN_API};
 use maa_xxl::inspect::{open_png, InspectionRow, Profile};
+use maa_xxl::login::{self, LoginOutcome};
 use maa_xxl::ports::{self, Discovery};
 use std::{
     cell::{Cell, RefCell},
@@ -13,6 +14,7 @@ use std::{
     ptr,
     sync::mpsc::{self, Receiver, TryRecvError},
     thread,
+    time::Instant,
 };
 use windows_sys::{
     w,
@@ -59,6 +61,7 @@ const SOURCE: usize = 124;
 const ROWS: usize = 125;
 const ROW_HINT: usize = 126;
 const REPORT_TITLE: usize = 127;
+const LOGIN: usize = 128;
 const ROW_HELP: &str = "选行定位   ↑ ↓ 切换   Esc 取消";
 const CLIPPED_HELP: &str = "虚线处已裁切 · 点“适应窗口”看全图";
 const OUTLINE_PAD: i32 = 4;
@@ -74,6 +77,7 @@ enum Request {
     Connect(String),
     Diagnose(Device),
     Capture(Device),
+    Login(Device),
 }
 enum Response {
     Offline(Frame, String, Option<Result<Box<Profile>, String>>),
@@ -81,6 +85,7 @@ enum Response {
     Devices(Discovery, bool),
     Version(Device, Version),
     Image(Device, Frame),
+    Login(Device, LoginOutcome),
 }
 type Outcome = Result<Response, String>;
 
@@ -109,6 +114,10 @@ impl Request {
                 let frame = adb.capture(&device)?;
                 Ok(Response::Image(device, frame))
             }
+            Self::Login(device) => {
+                let outcome = login::login(&adb, &device)?;
+                Ok(Response::Login(device, outcome))
+            }
         }
     }
 }
@@ -124,6 +133,8 @@ struct App {
     fit: Cell<bool>,
     pending: RefCell<Option<Receiver<Outcome>>>,
     discard: Cell<bool>,
+    login_started: Cell<Option<Instant>>,
+    login_shown_secs: Cell<u64>,
 }
 
 pub fn run() -> Result<(), String> {
@@ -155,7 +166,7 @@ pub fn run() -> Result<(), String> {
         let hwnd = CreateWindowExW(
             0,
             main.lpszClassName,
-            w!("MaaXXL · 本机截图与只读识别"),
+            w!("MaaXXL · 本机截图、只读识别与登录"),
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
@@ -184,6 +195,8 @@ pub fn run() -> Result<(), String> {
             fit: Cell::new(true),
             pending: RefCell::default(),
             discard: Cell::new(false),
+            login_started: Cell::new(None),
+            login_shown_secs: Cell::new(0),
         };
         let body = font(16, FW_NORMAL);
         let heading = font(22, FW_SEMIBOLD);
@@ -485,7 +498,7 @@ impl App {
         let list = WS_TABSTOP | WS_VSCROLL | (LBS_NOTIFY | LBS_NOINTEGRALHEIGHT) as u32;
         let items = [
             (HEADER, w!("STATIC"), "MaaXXL", 0),
-            (HINT, w!("STATIC"), "只读 · 不操作游戏", 0),
+            (HINT, w!("STATIC"), "识别只读 · 登录仅打开 XXL", 0),
             (PATH_LABEL, w!("STATIC"), "ADB 路径", 0),
             (PATH, w!("EDIT"), "", edit),
             (BROWSE, w!("BUTTON"), "浏览…", button),
@@ -496,6 +509,7 @@ impl App {
             (DEVICES, w!("LISTBOX"), "", list),
             (DIAGNOSE, w!("BUTTON"), "诊断", button),
             (CAPTURE, w!("BUTTON"), "截图", button),
+            (LOGIN, w!("BUTTON"), "打开 XXL", button),
             (ZOOM, w!("BUTTON"), "原始尺寸", button),
             (CLEAR, w!("BUTTON"), "清空", button),
             (OPEN_PNG, w!("BUTTON"), "打开 PNG…", button),
@@ -553,7 +567,7 @@ impl App {
             self.set(HINT, "离线 · 不连接设备");
             for id in [
                 PATH_LABEL, PATH, BROWSE, PORT_LABEL, PORT, CONNECT, REFRESH, DIAGNOSE, CAPTURE,
-                DEVICES,
+                LOGIN, DEVICES,
             ] {
                 EnableWindow(self.control(id), 0);
                 ShowWindow(self.control(id), SW_HIDE);
@@ -607,12 +621,13 @@ impl App {
         place(PORT_LABEL, 20, 104, 84, 26);
         place(PORT, 110, 99, 95, 30);
         for (id, x, width) in [
-            (CONNECT, 215, 100),
-            (REFRESH, 323, 84),
-            (DIAGNOSE, 415, 76),
-            (CAPTURE, 499, 76),
-            (ZOOM, 583, 94),
-            (CLEAR, 685, 69),
+            (CONNECT, 215, 88),
+            (REFRESH, 309, 66),
+            (DIAGNOSE, 381, 62),
+            (CAPTURE, 449, 62),
+            (LOGIN, 517, 92),
+            (ZOOM, 615, 88),
+            (CLEAR, 709, 56),
         ] {
             place(id, x, 98, width, 32);
         }
@@ -764,6 +779,7 @@ impl App {
         EnableWindow(self.control(DIAGNOSE), (idle && selected.is_some()) as i32);
         let ready = selected.is_some_and(|d| d.state == "device");
         EnableWindow(self.control(CAPTURE), (idle && ready) as i32);
+        EnableWindow(self.control(LOGIN), (idle && ready) as i32);
         EnableWindow(self.control(ZOOM), self.image.borrow().is_some() as i32);
     }
 
@@ -895,6 +911,13 @@ impl App {
                     }
                 }
             }
+            (LOGIN, 0) => {
+                if let Some(d) = self.selected() {
+                    if d.state == "device" {
+                        self.start(Request::Login(d));
+                    }
+                }
+            }
             (CLEAR, 0) => {
                 self.discard.set(true);
                 self.set_image(None);
@@ -908,6 +931,7 @@ impl App {
 
     unsafe fn start(&self, request: Request) {
         let local = matches!(request, Request::Open(..) | Request::Load(_));
+        let login_run = matches!(request, Request::Login(_));
         if self.pending.borrow().is_some() || (self.offline && !local) {
             return;
         }
@@ -938,12 +962,20 @@ impl App {
             return;
         }
         self.discard.set(false);
+        self.login_started.set(if login_run {
+            Some(Instant::now())
+        } else {
+            None
+        });
+        self.login_shown_secs.set(0);
         self.pending.replace(Some(receive));
         self.enable_actions();
         self.set(
             STATUS,
             if local {
                 "正在读取本机文件…"
+            } else if login_run {
+                "正在打开 XXL 并等待标题画面（最长 120 秒）…"
             } else {
                 "正在等待本机 ADB 响应…"
             },
@@ -961,12 +993,18 @@ impl App {
 
     unsafe fn poll(&self) {
         let outcome = match self.pending.borrow().as_ref().map(Receiver::try_recv) {
-            None | Some(Err(TryRecvError::Empty)) => return,
+            None => return,
+            Some(Err(TryRecvError::Empty)) => {
+                self.login_progress();
+                return;
+            }
             Some(Err(TryRecvError::Disconnected)) => Err("后台任务未完成，请重试。".into()),
             Some(Ok(value)) => value,
         };
         KillTimer(self.hwnd, TIMER);
         self.pending.take();
+        self.login_started.set(None);
+        self.login_shown_secs.set(0);
         if !self.discard.get() {
             match outcome {
                 Err(error) => self.set(STATUS, &format!("错误：{error}")),
@@ -1022,10 +1060,40 @@ impl App {
                     self.set_image(Some(frame));
                     self.set(STATUS, &text);
                 }
+                Ok(Response::Login(d, outcome)) if self.selected().as_ref() == Some(&d) => {
+                    let size = format!("{}×{}", outcome.frame.width, outcome.frame.height);
+                    self.from_device.set(true);
+                    self.set(
+                        SOURCE,
+                        &format!("登录结果  ·  TAP TO START  ·  {size}  ·  {}", d.serial),
+                    );
+                    self.set_image(Some(outcome.frame));
+                    self.set(
+                        STATUS,
+                        &format!(
+                            "登录流程完成：已显示 XXL 标题画面 TAP TO START（{size}），用时 {:.1} 秒，更新确认点击 {} 次；未点击开始，停在此画面。",
+                            outcome.elapsed.as_secs_f64(),
+                            outcome.update_taps
+                        ),
+                    );
+                }
                 _ => self.set(STATUS, "选择已变化，结果已丢弃。"),
             }
         }
         self.enable_actions();
+    }
+
+    unsafe fn login_progress(&self) {
+        let Some(started) = self.login_started.get() else {
+            return;
+        };
+        let secs = started.elapsed().as_secs();
+        if secs != self.login_shown_secs.replace(secs) {
+            self.set(
+                STATUS,
+                &format!("正在打开 XXL 并等待标题画面… 已等待 {secs} 秒（最长 120 秒）"),
+            );
+        }
     }
 
     unsafe fn populate(&self, result: Discovery, connected: bool) {

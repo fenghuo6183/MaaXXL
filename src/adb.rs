@@ -246,12 +246,91 @@ impl<T: Transport> Adb<T> {
         if version.api < MIN_API {
             return Err("系统版本过低，请换用 Android 10（API 29）或更高版本。".into());
         }
+        self.screencap(d)
+    }
+
+    fn screencap(&self, d: &Device) -> Result<Frame, String> {
         let data = self
             .0
             .run(&["-s", &d.serial, "exec-out", "screencap", "-p"])?;
         let frame = decode(&data)?;
         self.check(d)?;
         Ok(frame)
+    }
+
+    /// Capture after the caller has already checked the device and API level.
+    pub(crate) fn screenshot(&self, d: &Device) -> Result<Frame, String> {
+        self.check(d)?;
+        self.screencap(d)
+    }
+
+    /// Start the game's launcher activity through Android's monkey command.
+    /// The caller must have explicit authorization to open the game.
+    pub fn launch(&self, d: &Device, package: &str) -> Result<(), String> {
+        if package.is_empty()
+            || package.len() > 128
+            || !package
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_')
+        {
+            return Err("无效的应用包名。".into());
+        }
+        self.check(d)?;
+        let out = self.text(&[
+            "-s",
+            &d.serial,
+            "shell",
+            "monkey",
+            "-p",
+            package,
+            "-c",
+            "android.intent.category.LAUNCHER",
+            "1",
+        ])?;
+        if !out.contains("Events injected: 1") {
+            let reason = out
+                .lines()
+                .last()
+                .unwrap_or("")
+                .chars()
+                .take(120)
+                .collect::<String>();
+            return Err(format!("无法启动 XXL。{reason}"));
+        }
+        Ok(())
+    }
+
+    /// Tap one point on the selected device. Only call this for an explicitly
+    /// authorized in-game action such as an update confirmation.
+    pub fn tap(&self, d: &Device, x: u32, y: u32) -> Result<(), String> {
+        self.check(d)?;
+        self.0.run(&[
+            "-s",
+            &d.serial,
+            "shell",
+            "input",
+            "tap",
+            &x.to_string(),
+            &y.to_string(),
+        ])?;
+        Ok(())
+    }
+
+    /// Dump the Android accessibility hierarchy, read it, and remove the
+    /// temporary on-device file. Unity surfaces expose no in-game text nodes.
+    pub fn dump_ui(&self, d: &Device) -> Result<String, String> {
+        self.check(d)?;
+        const REMOTE: &str = "/data/local/tmp/maaxxl-ui.xml";
+        let s = &d.serial;
+        let dumped = self.text(&["-s", s, "shell", "uiautomator", "dump", REMOTE]);
+        let read = self.text(&["-s", s, "exec-out", "cat", REMOTE]);
+        let _ = self.0.run(&["-s", s, "shell", "rm", "-f", REMOTE]);
+        dumped?;
+        let xml = read?;
+        if !xml.contains("<hierarchy") {
+            return Err("无法读取界面控件信息。".into());
+        }
+        Ok(xml)
     }
 }
 
