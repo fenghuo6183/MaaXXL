@@ -5,6 +5,7 @@ compile_error!("MaaXXL requires a Windows x64 target.");
 
 use maa_xxl::adb::{find_adb, Adb, Device, Program, Version, MIN_API};
 use maa_xxl::login::{self, LoginOutcome};
+use maa_xxl::market::{self, MarketOptions, MarketOutcome};
 use maa_xxl::ports::{self, Discovery};
 use std::{
     cell::{Cell, RefCell},
@@ -75,6 +76,20 @@ const CHECK_WORK: usize = 136;
 const CHECK_SUMMON: usize = 137;
 const CHECK_QUEST: usize = 138;
 const CHECK_MARKET: usize = 139;
+const OPT_SILVER_20: usize = 116;
+const OPT_SILVER_50: usize = 117;
+const OPT_GOLD_20: usize = 118;
+const OPT_GOLD_50: usize = 119;
+const OPT_COIN_SILVER: usize = 120;
+const OPT_COIN_GOLD: usize = 121;
+const MARKET_OPTION_IDS: [usize; 6] = [
+    OPT_SILVER_20,
+    OPT_SILVER_50,
+    OPT_GOLD_20,
+    OPT_GOLD_50,
+    OPT_COIN_SILVER,
+    OPT_COIN_GOLD,
+];
 const ALL: usize = 140;
 const NONE: usize = 141;
 const DONE_LABEL: usize = 142;
@@ -147,7 +162,32 @@ const WARN_DOT: u32 = rgb(217, 119, 6);
 const WARN_SOFT: u32 = rgb(254, 243, 226);
 
 const LOGIN_DESC: &str = "打开 XXL，等待开场动画结束；如出现版本更新确认，只点击确认更新，然后点击标题画面 TAP TO START 进入游戏大厅并停在大厅；若弹出「主页推荐」公告（底部有「今日不再显示」），未勾选时先点复选框，再点左下角返回按钮关闭弹窗；若出现平台会员登录表单、滑块验证或已登入提示，直接报错并暂停。";
+const MARKET_DESC: &str = "进入每日市集，自动领取带 FREE 标识的免费商品，并按下方勾选尝试购买打折或金币出售的金、银酒铃；每次购买只买 1 件，默认不勾选任何付费项。购买前会在购买面板复核币种与按钮，无法确认结果时立即停止并提示人工核对。";
+const MARKET_NOTE: &str = "免费商品：带 FREE 标识且未售完的直接领取 1 件。\r\n付费铃铛：只购买下方已勾选的类别，每类至多 1 件；默认全部不勾选。\r\n打折铃铛使用钻石（彩色宝石）支付；金币铃铛使用金币支付。\r\n每次购买只买 1 件，不会点击数量加号；面板校验不符会取消并跳过。";
 const DONE_LABEL_TEXT: &str = "停在此画面：游戏大厅";
+
+fn market_option_label(id: usize) -> &'static str {
+    match id {
+        OPT_SILVER_20 => "20%OFF 银酒铃",
+        OPT_SILVER_50 => "50%OFF 银酒铃",
+        OPT_GOLD_20 => "20%OFF 金酒铃",
+        OPT_GOLD_50 => "50%OFF 金酒铃",
+        OPT_COIN_SILVER => "金币 银酒铃",
+        OPT_COIN_GOLD => "金币 金酒铃",
+        _ => "",
+    }
+}
+
+fn market_options_from_state() -> MarketOptions {
+    MarketOptions {
+        discount_silver_20: check_state(OPT_SILVER_20),
+        discount_silver_50: check_state(OPT_SILVER_50),
+        discount_gold_20: check_state(OPT_GOLD_20),
+        discount_gold_50: check_state(OPT_GOLD_50),
+        coin_silver: check_state(OPT_COIN_SILVER),
+        coin_gold: check_state(OPT_COIN_GOLD),
+    }
+}
 
 const fn rgb(r: u32, g: u32, b: u32) -> u32 {
     r | (g << 8) | (b << 16)
@@ -217,11 +257,11 @@ const TASKS: [Task; 8] = [
     },
     Task {
         name: "市集",
-        desc: "进入市集，按配置完成每日免费购买与领取。",
+        desc: MARKET_DESC,
         plan: &[
-            "进入市集界面",
-            "完成每日免费购买与领取",
-            "返回大厅并记录结果",
+            "从游戏大厅进入每日市集",
+            "领取免费商品并按勾选购买付费铃铛",
+            "返回游戏大厅并记录结果",
         ],
     },
 ];
@@ -666,11 +706,13 @@ enum Request {
     Connect(String),
     Diagnose(Device),
     Login(Device),
+    Market(Device, MarketOptions),
 }
 enum Response {
     Devices(Discovery, bool),
     Version(Device, Version),
     Login(Device, LoginOutcome),
+    Market(Device, MarketOutcome),
 }
 type Outcome = Result<Response, String>;
 
@@ -687,6 +729,10 @@ impl Request {
                 let outcome = login::login(&adb, &device)?;
                 Ok(Response::Login(device, outcome))
             }
+            Self::Market(device, options) => {
+                let outcome = market::run(&adb, &device, options)?;
+                Ok(Response::Market(device, outcome))
+            }
         }
     }
 }
@@ -702,6 +748,7 @@ struct App {
     discard: Cell<bool>,
     login_started: Cell<Option<Instant>>,
     login_shown_secs: Cell<u64>,
+    task_kind: Cell<u8>,
     log_lines: RefCell<Vec<String>>,
 }
 
@@ -775,6 +822,7 @@ pub fn run() -> Result<(), String> {
             discard: Cell::new(false),
             login_started: Cell::new(None),
             login_shown_secs: Cell::new(0),
+            task_kind: Cell::new(0),
             log_lines: RefCell::default(),
         };
         if let Err(e) = app.create_controls() {
@@ -1041,7 +1089,13 @@ impl App {
             (CHECK_WORK, w!("BUTTON"), "打工 · 待开发", button),
             (CHECK_SUMMON, w!("BUTTON"), "召唤 · 待开发", button),
             (CHECK_QUEST, w!("BUTTON"), "任务 · 待开发", button),
-            (CHECK_MARKET, w!("BUTTON"), "市集 · 待开发", button),
+            (CHECK_MARKET, w!("BUTTON"), "市集", button),
+            (OPT_SILVER_20, w!("BUTTON"), "20%OFF 银酒铃", button),
+            (OPT_SILVER_50, w!("BUTTON"), "50%OFF 银酒铃", button),
+            (OPT_GOLD_20, w!("BUTTON"), "20%OFF 金酒铃", button),
+            (OPT_GOLD_50, w!("BUTTON"), "50%OFF 金酒铃", button),
+            (OPT_COIN_SILVER, w!("BUTTON"), "金币 银酒铃", button),
+            (OPT_COIN_GOLD, w!("BUTTON"), "金币 金酒铃", button),
             (ALL, w!("BUTTON"), "全选", button),
             (NONE, w!("BUTTON"), "清空", button),
             (DONE_LABEL, w!("STATIC"), DONE_LABEL_TEXT, SS_NOPREFIX),
@@ -1054,7 +1108,7 @@ impl App {
             (
                 SETTINGS_HELP,
                 w!("STATIC"),
-                "1. 在 MuMu 中开启本机 ADB 调试。\r\n2. 保持 ADB 路径为 MuMu 自带的 adb.exe。\r\n3. 端口默认留空，自动匹配正在运行的实例；多开时可手动填写后点击“连接端口”。\r\n4. 回到“日常”页，确认已勾选“登录”，选择设备后点击底部“运行任务”。\r\n5. 执行过程与结果会记录在右侧“运行日志”中，可随时清空。\r\n6. 登录遇到平台会员登录表单、滑块验证或已登入提示时会报错并暂停，不会自动登录；请先在模拟器中手动处理后重试。",
+                "1. 在 MuMu 中开启本机 ADB 调试。\r\n2. 保持 ADB 路径为 MuMu 自带的 adb.exe。\r\n3. 端口默认留空，自动匹配正在运行的实例；多开时可手动填写后点击“连接端口”。\r\n4. 回到“日常”页，选中要运行的任务（登录或市集）并确认其已勾选（市集付费项按需勾选），选择设备后点击右上角“运行任务”。\r\n5. 执行过程与结果会记录在右侧“运行日志”中，可随时清空。\r\n6. 登录遇到平台会员登录表单、滑块验证或已登入提示时会报错并暂停，不会自动登录；请先在模拟器中手动处理后重试。",
                 SS_NOPREFIX,
             ),
             (DETAIL_BODY, w!("EDIT"), "", memo),
@@ -1133,6 +1187,11 @@ impl App {
                 visible[DEV_EMPTY] = self.devices.borrow().is_empty();
             } else {
                 visible[DETAIL_BODY] = true;
+                if self.focus_task.get() == 7 {
+                    for id in MARKET_OPTION_IDS {
+                        visible[id] = true;
+                    }
+                }
             }
         } else {
             for id in [
@@ -1174,7 +1233,11 @@ impl App {
         self.set(PANEL_TITLE, &format!("任务设置 · {}", task.name));
         self.set(PANEL_DESC, task.desc);
         if index > 0 {
-            self.set(DETAIL_BODY, &detail_text(task));
+            if index == 7 {
+                self.set(DETAIL_BODY, MARKET_NOTE);
+            } else {
+                self.set(DETAIL_BODY, &detail_text(task));
+            }
         }
         for id in TASK_CONTROLS {
             InvalidateRect(self.control(id), ptr::null(), 1);
@@ -1348,7 +1411,35 @@ impl App {
                 },
             );
         } else {
-            self.place(DETAIL_BODY, g.detail_box.inset(10, 10));
+            let inner = g.detail_box.inset(10, 10);
+            if self.focus_task.get() == 7 {
+                self.place(
+                    DETAIL_BODY,
+                    B4 {
+                        x: inner.x,
+                        y: inner.y,
+                        w: inner.w,
+                        h: 92,
+                    },
+                );
+                let gap = 10;
+                let col_w = (inner.w - gap) / 2;
+                for (i, id) in MARKET_OPTION_IDS.iter().enumerate() {
+                    let col = (i % 2) as i32;
+                    let row = (i / 2) as i32;
+                    self.place(
+                        *id,
+                        B4 {
+                            x: inner.x + col * (col_w + gap),
+                            y: inner.y + 100 + row * 42,
+                            w: col_w,
+                            h: 34,
+                        },
+                    );
+                }
+            } else {
+                self.place(DETAIL_BODY, inner);
+            }
         }
         self.place(
             REPORT_TITLE,
@@ -1721,7 +1812,7 @@ impl App {
             self.fonts().small_bold,
             DT_RIGHT | DT_VCENTER | DT_SINGLELINE,
         );
-        let (fg, label) = if focus == 0 {
+        let (fg, label) = if focus == 0 || focus == 7 {
             (ACCENT_DARK, "已接入")
         } else {
             (MUTED, "待开发")
@@ -1846,6 +1937,8 @@ impl App {
             self.draw_tab_item(ds, id);
         } else if id == CHECK_LOGIN || CHECK_TASKS.contains(&id) {
             self.draw_check_item(ds, id);
+        } else if MARKET_OPTION_IDS.contains(&id) {
+            self.draw_market_option(ds, id);
         } else {
             self.draw_button_item(ds, id);
         }
@@ -1989,16 +2082,21 @@ impl App {
         let hdc = ds.hDC;
         let rect = ds.rcItem;
         let enabled = (ds.itemState & ODS_DISABLED_RAW) == 0;
-        let checked = id == CHECK_LOGIN && check_state(CHECK_LOGIN);
+        let checked = (id == CHECK_LOGIN || id == CHECK_MARKET) && check_state(id);
         let focused = task_index(id) == Some(self.focus_task.get());
         let is_login = id == CHECK_LOGIN;
+        let is_market = id == CHECK_MARKET;
         let full = self.text(id);
         let (base, badge) = full.split_once(" · ").unwrap_or((full.as_str(), ""));
-        let badge_text = if is_login { "已接入" } else { badge };
+        let badge_text = if is_login || is_market {
+            "已接入"
+        } else {
+            badge
+        };
         let badge_face = self.fonts().small_bold;
         let bw = if badge_text.is_empty() {
             0
-        } else if is_login {
+        } else if is_login || is_market {
             (text_width(hdc, badge_text, badge_face) + 18).clamp(46, 72)
         } else {
             text_width(hdc, badge_text, badge_face) + 4
@@ -2046,7 +2144,7 @@ impl App {
                 let edge = if focused { ACCENT } else { FAINT };
                 gp_round_rect(gp, cb, 5.0, Some((CARD, 255)), Some((edge, 255, 1.3)));
             }
-            if is_login && bw > 0 {
+            if (is_login || is_market) && bw > 0 {
                 gp_round_rect(gp, pill, 11.0, Some((ACCENT_SOFT, 255)), None);
             }
             GdipDeleteGraphics(gp);
@@ -2070,7 +2168,7 @@ impl App {
             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
         );
         if bw > 0 {
-            if is_login {
+            if is_login || is_market {
                 draw_text(
                     hdc,
                     badge_text,
@@ -2095,6 +2193,59 @@ impl App {
                 );
             }
         }
+    }
+
+    unsafe fn draw_market_option(&self, ds: &DRAWITEMSTRUCT, id: usize) {
+        let hdc = ds.hDC;
+        let rect = ds.rcItem;
+        let enabled = (ds.itemState & ODS_DISABLED_RAW) == 0;
+        let checked = check_state(id);
+        let label = market_option_label(id);
+        let fg = if !enabled {
+            MUTED
+        } else if checked {
+            INK
+        } else {
+            INK_2
+        };
+        fill_rect_r(hdc, rect, LOG_BG);
+        let cy = (rect.top + rect.bottom) / 2;
+        let gp = gfx(hdc);
+        if !gp.is_null() {
+            let sx = rect.left + 4;
+            let sy = cy - 9;
+            let cb = RECT {
+                left: sx,
+                top: sy,
+                right: sx + 18,
+                bottom: sy + 18,
+            };
+            if checked && enabled {
+                gp_round_rect(gp, cb, 5.0, Some((ACCENT, 255)), None);
+                gp_check(gp, (sx + 4) as f32, (sy + 4) as f32, 9.5, CARD, 1.9);
+            } else {
+                gp_round_rect(gp, cb, 5.0, Some((CARD, 255)), Some((FAINT, 255, 1.3)));
+            }
+            GdipDeleteGraphics(gp);
+        }
+        let face = if checked {
+            self.fonts().semibold
+        } else {
+            self.fonts().medium
+        };
+        draw_text(
+            hdc,
+            label,
+            RECT {
+                left: rect.left + 30,
+                top: rect.top,
+                right: rect.right - 4,
+                bottom: rect.bottom,
+            },
+            fg,
+            face,
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+        );
     }
 
     unsafe fn draw_list_item(&self, ds: &DRAWITEMSTRUCT) {
@@ -2248,11 +2399,12 @@ impl App {
         let selected = self.selected();
         EnableWindow(self.control(DIAGNOSE), (idle && selected.is_some()) as i32);
         let ready = selected.is_some_and(|d| d.state == "device");
-        let login_checked = check_state(CHECK_LOGIN);
+        let focus = self.focus_task.get();
+        let runnable =
+            (focus == 0 && check_state(CHECK_LOGIN)) || (focus == 7 && check_state(CHECK_MARKET));
         EnableWindow(
             self.control(LOGIN),
-            (idle && ready && login_checked && self.tab.get() == 0 && self.focus_task.get() == 0)
-                as i32,
+            (idle && ready && runnable && self.tab.get() == 0) as i32,
         );
         for id in [
             LOGIN,
@@ -2325,28 +2477,55 @@ impl App {
         match (id, event) {
             (TAB_DAILY, 0) => self.set_tab(0),
             (TAB_SETTINGS, 0) => self.set_tab(1),
+            (id, 0) if MARKET_OPTION_IDS.contains(&id) => {
+                let checked = !check_state(id);
+                set_check_state(id, checked);
+                InvalidateRect(self.control(id), ptr::null(), 1);
+                let text = if checked {
+                    format!(
+                        "已开启市集购买项：{}（每类至多购买 1 件）。",
+                        market_option_label(id)
+                    )
+                } else {
+                    format!("已关闭市集购买项：{}。", market_option_label(id))
+                };
+                self.append_log(&text);
+                self.enable_actions();
+            }
             (id, 0) if id == CHECK_LOGIN || CHECK_TASKS.contains(&id) => {
-                if id == CHECK_LOGIN {
-                    let checked = !check_state(CHECK_LOGIN);
-                    set_check_state(CHECK_LOGIN, checked);
-                    InvalidateRect(self.control(CHECK_LOGIN), ptr::null(), 1);
-                    self.append_log(if checked {
-                        "已勾选“登录”。"
+                if id == CHECK_LOGIN || id == CHECK_MARKET {
+                    let checked = !check_state(id);
+                    set_check_state(id, checked);
+                    InvalidateRect(self.control(id), ptr::null(), 1);
+                    if id == CHECK_LOGIN {
+                        self.append_log(if checked {
+                            "已勾选“登录”。"
+                        } else {
+                            "已取消勾选“登录”；运行任务已禁用。"
+                        });
                     } else {
-                        "已取消勾选“登录”；运行任务已禁用。"
-                    });
+                        self.append_log(if checked {
+                            "已勾选“市集”。"
+                        } else {
+                            "已取消勾选“市集”；运行任务已禁用。"
+                        });
+                    }
                 }
                 self.set_focus_task(task_index(id).unwrap_or(0));
             }
             (ALL, 0) => {
-                set_check_state(CHECK_LOGIN, true);
-                InvalidateRect(self.control(CHECK_LOGIN), ptr::null(), 1);
-                self.append_log("已全选可执行任务（当前仅“登录”）。");
+                for id in [CHECK_LOGIN, CHECK_MARKET] {
+                    set_check_state(id, true);
+                    InvalidateRect(self.control(id), ptr::null(), 1);
+                }
+                self.append_log("已全选可执行任务（登录、市集）。");
                 self.enable_actions();
             }
             (NONE, 0) => {
-                set_check_state(CHECK_LOGIN, false);
-                InvalidateRect(self.control(CHECK_LOGIN), ptr::null(), 1);
+                for id in [CHECK_LOGIN, CHECK_MARKET] {
+                    set_check_state(id, false);
+                    InvalidateRect(self.control(id), ptr::null(), 1);
+                }
                 self.append_log("已清空任务勾选。");
                 self.enable_actions();
             }
@@ -2391,7 +2570,11 @@ impl App {
             (LOGIN, 0) => {
                 if let Some(d) = self.selected() {
                     if d.state == "device" {
-                        self.start(Request::Login(d));
+                        match self.focus_task.get() {
+                            0 => self.start(Request::Login(d)),
+                            7 => self.start(Request::Market(d, market_options_from_state())),
+                            _ => {}
+                        }
                     }
                 }
             }
@@ -2408,13 +2591,44 @@ impl App {
         if self.pending.borrow().is_some() {
             return;
         }
-        let login_run = matches!(request, Request::Login(_));
+        let task_kind = match &request {
+            Request::Login(_) => 1u8,
+            Request::Market(..) => 2u8,
+            _ => 0u8,
+        };
         let start_msg = match &request {
             Request::Refresh => "正在刷新设备列表…".to_string(),
             Request::Connect(port) => format!("正在连接端口 {}…", port.trim()),
             Request::Diagnose(d) => format!("正在诊断 {}…", d.serial),
             Request::Login(d) => {
                 format!("运行任务“登录”：{}（最长等待 120 秒）", d.serial)
+            }
+            Request::Market(d, options) => {
+                let mut picked = Vec::new();
+                if options.discount_silver_20 {
+                    picked.push("20%OFF 银酒铃");
+                }
+                if options.discount_silver_50 {
+                    picked.push("50%OFF 银酒铃");
+                }
+                if options.discount_gold_20 {
+                    picked.push("20%OFF 金酒铃");
+                }
+                if options.discount_gold_50 {
+                    picked.push("50%OFF 金酒铃");
+                }
+                if options.coin_silver {
+                    picked.push("金币 银酒铃");
+                }
+                if options.coin_gold {
+                    picked.push("金币 金酒铃");
+                }
+                let picked = if picked.is_empty() {
+                    "仅免费领取".to_string()
+                } else {
+                    picked.join("、")
+                };
+                format!("运行任务“市集”：{}（免费领取；付费项：{picked}）", d.serial)
             }
         };
         if matches!(request, Request::Refresh) {
@@ -2438,7 +2652,8 @@ impl App {
             return;
         }
         self.discard.set(false);
-        self.login_started.set(if login_run {
+        self.task_kind.set(task_kind);
+        self.login_started.set(if task_kind != 0 {
             Some(Instant::now())
         } else {
             None
@@ -2471,6 +2686,7 @@ impl App {
         self.pending.take();
         self.login_started.set(None);
         self.login_shown_secs.set(0);
+        self.task_kind.set(0);
         if self.discard.get() {
             self.append_log("选择已变化，上一条结果已丢弃。");
         } else {
@@ -2501,6 +2717,29 @@ impl App {
                         outcome.popup_taps
                     ));
                 }
+                Ok(Response::Market(d, outcome)) if self.selected().as_ref() == Some(&d) => {
+                    let bought = outcome
+                        .notes
+                        .iter()
+                        .filter(|n| n.starts_with("已购买"))
+                        .map(|n| n.trim_end_matches('。'))
+                        .collect::<Vec<_>>()
+                        .join("；");
+                    self.append_log(&format!(
+                        "市集流程完成：领取免费商品 {} 件，购买付费铃铛 {} 件，跳过 {} 项。",
+                        outcome.free_claimed, outcome.paid_bought, outcome.skipped
+                    ));
+                    for note in &outcome.notes {
+                        self.append_log(&format!("· {note}"));
+                    }
+                    if !bought.is_empty() {
+                        self.append_log(&format!("本轮已购买：{bought}。"));
+                    }
+                    self.append_log(&format!(
+                        "用时 {:.1} 秒。",
+                        outcome.elapsed_ms as f64 / 1000.0
+                    ));
+                }
                 _ => self.append_log("选择已变化，上一条结果已丢弃。"),
             }
         }
@@ -2516,9 +2755,13 @@ impl App {
         let bucket = secs / 5;
         if bucket > self.login_shown_secs.get() {
             self.login_shown_secs.set(bucket);
-            self.append_log(&format!(
-                "仍在等待 XXL 标题画面或游戏大厅…（已等待 {secs} 秒，最长 120 秒）"
-            ));
+            if self.task_kind.get() == 2 {
+                self.append_log(&format!("正在进行市集领取与购买…（已用时 {secs} 秒）"));
+            } else {
+                self.append_log(&format!(
+                    "仍在等待 XXL 标题画面或游戏大厅…（已等待 {secs} 秒，最长 120 秒）"
+                ));
+            }
         }
     }
 

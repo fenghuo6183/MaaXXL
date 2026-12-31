@@ -1,6 +1,98 @@
 using System;
 using System.IO;
 class PreviewTest {
+    static string ReadText(string path) {
+        return File.Exists(path) ? File.ReadAllText(path).Trim() : "";
+    }
+    static int ReadInt(string path) {
+        int value;
+        int.TryParse(ReadText(path), out value);
+        return value;
+    }
+    static void RemoveFile(string path) {
+        if (File.Exists(path)) File.Delete(path);
+    }
+    static void ClearMarket(string here) {
+        string[] names = new string[] { "market_active", "market_mode", "market_page", "market_mask0", "market_mask1", "market_kind", "market_pending", "market_swipes", "market_taps", "market_swipes_log" };
+        for (int i = 0; i < names.Length; i++) RemoveFile(Path.Combine(here, names[i]));
+    }
+    static string MarketScreen(string here) {
+        string mode = ReadText(Path.Combine(here, "market_mode"));
+        if (mode == "panel") {
+            string kind = ReadText(Path.Combine(here, "market_kind"));
+            if (kind == "") kind = "free";
+            return Path.Combine(here, "market-panel-" + kind + ".png");
+        }
+        if (mode == "reward") return Path.Combine(here, "market-reward.png");
+        int page = ReadInt(Path.Combine(here, "market_page"));
+        int mask = ReadInt(Path.Combine(here, "market_mask" + page));
+        return Path.Combine(here, "market-grid-" + page + "-" + mask + ".png");
+    }
+    static void MarketTap(string here, string coords) {
+        string modePath = Path.Combine(here, "market_mode");
+        string mode = ReadText(modePath);
+        if (mode == "") mode = "grid";
+        if (mode == "grid") {
+            if (coords == "56 1818") {
+                RemoveFile(Path.Combine(here, "market_active"));
+                return;
+            }
+            int[] xs = new int[] { 126, 341, 555, 770, 978 };
+            int[] ys = new int[] { 782, 1059, 1338 };
+            string[] parts = coords.Split(' ');
+            int x = int.Parse(parts[0]);
+            int y = int.Parse(parts[1]);
+            int page = ReadInt(Path.Combine(here, "market_page"));
+            int col = -1, row = -1;
+            for (int i = 0; i < xs.Length; i++) if (Math.Abs(x - xs[i]) <= 12) col = i;
+            for (int i = 0; i < ys.Length; i++) if (Math.Abs(y - ys[i]) <= 12) row = i;
+            if (row < 0 || col < 0) {
+                File.WriteAllText(Path.Combine(here, "unknown_tap"), coords);
+                return;
+            }
+            int idx = row * 5 + col;
+            int mask = ReadInt(Path.Combine(here, "market_mask" + page));
+            if ((mask & (1 << idx)) != 0) return;
+            string kind = "";
+            if (page == 0 && row == 0) {
+                if (col == 0) kind = "free";
+                else if (col >= 1 && col <= 4) kind = "diamond";
+            } else if (page == 1 && row == 0 && col <= 1) {
+                kind = "coin";
+            }
+            if (kind != "") {
+                File.WriteAllText(modePath, "panel");
+                File.WriteAllText(Path.Combine(here, "market_kind"), kind);
+                File.WriteAllText(Path.Combine(here, "market_pending"), idx.ToString());
+            }
+            return;
+        }
+        if (mode == "panel") {
+            if (coords == "689 1214") {
+                int page = ReadInt(Path.Combine(here, "market_page"));
+                int pending = ReadInt(Path.Combine(here, "market_pending"));
+                string maskPath = Path.Combine(here, "market_mask" + page);
+                int mask = ReadInt(maskPath) | (1 << pending);
+                File.WriteAllText(maskPath, mask.ToString());
+                File.WriteAllText(modePath, "reward");
+            } else if (coords == "389 1217") {
+                File.WriteAllText(modePath, "grid");
+                RemoveFile(Path.Combine(here, "market_pending"));
+            } else {
+                File.WriteAllText(Path.Combine(here, "unknown_tap"), coords);
+            }
+            return;
+        }
+        if (mode == "reward") {
+            if (coords == "540 1824") {
+                File.WriteAllText(modePath, "grid");
+                RemoveFile(Path.Combine(here, "market_pending"));
+            } else {
+                File.WriteAllText(Path.Combine(here, "unknown_tap"), coords);
+            }
+            return;
+        }
+    }
     static int Main(string[] args) {
         Console.OutputEncoding = System.Text.Encoding.UTF8;
         string here = AppDomain.CurrentDomain.BaseDirectory;
@@ -14,6 +106,7 @@ class PreviewTest {
         string popupPrechecked = Path.Combine(here, "popup_prechecked");
         string popupTicked = Path.Combine(here, "popup_ticked");
         string popupClosed = Path.Combine(here, "popup_closed");
+        string marketActive = Path.Combine(here, "market_active");
         switch (cmd) {
             case "devices -l":
                 Console.WriteLine("List of devices attached");
@@ -37,7 +130,9 @@ class PreviewTest {
                     System.Threading.Thread.Sleep(1200);
                 }
                 string screen;
-                if (File.Exists(update) && !File.Exists(tapped))
+                if (File.Exists(marketActive))
+                    screen = MarketScreen(here);
+                else if (File.Exists(update) && !File.Exists(tapped))
                     screen = Path.Combine(here, "waiting.png");
                 else if (File.Exists(titleTapped))
                 {
@@ -70,11 +165,36 @@ class PreviewTest {
                 const string tapPrefix = "-s 127.0.0.1:16384 shell input tap ";
                 if (cmd.StartsWith(tapPrefix)) {
                     string coords = cmd.Substring(tapPrefix.Length);
+                    if ((coords == "167 1485" || coords == "111 990") && !File.Exists(marketActive)) {
+                        ClearMarket(here);
+                        File.WriteAllText(Path.Combine(here, "market_mask0"), "0");
+                        File.WriteAllText(Path.Combine(here, "market_mask1"), "0");
+                        File.WriteAllText(marketActive, "");
+                        break;
+                    }
+                    if (File.Exists(marketActive)) {
+                        File.AppendAllText(Path.Combine(here, "market_taps"), coords + "\n");
+                        MarketTap(here, coords);
+                        break;
+                    }
                     if (coords == "540 1000") File.WriteAllText(tapped, coords);
                     else if (coords == "540 1765") File.WriteAllText(titleTapped, coords);
                     else if (coords == "449 1819") File.WriteAllText(popupTicked, coords);
                     else if (coords == "63 1811") File.WriteAllText(popupClosed, coords);
                     else File.WriteAllText(unknownTap, coords);
+                    break;
+                }
+                const string swipePrefix = "-s 127.0.0.1:16384 shell input swipe ";
+                if (cmd.StartsWith(swipePrefix)) {
+                    string rest = cmd.Substring(swipePrefix.Length);
+                    if (File.Exists(marketActive)) {
+                        File.AppendAllText(Path.Combine(here, "market_swipes_log"), rest + "\n");
+                        int sw = ReadInt(Path.Combine(here, "market_swipes")) + 1;
+                        File.WriteAllText(Path.Combine(here, "market_swipes"), sw.ToString());
+                        if (sw == 1) File.WriteAllText(Path.Combine(here, "market_page"), "1");
+                        break;
+                    }
+                    File.WriteAllText(unknownTap, "swipe " + rest);
                     break;
                 }
                 return 10;
