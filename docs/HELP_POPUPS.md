@@ -37,7 +37,7 @@
 
 ## 处理规则与接入方式
 
-- 统一在截图入口 `Adb::screencap` 中接入 `help::dismiss_loop`：`screenshot()` 与 `capture()` 每次截图后先判定画面，命中玩法说明弹窗就自动翻页/关闭并重新截图，直到画面干净再返回给调用方。登录、市集、出击、主线/支线、任务、打工、召唤、香肠伯等模块共用这一入口，无需各自接入。
+- 统一在截图入口 `Adb::screencap` 中接入 `help::dismiss_loop`：`screenshot()` 与 `capture()` 每次截图后先判定画面，命中玩法说明弹窗就自动翻页/关闭并重新截图，直到画面干净再返回给调用方。登录、市集、出击、主线/支线、任务及后续所有通过 `Adb` 截图的任务模块共用这一入口，无需各自接入。
 - 判定结果与动作：
 
 | 判定 | 画面依据 | 动作（1080×1920 基准） |
@@ -62,5 +62,5 @@
 
 ## 已验证与待验证
 
-- 已验证：`assets/help/` 两张模板来自当前离线版 1.7.3 真机 1080×1920 实拍；检测器在真机帧 `nav5`（NextPage）、`nav6`（LastPage）、`nav4`（无弹窗）、`status3`（末页）上核验正确；Rust 单元测试 8 项覆盖模板掩码、右/左/双箭头/空白、偏移与奶油色背景拒绝、720×1280 缩放与点击换算、`dismiss_loop` 翻页序列 `[(928,960), (928,960), (60,600)]`、无弹窗零点击、16 次上限报错，以及模拟 ADB 截图自动翻页关闭并返回干净帧。`cargo fmt --all -- --check`、`cargo clippy --offline --locked --all-targets -- -D warnings` 通过；`cargo test --offline --locked -- --test-threads=1` 通过（86 项单元测试 + 9 项集成测试）。注：并行运行全量测试时既有 `story::tests::story_target_scrolls_stage_list_to_reveal_target_and_opens_row` 偶发时序失败，已在未改动的基线工作树复现，与本改动无关；story 未在本分支修改。
+- 已验证：`assets/help/` 两张模板来自当前离线版 1.7.3 真机 1080×1920 实拍；检测器在真机帧 `nav5`（NextPage）、`nav6`（LastPage）、`nav4`（无弹窗）、`status3`（末页）上核验正确；Rust 单元测试 8 项覆盖模板掩码、右/左/双箭头/空白、偏移与奶油色背景拒绝、720×1280 缩放与点击换算、`dismiss_loop` 翻页序列 `[(928,960), (928,960), (60,600)]`、无弹窗零点击、16 次上限报错，以及模拟 ADB 截图自动翻页关闭并返回干净帧。`cargo fmt --all -- --check`、`cargo clippy --offline --locked --all-targets -- -D warnings` 通过；`cargo test --offline --locked -- --test-threads=1` 通过（93 项单元测试 + 9 项集成测试）。注：并行运行全量测试时既有 `story::tests::story_target_scrolls_stage_list_to_reveal_target_and_opens_row` 偶发时序失败，已在未改动的基线工作树复现，与本改动无关；story 未在本分支修改。
 - 待验证：尚未由 MaaXXL 在真机上运行任务触发玩法说明弹窗完成一次端到端自动翻页/关闭（目前为真机帧离线检测 + 模拟 ADB 截图链路覆盖）。其它模式（出击、任务、召唤、香肠伯、市集等）的玩法说明弹窗与「左右箭头同时存在」的中间页尚无实拍帧；它们共用同一 `UI_Help` 预制体与同一规则（有右箭头即点右箭头），仍需在各模式弹窗可触发时补一次真机复核。若某个帮助只有一页且两个箭头都隐藏，当前检测器不会命中（未遇到该形态）；版本更新或箭头外观变化时需重新采集模板并复核阈值。

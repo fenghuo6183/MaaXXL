@@ -14,7 +14,7 @@ MaaXXL 通过 ADB 连接本机 MuMu 模拟器，在 Windows 桌面上用三栏�
 | 任务 | 已接入 | 从大厅右侧「任务」入口或已在每日任务页进入；先识别并领取进度条节点 20 的绿色宝箱（20 体力），确认奖励弹层并关闭、确认宝箱变为已领，再点击一次底部「一键领取」并确认奖励弹层与剩余领取行清零，最后返回大厅；只领取这两类奖励，不逐行领取。已在合成帧与模拟 ADB 中验证；2027-01-01 真机实测已进入每日任务页并领取进度 20 宝箱、关闭奖励弹层，随后发现并修复「一键领取」灰色禁用态识别问题，完整真机端到端复核仍待进行 |
 | 公会 / 培欲 / 打工 / 召唤 | 待开发 | 任务列表置灰并显示计划说明，不向设备发送任何操作 |
 
-各模块的模板、阈值、已验证与未验证边界见 [开发与验收指南](docs/DEVELOPMENT.md) 与 [登录弹窗识别与素材说明](docs/LOGIN_POPUPS.md)。当前版本主要经模拟 ADB、合成画面与离线真机帧验证，真机端到端复核进度以文档为准。
+各模块的模板、阈值、已验证与未验证边界见 [开发与验收指南](docs/DEVELOPMENT.md)、[玩法说明弹窗识别与素材说明](docs/HELP_POPUPS.md) 与 [登录弹窗识别与素材说明](docs/LOGIN_POPUPS.md)。当前版本主要经模拟 ADB、合成画面与离线真机帧验证，真机端到端复核进度以文档为准。
 
 ## 界面
 
@@ -56,7 +56,8 @@ Copy-Item -LiteralPath "$env:CARGO_TARGET_DIR\release\maa-xxl.exe" -Destination 
 
 ## 识别与素材
 
-- 运行时模板位于 `assets/`（登录弹窗、出击、任务、市集等），随程序编译进 EXE。
+- 运行时模板位于 `assets/`（登录弹窗、出击、任务、市集、玩法说明等），随程序编译进 EXE。
+- 玩法说明弹窗（`UI_Help`）在截图入口统一自动处理：进入任意模式弹出「怎么玩」提示时，有右箭头就逐页点击右箭头翻页，最后一页（只剩左箭头）点击面板外空白关闭，再继续原任务；各模块无需单独接入。
 - 游戏贴图、素材索引、公开参考项目模板与错误文案整理在独立仓库 [MaaXXL-Assets](https://github.com/fenghuo6183/MaaXXL-Assets)。游戏美术版权归原权利方所有，仅供个人学习与自动化研究，请勿商用或二次分发；素材库不包含个人登录截图、账号凭据或游戏本体。
 - 本仓库只包含代码与模板素材，不包含原始游戏截图、账号信息、APK 或解包贴图。
 
@@ -64,6 +65,7 @@ Copy-Item -LiteralPath "$env:CARGO_TARGET_DIR\release\maa-xxl.exe" -Destination 
 
 - [开发与验收指南](docs/DEVELOPMENT.md) — 当前能力、验证边界、代码导航、复跑验收
 - [登录弹窗识别与素材说明](docs/LOGIN_POPUPS.md)
+- [玩法说明弹窗识别与素材说明](docs/HELP_POPUPS.md)
 - [逐步执行计划](docs/PLAN.md) · [原始设计草案](docs/ROADMAP.md)
 - [日常演练](docs/DAILY_REHEARSAL.md) · [日常样例](docs/DAILY_SAMPLES.md) · [模块化点击](docs/MODULAR_CLICK.md)
 - [XXL 素材库](https://github.com/fenghuo6183/MaaXXL-Assets)
