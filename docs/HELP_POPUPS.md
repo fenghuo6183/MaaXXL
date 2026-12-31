@@ -1,6 +1,6 @@
 # 玩法说明弹窗识别与素材说明（离线版 1.7.3）
 
-[返回使用说明](../README.md) · [开发与验收指南](DEVELOPMENT.md) · [登录弹窗识别与素材说明](LOGIN_POPUPS.md) · [XXL素材库](https://github.com/fenghuo6183/MaaXXL-Assets)
+[返回使用说明](../README.md) · [开发与验收指南](DEVELOPMENT.md) · [登录弹窗识别与素材说明](LOGIN_POPUPS.md) · [XXL素材库](https://github.com/fenghuo6183/XXL-Assets)
 
 记录日期：2027-01-01（真机实测 2026-12-31 23:47–23:48）。对应版本：XXL 离线版 `ver.1.7.3` / `IAR17308`，资源目录号 `BD202612292006`；实拍环境 MuMu 模拟器 Android 15，竖屏 1080×1920。
 
