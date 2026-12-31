@@ -626,17 +626,25 @@ def test(adb, appdata):
     log_has("已清空任务勾选。")
     click(ALL)
     assert send(CHECK_LOGIN, BM_GETCHECK) == 1
-    log_has("已全选可执行任务（登录、市集、出击）。")
+    log_has("已全选可执行任务（登录、市集、出击、召唤）。")
     assert send(CHECK_MARKET, BM_GETCHECK) == 1
     assert send(CHECK_SORTIE, BM_GETCHECK) == 1
+    assert send(CHECK_SUMMON, BM_GETCHECK) == 1
     passed("task rows: focus preview, login toggle, only-login check state, ALL/NONE")
+    click(CHECK_SUMMON)
+    assert read(PANEL_TITLE) == "任务设置 · 召唤"
+    assert "常驻召唤" in read(PANEL_DESC) and "每日 1 次免费单抽" in read(PANEL_DESC)
+    detail = read(DETAIL_BODY)
+    assert "常驻召唤" in detail and "Free" in detail and "1 次" in detail and "揭示" in detail
+    assert visible(LOGIN) and not enabled(LOGIN)
+    passed("summon task panel: description, free daily single-pull notes and disabled run before device selection")
 
     # Settings tab shares connection controls and keeps the log; focus persists.
     click(CHECK_GUILD)
     before_log = read(LOG)
     click(TAB_SETTINGS)
     assert visible(SETTINGS_TITLE) and visible(SETTINGS_HELP) and ctrl_text(SETTINGS_TITLE) == "连接设置"
-    assert "回到“日常”页，选中要运行的任务（登录、出击或市集）" in ctrl_text(SETTINGS_HELP)
+    assert "回到“日常”页，选中要运行的任务（登录、出击、召唤或市集）" in ctrl_text(SETTINGS_HELP)
     for i in TASKS + MARKET_OPTIONS + SORTIE_PANEL + [ALL, NONE, TASKS_TITLE, PANEL_TITLE, PANEL_DESC, DETAIL_BODY, DEV_LABEL, DEVICES,
                       ACCOUNT_LABEL, ACCOUNT, PASSWORD_LABEL, PASSWORD, SAVE]:
         assert not visible(i), (i, "should be hidden on settings tab")

@@ -11,6 +11,7 @@ use maa_xxl::ports::{self, Discovery};
 use maa_xxl::sortie::{
     self, SortieMode, SortieOutcome, SortieSettings, StoryDifficulty, StoryTarget,
 };
+use maa_xxl::summon::{self, SummonOutcome, SummonStatus};
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -191,6 +192,7 @@ const WARN_SOFT: u32 = rgb(254, 243, 226);
 
 const LOGIN_DESC: &str = "打开 XXL，等待开场动画结束；如出现版本更新确认，只点击确认更新，然后点击标题画面 TAP TO START 进入游戏大厅并停在大厅；若弹出「主页推荐」公告（底部有「今日不再显示」），未勾选时先点复选框，再点左下角返回按钮关闭弹窗；若填写并保存了账号密码，遇到平台会员登录表单或滑块验证时会自动用账号密码登录；未填写账号密码或出现已登入提示时直接报错并暂停。";
 const MARKET_DESC: &str = "进入每日市集，自动领取带 FREE 标识的免费商品，并按下方勾选尝试购买打折或金币出售的金、银酒铃；每次购买只买 1 件，默认不勾选任何付费项。购买前会在购买面板复核币种与按钮，无法确认结果时立即停止并提示人工核对。";
+const SUMMON_NOTE: &str = "卡池：只执行底部已选中的「常驻召唤」卡池，未选中即停止。\r\n免费次数：只有单抽按钮显示 Free（免费）时才点击 1 次；显示铃铛价格视为今日免费次数已用，本次不进行召唤。\r\n揭示与结果：免费单抽后若出现揭示画面，只点击一次继续；结果画面只关闭一次，不重复召唤。\r\n恢复与停止：若检测到上次中断留下的揭示或结果画面，会先关闭收尾并确认单抽恢复铃铛价格；局面无法确认或画面不符即报错停止，不会消耗付费铃铛。";
 const MARKET_NOTE: &str = "免费商品：带 FREE 标识且未售完的直接领取 1 件。\r\n付费铃铛：只购买下方已勾选的类别，每类至多 1 件；默认全部不勾选。\r\n打折铃铛使用钻石（彩色宝石）支付；金币铃铛使用金币支付。\r\n每次购买只买 1 件，不会点击数量加号；面板校验不符会取消并跳过。";
 const DONE_LABEL_TEXT: &str = "停在此画面：游戏大厅";
 
@@ -269,11 +271,11 @@ const TASKS: [Task; 8] = [
     },
     Task {
         name: "召唤",
-        desc: "按配置的召唤类型执行每日免费召唤，次数用尽即停。",
+        desc: "进入召唤界面，在常驻召唤卡池执行每日 1 次免费单抽，免费次数用尽即停。",
         plan: &[
-            "进入召唤界面并确认免费次数",
-            "按配置类型执行召唤",
-            "次数用尽后停止并返回",
+            "从游戏大厅进入召唤界面并确认已选中常驻召唤卡池",
+            "确认单抽按钮显示 Free（免费）后点击 1 次",
+            "关闭揭示与结果画面，确认单抽恢复铃铛价格后返回游戏大厅",
         ],
     },
     Task {
@@ -888,6 +890,7 @@ enum Request {
     Login(Device, Option<Credentials>),
     Market(Device, MarketOptions),
     Sortie(Device, SortieSettings),
+    Summon(Device),
 }
 enum Response {
     Devices(Discovery, bool),
@@ -895,6 +898,7 @@ enum Response {
     Login(Device, LoginOutcome),
     Market(Device, MarketOutcome),
     Sortie(Device, Result<SortieOutcome, String>),
+    Summon(Device, Result<SummonOutcome, String>),
 }
 type Outcome = Result<Response, String>;
 
@@ -922,6 +926,10 @@ impl Request {
                     Err(sortie::unsupported_reason(settings.mode))
                 };
                 Ok(Response::Sortie(device, outcome))
+            }
+            Self::Summon(device) => {
+                let outcome = summon::run(&adb, &device);
+                Ok(Response::Summon(device, outcome))
             }
         }
     }
@@ -1308,7 +1316,7 @@ impl App {
             (CHECK_PET, w!("BUTTON"), "培欲 · 待开发", button),
             (CHECK_SORTIE, w!("BUTTON"), "出击", button),
             (CHECK_WORK, w!("BUTTON"), "打工 · 待开发", button),
-            (CHECK_SUMMON, w!("BUTTON"), "召唤 · 待开发", button),
+            (CHECK_SUMMON, w!("BUTTON"), "召唤", button),
             (CHECK_QUEST, w!("BUTTON"), "任务 · 待开发", button),
             (CHECK_MARKET, w!("BUTTON"), "市集", button),
             (OPT_SILVER_20, w!("BUTTON"), "20%OFF 银酒铃", button),
@@ -1329,7 +1337,7 @@ impl App {
             (
                 SETTINGS_HELP,
                 w!("STATIC"),
-                "1. 在 MuMu 中开启本机 ADB 调试。\r\n2. 保持 ADB 路径为 MuMu 自带的 adb.exe。\r\n3. 端口默认留空，自动匹配正在运行的实例；多开时可手动填写后点击“连接端口”。\r\n4. 回到“日常”页，选中要运行的任务（登录、出击或市集）并确认其已勾选（市集付费项按需勾选）；出击需在任务设置中选择模式（主线可选普通/困难并填写目标章节与关卡），选择设备后点击右上角“运行任务”。\r\n5. 执行过程与结果会记录在右侧“运行日志”中，可随时清空。\r\n6. 在“日常”页的“登录”任务下可填写平台账号与密码并点击“保存”（使用 Windows DPAPI 加密保存在本机，仅当前用户可解密）；遇到平台会员登录表单或滑块验证时会自动用保存的账号密码登录（拖动滑块需模拟器已开启 root）；出现已登入提示时仍会暂停。\r\n7. 出击模式：主线普通难度刷取升级材料、困难难度刷取角色碎片与突破材料等（均可指定章节与关卡，留空自动选最上方已解锁的三星关卡）；支线刷取观光工坊果冻工坊 LV1（升级材料）；活动速通「出包-4」；挑战中的其他入口仍在开发。",
+                "1. 在 MuMu 中开启本机 ADB 调试。\r\n2. 保持 ADB 路径为 MuMu 自带的 adb.exe。\r\n3. 端口默认留空，自动匹配正在运行的实例；多开时可手动填写后点击“连接端口”。\r\n4. 回到“日常”页，选中要运行的任务（登录、出击、召唤或市集）并确认其已勾选（市集付费项按需勾选；召唤只执行每日 1 次免费单抽）；出击需在任务设置中选择模式（主线可选普通/困难并填写目标章节与关卡），选择设备后点击右上角“运行任务”。\r\n5. 执行过程与结果会记录在右侧“运行日志”中，可随时清空。\r\n6. 在“日常”页的“登录”任务下可填写平台账号与密码并点击“保存”（使用 Windows DPAPI 加密保存在本机，仅当前用户可解密）；遇到平台会员登录表单或滑块验证时会自动用保存的账号密码登录（拖动滑块需模拟器已开启 root）；出现已登入提示时仍会暂停。\r\n7. 出击模式：主线普通难度刷取升级材料、困难难度刷取角色碎片与突破材料等（均可指定章节与关卡，留空自动选最上方已解锁的三星关卡）；支线刷取观光工坊果冻工坊 LV1（升级材料）；活动速通「出包-4」；挑战中的其他入口仍在开发。",
                 SS_NOPREFIX,
             ),
             (DETAIL_BODY, w!("EDIT"), "", memo),
@@ -1530,6 +1538,8 @@ impl App {
         if index > 0 {
             if index == 7 {
                 self.set(DETAIL_BODY, MARKET_NOTE);
+            } else if index == 5 {
+                self.set(DETAIL_BODY, SUMMON_NOTE);
             } else if index == 3 {
                 self.refresh_sortie_detail();
             } else {
@@ -2493,7 +2503,8 @@ impl App {
         let hdc = ds.hDC;
         let rect = ds.rcItem;
         let enabled = (ds.itemState & ODS_DISABLED_RAW) == 0;
-        let supported = id == CHECK_LOGIN || id == CHECK_SORTIE || id == CHECK_MARKET;
+        let supported =
+            id == CHECK_LOGIN || id == CHECK_SORTIE || id == CHECK_MARKET || id == CHECK_SUMMON;
         let checked = supported && check_state(id);
         let focused = task_index(id) == Some(self.focus_task.get());
         let full = self.text(id);
@@ -2810,7 +2821,8 @@ impl App {
         let on_daily = self.tab.get() == 0;
         let runnable = (focus == 0 && check_state(CHECK_LOGIN))
             || (focus == 7 && check_state(CHECK_MARKET))
-            || (focus == 3 && check_state(CHECK_SORTIE) && sortie_mode.available());
+            || (focus == 3 && check_state(CHECK_SORTIE) && sortie_mode.available())
+            || (focus == 5 && check_state(CHECK_SUMMON));
         EnableWindow(
             self.control(LOGIN),
             (idle && ready && runnable && on_daily) as i32,
@@ -2927,7 +2939,11 @@ impl App {
                 self.enable_actions();
             }
             (id, 0) if id == CHECK_LOGIN || CHECK_TASKS.contains(&id) => {
-                if id == CHECK_LOGIN || id == CHECK_SORTIE || id == CHECK_MARKET {
+                if id == CHECK_LOGIN
+                    || id == CHECK_SORTIE
+                    || id == CHECK_MARKET
+                    || id == CHECK_SUMMON
+                {
                     let checked = !check_state(id);
                     set_check_state(id, checked);
                     InvalidateRect(self.control(id), ptr::null(), 1);
@@ -2943,26 +2959,32 @@ impl App {
                         } else {
                             "已取消勾选“出击”；运行任务已禁用。"
                         });
-                    } else {
+                    } else if id == CHECK_MARKET {
                         self.append_log(if checked {
                             "已勾选“市集”。"
                         } else {
                             "已取消勾选“市集”；运行任务已禁用。"
+                        });
+                    } else {
+                        self.append_log(if checked {
+                            "已勾选“召唤”。"
+                        } else {
+                            "已取消勾选“召唤”；运行任务已禁用。"
                         });
                     }
                 }
                 self.set_focus_task(task_index(id).unwrap_or(0));
             }
             (ALL, 0) => {
-                for id in [CHECK_LOGIN, CHECK_SORTIE, CHECK_MARKET] {
+                for id in [CHECK_LOGIN, CHECK_SORTIE, CHECK_MARKET, CHECK_SUMMON] {
                     set_check_state(id, true);
                     InvalidateRect(self.control(id), ptr::null(), 1);
                 }
-                self.append_log("已全选可执行任务（登录、市集、出击）。");
+                self.append_log("已全选可执行任务（登录、市集、出击、召唤）。");
                 self.enable_actions();
             }
             (NONE, 0) => {
-                for id in [CHECK_LOGIN, CHECK_SORTIE, CHECK_MARKET] {
+                for id in [CHECK_LOGIN, CHECK_SORTIE, CHECK_MARKET, CHECK_SUMMON] {
                     set_check_state(id, false);
                     InvalidateRect(self.control(id), ptr::null(), 1);
                 }
@@ -3087,6 +3109,7 @@ impl App {
                                 };
                                 self.start(Request::Login(d, credentials));
                             }
+                            5 => self.start(Request::Summon(d)),
                             7 => self.start(Request::Market(d, market_options_from_state())),
                             3 => {
                                 let mode = self.sortie_mode.get();
@@ -3138,6 +3161,7 @@ impl App {
             Request::Login(..) => 1u8,
             Request::Market(..) => 2u8,
             Request::Sortie(..) => 3u8,
+            Request::Summon(..) => 4u8,
             _ => 0u8,
         };
         let start_msg = match &request {
@@ -3201,6 +3225,10 @@ impl App {
                     label, d.serial
                 )
             }
+            Request::Summon(d) => format!(
+                "运行任务“召唤”：{}（常驻召唤每日免费单抽，最多 1 次）",
+                d.serial
+            ),
         };
         if matches!(request, Request::Refresh) {
             self.set(PORT, "");
@@ -3342,6 +3370,29 @@ impl App {
                         Err(error) => self.append_log(&format!("失败：{error}")),
                     }
                 }
+                Ok(Response::Summon(d, outcome)) if self.selected().as_ref() == Some(&d) => {
+                    match outcome {
+                        Ok(outcome) => {
+                            let summary = match outcome.status {
+                                SummonStatus::Summoned => "已完成常驻召唤每日免费单抽 1 次",
+                                SummonStatus::AlreadyUsed => "今日免费次数已用，未进行召唤",
+                                SummonStatus::Resumed => "已收尾上次中断的召唤画面，未消耗新的次数",
+                            };
+                            self.append_log(&format!("召唤流程完成：{summary}。"));
+                            for note in &outcome.notes {
+                                self.append_log(&format!("· {note}"));
+                            }
+                            self.append_log(&format!(
+                                "用时 {:.1} 秒，免费单抽点击 {} 次，揭示点击 {} 次，结果关闭 {} 次。",
+                                outcome.elapsed_ms as f64 / 1000.0,
+                                outcome.free_taps,
+                                outcome.reveal_taps,
+                                outcome.close_taps
+                            ));
+                        }
+                        Err(error) => self.append_log(&format!("失败：{error}")),
+                    }
+                }
                 _ => self.append_log("选择已变化，上一条结果已丢弃。"),
             }
         }
@@ -3361,6 +3412,8 @@ impl App {
                 self.append_log(&format!("正在进行市集领取与购买…（已用时 {secs} 秒）"));
             } else if self.task_kind.get() == 3 {
                 self.append_log(&format!("正在进行出击流程…（已用时 {secs} 秒）"));
+            } else if self.task_kind.get() == 4 {
+                self.append_log(&format!("正在进行召唤流程…（已用时 {secs} 秒）"));
             } else {
                 self.append_log(&format!(
                     "仍在等待 XXL 标题画面或游戏大厅…（已等待 {secs} 秒，最长 120 秒）"
