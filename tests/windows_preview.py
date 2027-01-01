@@ -28,6 +28,8 @@ U.SetProcessDpiAwarenessContext.restype = W.BOOL
 assert U.SetProcessDpiAwarenessContext(C.c_void_p(-4))
 U.GetDlgItem.argtypes = [W.HWND, C.c_int]
 U.GetDlgItem.restype = W.HWND
+U.GetNextDlgTabItem.argtypes = [W.HWND, W.HWND, W.BOOL]
+U.GetNextDlgTabItem.restype = W.HWND
 U.SendMessageW.argtypes = [W.HWND, W.UINT, W.WPARAM, W.LPARAM]
 U.SendMessageW.restype = W.LPARAM
 U.PostMessageW.argtypes = [W.HWND, W.UINT, W.WPARAM, W.LPARAM]
@@ -78,6 +80,9 @@ callback = C.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
 TASKS = [CHECK_LOGIN, CHECK_GUILD, CHECK_PET, CHECK_SORTIE, CHECK_WORK,
          CHECK_SUMMON, CHECK_QUEST, CHECK_MARKET, CHECK_SAUSAGE]
 TASK_NAMES = ["登录", "公会", "培欲", "出击", "打工", "召唤", "任务", "市集", "香肠伯"]
+SETTING_TASKS = list(range(180, 189))
+ORDER_UP, ORDER_DOWN, QUEUE_PREVIEW = 189, 190, 191
+DEFAULT_TASK_ORDER = [0, 1, 6, 4, 8, 5, 7, 3, 2]
 MARKET_OPTIONS = [OPT_SILVER_20, OPT_SILVER_50, OPT_GOLD_20, OPT_GOLD_50,
                   OPT_COIN_SILVER, OPT_COIN_GOLD]
 SORTIE_MODES = [SORTIE_MODE_STORY, SORTIE_MODE_SIDE, SORTIE_MODE_ACTIVITY,
@@ -89,7 +94,7 @@ SORTIE_PANEL = SORTIE_MODES + [SORTIE_ACTION] + SORTIE_DIFFS + SORTIE_TARGETS
 MARKET_LABELS = ["20%OFF 银酒铃", "50%OFF 银酒铃", "20%OFF 金酒铃",
                  "50%OFF 金酒铃", "金币 银酒铃", "金币 金酒铃"]
 OWNER_BUTTONS = [TAB_DAILY, TAB_SETTINGS, CONNECT, REFRESH, DIAGNOSE, CLEAR,
-                 BROWSE, LOGIN, ALL, NONE] + TASKS + MARKET_OPTIONS + SORTIE_MODES + [SORTIE_ACTION] + SORTIE_DIFFS
+                 BROWSE, LOGIN, ALL, NONE, ORDER_UP, ORDER_DOWN] + TASKS + SETTING_TASKS + MARKET_OPTIONS + SORTIE_MODES + [SORTIE_ACTION] + SORTIE_DIFFS
 REMOVED = [105, 107, 110, 113, 122, 123, 124, 125, 126, 144, 149]
 LB_GETCURSEL, LB_GETTEXT, LB_GETTEXTLEN, LB_GETCOUNT = range(0x188, 0x18c)
 BM_GETCHECK, BM_CLICK = 0xF0, 0xF5
@@ -218,7 +223,7 @@ def all_child_ids():
 
 def check_visible_layout(label):
     cw, ch = client_size()
-    ids = [i for i in range(100, 180) if U.GetDlgItem(window, i) and visible(i)]
+    ids = [i for i in range(100, QUEUE_PREVIEW + 1) if U.GetDlgItem(window, i) and visible(i)]
     rects = {i: client_rect(i) for i in ids}
     for i, (x1, y1, x2, y2) in rects.items():
         assert x1 >= 0 and y1 >= 0 and x2 <= cw + 1 and y2 <= ch + 1, (label, i, rects[i], cw, ch)
@@ -733,8 +738,11 @@ def test(adb, appdata):
         assert st & 0xF == 0xB, (i, hex(st))  # BS_OWNERDRAW
         assert st & 0x10000, (i, "WS_TABSTOP")
     for i in TASKS:
-        assert visible(i) and enabled(i)
+        assert visible(i) and enabled(i) == (i != CHECK_PET)
         assert ctrl_text(i).startswith(TASK_NAMES[TASKS.index(i)]), (i, ctrl_text(i))
+    for i in SETTING_TASKS:
+        assert visible(i) and enabled(i) and ctrl_text(i) == TASK_NAMES[SETTING_TASKS.index(i)] + "设置", (i, ctrl_text(i))
+    assert visible(ORDER_UP) and visible(ORDER_DOWN) and not enabled(ORDER_UP) and enabled(ORDER_DOWN)
     assert class_name(LOG) == "Edit" and class_name(DETAIL_BODY) == "Edit"
     log_style = style(LOG)
     assert log_style & 0x800 and log_style & 0x4 and log_style & 0x10000 and log_style & 0x00200000
@@ -750,13 +758,13 @@ def test(adb, appdata):
     rects, cw, ch = check_visible_layout("daily-login")
     for a, b in [(CHECK_LOGIN, PANEL_TITLE)]:
         assert rects[a][2] <= rects[b][0], (rects[a], rects[b])
-    assert rects[TASKS_TITLE][1] < rects[CHECK_LOGIN][1] and rects[TASKS_TITLE][2] <= rects[CHECK_LOGIN][2]
+    assert rects[TASKS_TITLE][1] < rects[CHECK_LOGIN][1] and rects[TASKS_TITLE][2] <= rects[ORDER_UP][0]
     assert max(rects[i][2] for i in [CHECK_LOGIN, ALL, NONE]) < min(rects[i][0] for i in [PANEL_TITLE, PANEL_DESC, PATH_LABEL, PORT_LABEL, DONE_LABEL])
     assert max(rects[i][2] for i in [PANEL_TITLE, PANEL_DESC, DEVICES, PATH_LABEL, PATH, BROWSE, PORT_LABEL, PORT, CONNECT, REFRESH, DIAGNOSE, DONE_LABEL]) < rects[LOG][0]
     assert rects[PORT][3] <= rects[CONNECT][1], "port row sits above connection buttons"
     scale = dpi_scale()
     assert rects[LOG][0] > rects[TAB_SETTINGS][0] and rects[LOG][3] > ch - round(110 * scale)
-    ys = [rects[i][1] for i in TASKS]
+    ys = [rects[TASKS[i]][1] for i in DEFAULT_TASK_ORDER]
     gaps = [b - a for a, b in zip(ys, ys[1:])]
     assert ys == sorted(ys) and len(set(ys)) == len(TASKS) and max(gaps) - min(gaps) <= 1, (ys, gaps, cw, ch)
     assert rects[HEADER][3] <= rects[TAB_DAILY][1], "tabs sit on their own row below the title"
@@ -774,6 +782,12 @@ def test(adb, appdata):
     for i in TASKS[1:]:
         assert send(i, BM_GETCHECK) == 0, i
     click(CHECK_GUILD)
+    assert read(PANEL_TITLE) == "任务设置 · 登录", "checkbox selection must not switch settings"
+    click(SETTING_TASKS[2])
+    assert "待开发" in read(DETAIL_BODY) and not enabled(CHECK_PET)
+    assert read(QUEUE_PREVIEW) == "本轮 2 项 · 登录 → 公会"
+    assert not enabled(ORDER_DOWN) and enabled(ORDER_UP)
+    click(SETTING_TASKS[1])
     assert read(PANEL_TITLE) == "任务设置 · 公会"
     log_has("已勾选“公会”。")
     desc = read(PANEL_DESC)
@@ -792,12 +806,14 @@ def test(adb, appdata):
     assert send(CHECK_GUILD, BM_GETCHECK) == 0 and send(CHECK_LOGIN, BM_GETCHECK) == 1
     log_has("已取消勾选“公会”；其他已勾选任务仍会继续执行。")
     click(CHECK_LOGIN)
-    assert read(PANEL_TITLE) == "任务设置 · 登录"
-    assert send(CHECK_LOGIN, BM_GETCHECK) == 0, "clicking focused login toggles it off"
+    assert read(PANEL_TITLE) == "任务设置 · 公会"
+    assert send(CHECK_LOGIN, BM_GETCHECK) == 0
     log_has("已取消勾选“登录”；运行任务已禁用。")
     assert visible(LOGIN) and not enabled(LOGIN)
     click(CHECK_LOGIN)
     assert send(CHECK_LOGIN, BM_GETCHECK) == 1
+    click(SETTING_TASKS[0])
+    assert read(PANEL_TITLE) == "任务设置 · 登录"
     log_has("已勾选“登录”。")
     click(NONE)
     assert send(CHECK_LOGIN, BM_GETCHECK) == 0
@@ -814,7 +830,7 @@ def test(adb, appdata):
     assert send(CHECK_WORK, BM_GETCHECK) == 1
     assert send(CHECK_SAUSAGE, BM_GETCHECK) == 1
     passed("task rows: focus preview, login toggle, only-login check state, ALL/NONE")
-    click(CHECK_SUMMON)
+    click(SETTING_TASKS[5])
     assert read(PANEL_TITLE) == "任务设置 · 召唤"
     assert "常驻召唤" in read(PANEL_DESC) and "每日 1 次免费单抽" in read(PANEL_DESC)
     detail = read(DETAIL_BODY)
@@ -824,14 +840,15 @@ def test(adb, appdata):
 
     # Settings tab shares connection controls and keeps the log; focus persists.
     click(CHECK_GUILD)
+    click(SETTING_TASKS[1])
     before_log = read(LOG)
     click(TAB_SETTINGS)
     assert visible(SETTINGS_TITLE) and visible(SETTINGS_HELP) and ctrl_text(SETTINGS_TITLE) == "连接设置"
     settings_help = ctrl_text(SETTINGS_HELP)
-    assert "在“日常”页勾选任务（可多选）后点击“运行任务”" in settings_help
-    assert "顺序为 登录 → 公会 → 任务 → 打工 → 香肠伯 → 召唤 → 市集 → 出击" in settings_help
+    assert "用每行左侧复选框选择本轮任务，点任务名或“设置”查看参数" in settings_help
+    assert "顺序会保存到本机" in settings_help
     assert "公会只确认每日免费签到收据并领取一次达标档位奖励，不许愿、不捐献、不参与公会战。" in settings_help
-    for i in TASKS + MARKET_OPTIONS + SORTIE_PANEL + [ALL, NONE, TASKS_TITLE, PANEL_TITLE, PANEL_DESC, DETAIL_BODY, DEV_LABEL, DEVICES]:
+    for i in TASKS + SETTING_TASKS + [ORDER_UP, ORDER_DOWN, QUEUE_PREVIEW] + MARKET_OPTIONS + SORTIE_PANEL + [ALL, NONE, TASKS_TITLE, PANEL_TITLE, PANEL_DESC, DETAIL_BODY, DEV_LABEL, DEVICES]:
         assert not visible(i), (i, "should be hidden on settings tab")
     assert visible(LOGIN) and not enabled(LOGIN), "run task stays visible but disabled on settings"
     for i in [PATH_LABEL, PATH, BROWSE, PORT_LABEL, PORT, CONNECT, REFRESH, DIAGNOSE]:
@@ -843,7 +860,22 @@ def test(adb, appdata):
     screenshot("ui-settings.png")
     click(TAB_DAILY)
     assert read(PANEL_TITLE) == "任务设置 · 公会" and visible(DETAIL_BODY) and visible(LOGIN) and not enabled(LOGIN)
+    before = check_visible_layout("daily-order-before")[0]
+    initial_checks = [send(i, BM_GETCHECK) for i in TASKS]
+    click(ORDER_UP)
+    order_file = appdata / "MaaXXL" / "task-order.txt"
+    wait(lambda: order_file.exists() and order_file.read_text() == "1,0,6,4,8,5,7,3,2", "saved task order")
+    after = check_visible_layout("daily-order-up")[0]
+    assert after[CHECK_GUILD][1] < after[CHECK_LOGIN][1], (before, after)
+    assert not enabled(ORDER_UP) and enabled(ORDER_DOWN)
+    assert initial_checks == [send(i, BM_GETCHECK) for i in TASKS]
+    assert read(PANEL_TITLE) == "任务设置 · 公会"
+    click(ORDER_DOWN)
+    wait(lambda: order_file.read_text() == "0,1,6,4,8,5,7,3,2", "restored task order")
+    restored = check_visible_layout("daily-order-restored")[0]
+    assert restored[CHECK_LOGIN][1] < restored[CHECK_GUILD][1]
     click(CHECK_LOGIN)
+    click(SETTING_TASKS[0])
     assert read(PANEL_TITLE) == "任务设置 · 登录" and visible(LOGIN)
     if send(CHECK_LOGIN, BM_GETCHECK) == 0:
         click(CHECK_LOGIN)
@@ -901,7 +933,7 @@ def test(adb, appdata):
     log_has("已清空任务勾选。")
     click(CHECK_LOGIN)
     log_has("已勾选“登录”。")
-    assert send(CHECK_LOGIN, BM_GETCHECK) == 1
+    assert send(CHECK_LOGIN, BM_GETCHECK) == 1 and enabled(LOGIN)
     for i in [CHECK_SORTIE, CHECK_SUMMON, CHECK_QUEST, CHECK_MARKET]:
         assert send(i, BM_GETCHECK) == 0, i
     clear = adb.parent
@@ -912,7 +944,12 @@ def test(adb, appdata):
     click(LOGIN)
     wait(lambda: not enabled(REFRESH), "login running", 4)
     assert not enabled(ALL) and not enabled(NONE) and not enabled(CONNECT) and not enabled(LOGIN)
-    assert enabled(CHECK_GUILD) and enabled(CLEAR), "tasks and clear remain responsive while waiting"
+    assert enabled(CLEAR) and all(enabled(i) for i in SETTING_TASKS)
+    assert not any(enabled(i) for i in TASKS + MARKET_OPTIONS + [ORDER_UP, ORDER_DOWN])
+    click(SETTING_TASKS[7])
+    assert visible(MARKET_OPTIONS[0]) and not enabled(MARKET_OPTIONS[0])
+    assert send(CHECK_LOGIN, BM_GETCHECK) == 1 and read(QUEUE_PREVIEW) == "本轮 1 项 · 登录"
+    click(SETTING_TASKS[0])
     log_has("登录流程完成：已进入 XXL 游戏大厅（1080×1920）。", 15)
     log_has("本次启动：XXL 正式版（com.nightfun.xxlwoofia）。")
     log_has("更新确认点击 0 次，点击 TAP TO START 1 次，弹窗点击 0 次，弹窗返回 0 次。")
@@ -990,6 +1027,7 @@ def test(adb, appdata):
     click(CLEAR)
     wait(lambda: read(LOG) == "", "log cleared for market options")
     click(CHECK_MARKET)
+    click(SETTING_TASKS[7])
     assert read(PANEL_TITLE) == "任务设置 · 市集"
     assert send(CHECK_MARKET, BM_GETCHECK) == 1
     log_has("已勾选“市集”。")
@@ -1115,6 +1153,7 @@ def test(adb, appdata):
     wait(lambda: read(LOG) == "", "log cleared for work panel")
     assert send(CHECK_WORK, BM_GETCHECK) == 0
     click(CHECK_WORK)
+    click(SETTING_TASKS[4])
     assert read(PANEL_TITLE) == "任务设置 · 打工"
     assert send(CHECK_WORK, BM_GETCHECK) == 1
     log_has("已勾选“打工”。")
@@ -1170,6 +1209,7 @@ def test(adb, appdata):
     (clear / "guild_active").touch()
     (clear / "guild_stage").write_text("lobby")
     click(CHECK_GUILD)
+    click(SETTING_TASKS[1])
     assert send(CHECK_GUILD, BM_GETCHECK) == 1
     log_has("已勾选“公会”。")
     assert enabled(LOGIN)
@@ -1196,6 +1236,7 @@ def test(adb, appdata):
     click(NONE)
     log_has("已清空任务勾选。")
     click(CHECK_SORTIE)
+    click(SETTING_TASKS[3])
     assert read(PANEL_TITLE) == "任务设置 · 出击"
     assert send(CHECK_SORTIE, BM_GETCHECK) == 1
     log_has("已勾选“出击”。")
@@ -1232,8 +1273,21 @@ def test(adb, appdata):
     edit(SORTIE_CHAPTER, "2")
     edit(SORTIE_STAGE, "4")
     wait(lambda: "目标关卡：2-4" in read(DETAIL_BODY), "target detail updates")
+    click(ORDER_UP)
+    click(SETTING_TASKS[7])
+    click(SETTING_TASKS[3])
+    assert (read(SORTIE_CHAPTER), read(SORTIE_STAGE)) == ("2", "4")
+    assert read(QUEUE_PREVIEW) == "本轮 1 项 · 出击"
+    click(ORDER_DOWN)
     edit(SORTIE_STAGE, "")
     wait(lambda: "输入未完成或无效" in read(DETAIL_BODY), "incomplete target flagged")
+    click(CHECK_LOGIN)
+    click(CLEAR)
+    click(LOGIN)
+    log_has("失败：指定关卡需要同时填写章节和关卡编号")
+    assert "运行任务“" not in read(LOG) and enabled(REFRESH)
+    click(CHECK_LOGIN)
+    click(CLEAR)
     click(SORTIE_ACTION)
     log_has("失败：指定关卡需要同时填写章节和关卡编号（例如章节 2、关卡 4）；两者都留空则自动选择已解锁关卡。")
     edit(SORTIE_CHAPTER, "100")
@@ -1270,6 +1324,7 @@ def test(adb, appdata):
     click(CLEAR)
     wait(lambda: read(LOG) == "", "log cleared for quest panel")
     click(CHECK_QUEST)
+    click(SETTING_TASKS[6])
     assert read(PANEL_TITLE) == "任务设置 · 任务"
     assert send(CHECK_QUEST, BM_GETCHECK) == 1
     log_has("已勾选“任务”。")
@@ -1292,9 +1347,11 @@ def test(adb, appdata):
         (clear / name).unlink(missing_ok=True)
     (clear / "title_tapped").touch()
     (clear / "quest_active").touch()
+    quest_start = time.monotonic()
     click(LOGIN)
     log_has("运行任务“任务”：127.0.0.1:16384（先领取进度 20 体力宝箱，再点击一次“一键领取”；最长等待 150 秒）")
     log_has("任务流程完成：已领取进度 20 体力宝箱（20 体力）；一键领取已点击并识别到奖励弹层。", 30)
+    print(f"Quest completed in {time.monotonic() - quest_start:.1f}s", flush=True)
     for note in ["· 已从大厅进入每日任务页面。",
                  "· 已领取进度 20 体力宝箱（20 体力），并关闭奖励弹层。",
                  "· 已点击一次“一键领取”，识别到奖励弹层并关闭。",
@@ -1316,6 +1373,7 @@ def test(adb, appdata):
     click(CLEAR)
     wait(lambda: read(LOG) == "", "log cleared for sausage panel")
     click(CHECK_SAUSAGE)
+    click(SETTING_TASKS[8])
     assert send(CHECK_SAUSAGE, BM_GETCHECK) == 1
     log_has("已勾选“香肠伯”。")
     assert enabled(LOGIN)
@@ -1378,7 +1436,7 @@ def test(adb, appdata):
         (clear / name).unlink(missing_ok=True)
     passed("sausage run: free roll once, verify receipt and result, return to lobby via home and back")
 
-    # 多任务队列：按 登录 → 公会 → 任务 → 打工 → 香肠伯 → 召唤 → 市集 → 出击 的顺序执行勾选任务。
+    # 默认顺序不随勾选先后和正在查看的设置变化。
     click(NONE)
     log_has("已清空任务勾选。")
     for name in ["unknown_tap", "market_active", "market_mode", "market_page", "market_mask0", "market_mask1",
@@ -1400,7 +1458,8 @@ def test(adb, appdata):
     assert send(CHECK_QUEST, BM_GETCHECK) == 1
     click(CHECK_GUILD)
     assert send(CHECK_GUILD, BM_GETCHECK) == 1
-    assert read(PANEL_TITLE) == "任务设置 · 公会"
+    assert read(PANEL_TITLE) == "任务设置 · 香肠伯"
+    assert read(QUEUE_PREVIEW) == "本轮 3 项 · 公会 → 任务 → 市集"
     click(CLEAR)
     wait(lambda: read(LOG) == "", "log cleared for queue order run")
     click(LOGIN)
@@ -1421,7 +1480,7 @@ def test(adb, appdata):
     screenshot("ui-queue-order.png")
     passed("multi-task queue runs checked guild, quest, market in order regardless of focus")
 
-    # 队列失败即停：登录失败后不再执行后续市集。
+    # 登录失败时，按自定义顺序列出所有未执行项。
     click(NONE)
     log_has("已清空任务勾选。")
     for name in ["unknown_tap", "market_active", "market_mode", "market_page", "market_mask0", "market_mask1",
@@ -1431,26 +1490,34 @@ def test(adb, appdata):
         (clear / name).unlink(missing_ok=True)
     (clear / "title_tapped").touch()
     (clear / "loginform").touch()
+    click(SETTING_TASKS[7])
+    for _ in range(5):
+        click(ORDER_UP)
+    click(CHECK_GUILD)
     click(CHECK_MARKET)
     assert send(CHECK_MARKET, BM_GETCHECK) == 1
     click(CHECK_LOGIN)
     assert send(CHECK_LOGIN, BM_GETCHECK) == 1
-    assert read(PANEL_TITLE) == "任务设置 · 登录"
+    assert read(PANEL_TITLE) == "任务设置 · 市集"
+    assert read(QUEUE_PREVIEW) == "本轮 3 项 · 登录 → 市集 → 公会"
     click(CLEAR)
     wait(lambda: read(LOG) == "", "log cleared for queue failure run")
     click(LOGIN)
-    log_has("任务队列开始：共 2 项，依次执行 登录 → 市集；任一任务失败将停止后续任务。")
+    log_has("任务队列开始：共 3 项，依次执行 登录 → 市集 → 公会；任一任务失败将停止后续任务。")
     log_has("失败：检测到「平台会员登录」表单：登录流程已报错并暂停，不会自动登录或通过验证。请先在模拟器中手动登录后重试。", 15)
-    log_has("任务队列已停止，未执行：市集。", 5)
+    log_has("任务队列已停止，未执行：市集、公会。", 5)
     wait(lambda: enabled(LOGIN) and enabled(REFRESH), "queue failure idle", 10)
     failure_log = read(LOG)
     assert "运行任务“市集”" not in failure_log and "市集流程完成" not in failure_log
+    assert "运行任务“公会”" not in failure_log
+    screenshot("ui-order-stopped.png")
     for name in ["market_active", "market_taps", "market_swipes_log", "unknown_tap"]:
         assert not (clear / name).exists(), name
     (clear / "loginform").unlink()
     passed("multi-task queue stops immediately after a failure and skips remaining checked tasks")
 
     # Restore the initial login focus before the remaining shared panel checks.
+    click(SETTING_TASKS[0])
     for i in MARKET_OPTIONS:
         if send(i, BM_GETCHECK) == 1:
             click(i)
@@ -1541,8 +1608,119 @@ def test(adb, appdata):
     log_has("已刷新，发现 4 台本机设备。")
     passed("refresh recovery after empty result")
 
+def check_order(expected):
+    rects, _, _ = check_visible_layout("task-order")
+    actual = sorted(range(len(TASKS)), key=lambda i: rects[TASKS[i]][1])
+    assert actual == expected, actual
+    previous = handle(ORDER_DOWN)
+    for i in actual:
+        for control in [TASKS[i], SETTING_TASKS[i]]:
+            if enabled(control):
+                assert U.GetNextDlgTabItem(window, previous, False) == handle(control), control
+                previous = handle(control)
+        check, setting = rects[TASKS[i]], rects[SETTING_TASKS[i]]
+        assert check[1::2] == setting[1::2] and check[2] <= setting[0], (check, setting)
+
+
+def change_order(adb, appdata):
+    check_order(DEFAULT_TASK_ORDER)
+    click(CHECK_MARKET)
+    click(SETTING_TASKS[7])
+    click(OPT_SILVER_20)
+    assert read(QUEUE_PREVIEW) == "本轮 2 项 · 登录 → 市集"
+    for _ in range(6):
+        click(ORDER_UP)
+    check_order([7, 0, 1, 6, 4, 8, 5, 3, 2])
+    assert not enabled(ORDER_UP)
+    assert read(QUEUE_PREVIEW) == "本轮 2 项 · 市集 → 登录"
+    click(SETTING_TASKS[4])
+    click(SETTING_TASKS[7])
+    assert send(OPT_SILVER_20, BM_GETCHECK) and send(CHECK_MARKET, BM_GETCHECK)
+    screenshot("ui-order-saved.png")
+    passed("moving the focused task preserves selections and resource options")
+
+
+def run_saved_order(adb, appdata):
+    check_order([7, 0, 1, 6, 4, 8, 5, 3, 2])
+    assert read(QUEUE_PREVIEW) == "本轮 1 项 · 登录"
+    assert not any(send(i, BM_GETCHECK) for i in MARKET_OPTIONS)
+    click(REFRESH)
+    wait(lambda: enabled(REFRESH) and send(DEVICES, LB_GETCOUNT) == 4, "restart refresh")
+    select_device(1)
+    click(NONE)
+    click(CHECK_WORK)
+    click(CHECK_MARKET)
+    click(SETTING_TASKS[6])
+    assert not send(CHECK_QUEST, BM_GETCHECK)
+    assert read(QUEUE_PREVIEW) == "本轮 2 项 · 市集 → 打工"
+    assert not any(send(i, BM_GETCHECK) for i in MARKET_OPTIONS)
+    screenshot("ui-order-restarted.png")
+    clear = adb.parent
+    (clear / "title_tapped").touch()
+    click(CLEAR)
+    click(LOGIN)
+    log_has("任务队列开始：共 2 项，依次执行 市集 → 打工")
+    assert not any(enabled(i) for i in TASKS + [ORDER_UP, ORDER_DOWN, LOGIN])
+    log_has("市集流程完成：领取免费商品 1 件，购买付费铃铛 0 件", 40)
+    log_has("打工流程完成：执行一键领取 1 次，执行一键打工 1 次。", 40)
+    wait(lambda: enabled(REFRESH) and enabled(LOGIN), "reordered queue idle")
+    log = read(LOG)
+    assert log.index("运行任务“市集”") < log.index("市集流程完成") < log.index("运行任务“打工”") < log.index("打工流程完成")
+    assert log.count("运行任务“") == 2 and "任务队列已停止" not in log
+    assert (clear / "market_taps").read_text().splitlines() == ["126 782", "689 1214", "540 1824", "56 1818"]
+    assert (clear / "work_taps").read_text().splitlines() == ["989 747", "678 1817", "540 1650", "399 1817", "689 1553", "44 1820"]
+    assert not (clear / "unknown_tap").exists()
+    screenshot("ui-order-completed.png")
+    passed("clean restart: preview, actual market then work dispatch and completion, free only")
+
+
+def check_save_error(adb, appdata):
+    check_order(DEFAULT_TASK_ORDER)
+    log_has("任务顺序配置无效")
+    path = appdata / "MaaXXL" / "task-order.txt"
+    path.unlink()
+    path.mkdir()
+    click(CLEAR)
+    click(ORDER_DOWN)
+    log_has("任务顺序保存失败")
+    assert "已保存" not in read(LOG)
+    check_order(DEFAULT_TASK_ORDER)
+    assert not enabled(ORDER_UP) and send(CHECK_LOGIN, BM_GETCHECK)
+    path.rmdir()
+    click(ORDER_DOWN)
+    check_order([1, 0, 6, 4, 8, 5, 7, 3, 2])
+    assert path.read_text() == "1,0,6,4,8,5,7,3,2"
+    passed("corrupt config fallback, failed save keeps original order, recovery")
+
+
+def run_window(adb, appdata, scenario):
+    global proc, window
+    env = {**os.environ, "ANDROID_SDK_ROOT": str(adb.parents[1]), "LOCALAPPDATA": str(appdata)}
+    proc = subprocess.Popen([str(EXE)], env=env)
+    window = None
+    try:
+        window = wait(find, "main window")
+        log_has("已载入 ADB：")
+        assert Path(read(PATH)) == adb
+        wait(lambda: enabled(REFRESH), "startup idle")
+        scenario(adb, appdata)
+    except Exception:
+        if window and proc.poll() is None:
+            print("STATE LOG:\n" + read(LOG)[-1500:], flush=True)
+        raise
+    finally:
+        if window:
+            U.PostMessageW(window, 0x10, 0, 0)
+        try:
+            proc.wait(timeout=8)
+        except subprocess.TimeoutExpired:
+            proc.terminate()
+            proc.wait(timeout=3)
+            raise
+    assert proc.returncode == 0, proc.returncode
+
+
 def main():
-    global proc, window, path_file
     SUITE.unlink(missing_ok=True)
     require_x64(EXE)
     exe_hash = hashlib.sha256(EXE.read_bytes()).hexdigest()
@@ -1568,28 +1746,13 @@ def main():
         passed("Windows x64 app and compiled ADB fixture")
         appdata = sdk / "appdata"
         appdata.mkdir()
-        fixture_env = {**os.environ, "ANDROID_SDK_ROOT": str(sdk), "LOCALAPPDATA": str(appdata)}
-        proc = subprocess.Popen([str(EXE)], env=fixture_env)
-        window = None
-        try:
-            window = wait(find, "main window")
-            test(adb, appdata)
-        except Exception:
-            try:
-                print("STATE LOG:\n" + read(LOG), flush=True)
-            except Exception:
-                pass
-            raise
-        finally:
-            if window:
-                U.PostMessageW(window, 0x10, 0, 0)
-            try:
-                proc.wait(timeout=8)
-            except subprocess.TimeoutExpired:
-                proc.terminate()
-                proc.wait(timeout=3)
-                raise
-        assert proc.returncode == 0, proc.returncode
+        run_window(adb, appdata, change_order)
+        run_window(adb, appdata, run_saved_order)
+        order = appdata / "MaaXXL" / "task-order.txt"
+        order.write_text("7,0,1,6,4,8,5,3,2,broken", encoding="utf-8")
+        run_window(adb, appdata, check_save_error)
+        order.unlink()
+        run_window(adb, appdata, test)
         passed("clean process exit")
     assert hashlib.sha256(EXE.read_bytes()).hexdigest() == exe_hash, "app changed during tests"
     SUITE.write_text(json.dumps(dict(tests=len(checks), skipped=0, failures=0, errors=0,

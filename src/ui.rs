@@ -9,6 +9,7 @@ use maa_xxl::login::{self, LoginOutcome};
 use maa_xxl::market::{self, MarketOptions, MarketOutcome};
 use maa_xxl::ports::{self, Discovery};
 use maa_xxl::quest::{self, QuestOutcome};
+use maa_xxl::queue_order::{Direction, TaskOrder, TASK_COUNT};
 use maa_xxl::sausage::{self, SausageOutcome};
 use maa_xxl::sortie::{
     self, SortieMode, SortieOutcome, SortieSettings, StoryDifficulty, StoryTarget,
@@ -55,7 +56,9 @@ use windows_sys::{
                 GetDpiForSystem, GetDpiForWindow, SetProcessDpiAwareness,
                 SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
             },
-            Input::KeyboardAndMouse::{EnableWindow, GetKeyState, SetFocus, VK_SHIFT, VK_TAB},
+            Input::KeyboardAndMouse::{
+                EnableWindow, GetKeyState, IsWindowEnabled, SetFocus, VK_SHIFT, VK_TAB,
+            },
             WindowsAndMessaging::*,
         },
     },
@@ -86,6 +89,11 @@ const CHECK_SUMMON: usize = 137;
 const CHECK_QUEST: usize = 138;
 const CHECK_MARKET: usize = 139;
 const CHECK_SAUSAGE: usize = 170;
+// Paired with TASK_CONTROLS by stable task ID, independent of display order.
+const TASK_SETTINGS: [usize; TASK_COUNT] = [180, 181, 182, 183, 184, 185, 186, 187, 188];
+const ORDER_UP: usize = 189;
+const ORDER_DOWN: usize = 190;
+const QUEUE_PREVIEW: usize = 191;
 const OPT_SILVER_20: usize = 116;
 const OPT_SILVER_50: usize = 117;
 const OPT_GOLD_20: usize = 118;
@@ -135,18 +143,8 @@ const WALLPAPER_PATH: usize = 301;
 const WALLPAPER_BROWSE: usize = 302;
 const WALLPAPER_CLEAR: usize = 303;
 const CONTROL_LIMIT: usize = 320;
-const TASK_CONTROLS: [usize; 9] = [
+const TASK_CONTROLS: [usize; TASK_COUNT] = [
     CHECK_LOGIN,
-    CHECK_GUILD,
-    CHECK_PET,
-    CHECK_SORTIE,
-    CHECK_WORK,
-    CHECK_SUMMON,
-    CHECK_QUEST,
-    CHECK_MARKET,
-    CHECK_SAUSAGE,
-];
-const CHECK_TASKS: [usize; 8] = [
     CHECK_GUILD,
     CHECK_PET,
     CHECK_SORTIE,
@@ -165,6 +163,7 @@ const EM_SCROLLCARET_RAW: u32 = 0x00B7;
 const LOG_LIMIT: usize = 240;
 // Static control styles (not exported by WindowsAndMessaging).
 const SS_NOPREFIX: u32 = 0x0080;
+const SS_CENTERIMAGE: u32 = 0x0200;
 const TIMER: usize = 1;
 const BS_OWNERDRAW_RAW: u32 = 0x000B;
 const EM_SETMARGINS_RAW: u32 = 0x00D3;
@@ -248,7 +247,7 @@ struct Task {
     plan: &'static [&'static str],
 }
 
-const TASKS: [Task; 9] = [
+const TASKS: [Task; TASK_COUNT] = [
     Task {
         name: "登录",
         desc: LOGIN_DESC,
@@ -332,44 +331,12 @@ const TASKS: [Task; 9] = [
     },
 ];
 
-fn task_index(id: usize) -> Option<usize> {
-    match id {
-        CHECK_LOGIN => Some(0),
-        CHECK_GUILD => Some(1),
-        CHECK_PET => Some(2),
-        CHECK_SORTIE => Some(3),
-        CHECK_WORK => Some(4),
-        CHECK_SUMMON => Some(5),
-        CHECK_QUEST => Some(6),
-        CHECK_MARKET => Some(7),
-        CHECK_SAUSAGE => Some(8),
-        _ => None,
-    }
+fn task_setting_index(id: usize) -> Option<usize> {
+    TASK_SETTINGS.iter().position(|&control| control == id)
 }
 
-fn task_check_id(index: usize) -> Option<usize> {
-    match index {
-        0 => Some(CHECK_LOGIN),
-        1 => Some(CHECK_GUILD),
-        3 => Some(CHECK_SORTIE),
-        4 => Some(CHECK_WORK),
-        5 => Some(CHECK_SUMMON),
-        6 => Some(CHECK_QUEST),
-        7 => Some(CHECK_MARKET),
-        8 => Some(CHECK_SAUSAGE),
-        _ => None,
-    }
-}
-
-fn has_runnable_checked(sortie_mode: SortieMode) -> bool {
-    check_state(CHECK_LOGIN)
-        || check_state(CHECK_GUILD)
-        || check_state(CHECK_QUEST)
-        || check_state(CHECK_MARKET)
-        || check_state(CHECK_WORK)
-        || check_state(CHECK_SUMMON)
-        || check_state(CHECK_SAUSAGE)
-        || (check_state(CHECK_SORTIE) && sortie_mode.available())
+fn is_runnable(id: usize) -> bool {
+    id != CHECK_PET && TASK_CONTROLS.contains(&id)
 }
 
 fn detail_text(task: &Task) -> String {
@@ -1038,6 +1005,7 @@ struct App {
     devices: RefCell<Vec<Device>>,
     pending: RefCell<Option<Receiver<Outcome>>>,
     queue: RefCell<VecDeque<(Request, PathBuf)>>,
+    task_order: Cell<TaskOrder>,
     discard: Cell<bool>,
     login_started: Cell<Option<Instant>>,
     login_shown_secs: Cell<u64>,
@@ -1107,6 +1075,8 @@ pub fn run() -> Result<(), String> {
         let dpi = GetDpiForWindow(hwnd).max(96) as f32;
         let scale = dpi / 96.0;
         set_ui_scale(scale);
+        let saved_order = task_order_config_path()
+            .map_or_else(|| Ok(TaskOrder::default()), |path| TaskOrder::load(&path));
         let app = App {
             hwnd,
             fonts: Cell::new(Fonts::new(scale)),
@@ -1118,6 +1088,7 @@ pub fn run() -> Result<(), String> {
             devices: RefCell::default(),
             pending: RefCell::default(),
             queue: RefCell::default(),
+            task_order: Cell::new(saved_order.as_ref().copied().unwrap_or_default()),
             discard: Cell::new(false),
             login_started: Cell::new(None),
             login_shown_secs: Cell::new(0),
@@ -1139,6 +1110,13 @@ pub fn run() -> Result<(), String> {
         ShowWindow(hwnd, SW_SHOW);
         UpdateWindow(hwnd);
         app.append_log("MaaXXL 已启动。");
+        if let Err(error) = saved_order {
+            if error.kind() == std::io::ErrorKind::InvalidData {
+                app.append_log("任务顺序配置无效，已使用默认顺序。");
+            } else {
+                app.append_log(&format!("无法读取任务顺序，已使用默认顺序。{error}"));
+            }
+        }
         let path = app.text(PATH);
         if path.trim().is_empty() {
             app.append_log("未找到本机 MuMu ADB，请在“设置”中选择 adb.exe 后刷新。");
@@ -1299,6 +1277,7 @@ impl App {
                 LOG => f.log,
                 DEV_EMPTY => f.small,
                 DONE_LABEL => f.label_bold,
+                QUEUE_PREVIEW => f.small_bold,
                 PATH_LABEL | PORT_LABEL | DEV_LABEL | WALLPAPER_LABEL => f.label_bold,
                 _ => f.regular,
             };
@@ -1403,6 +1382,9 @@ impl App {
             (CHECK_QUEST, w!("BUTTON"), "任务", button),
             (CHECK_MARKET, w!("BUTTON"), "市集", button),
             (CHECK_SAUSAGE, w!("BUTTON"), "香肠伯", button),
+            (ORDER_UP, w!("BUTTON"), "上移", button),
+            (ORDER_DOWN, w!("BUTTON"), "下移", button),
+            (QUEUE_PREVIEW, w!("STATIC"), "", SS_NOPREFIX | SS_CENTERIMAGE),
             (OPT_SILVER_20, w!("BUTTON"), "20%OFF 银酒铃", button),
             (OPT_SILVER_50, w!("BUTTON"), "50%OFF 银酒铃", button),
             (OPT_GOLD_20, w!("BUTTON"), "20%OFF 金酒铃", button),
@@ -1421,7 +1403,7 @@ impl App {
             (
                 SETTINGS_HELP,
                 w!("STATIC"),
-                "1. 在 MuMu 中开启本机 ADB 调试。\r\n2. 保持 ADB 路径为 MuMu 自带的 adb.exe。\r\n3. 端口默认留空，自动匹配正在运行的实例；多开时可手动填写后点击“连接端口”。\r\n4. 在“日常”页勾选任务（可多选）后点击“运行任务”，顺序为 登录 → 公会 → 任务 → 打工 → 香肠伯 → 召唤 → 市集 → 出击，任一失败即停；市集付费项按需勾选，召唤与香肠伯仅用每日免费次数；公会只确认每日免费签到收据并领取一次达标档位奖励，不许愿、不捐献、不参与公会战。\r\n5. 出击需在任务设置中选择模式与关卡（主线普通刷升级材料、困难刷角色碎片，留空自动选已解锁关卡；支线刷果冻工坊 LV1；活动速通「出包-4」）。\r\n6. 登录遇平台会员登录表单、滑块验证或已登入提示会报错暂停，请先在模拟器中手动登录后重试。\r\n7. 过程与结果记录在右侧“运行日志”中，可随时清空。",
+                "1. 在 MuMu 中开启本机 ADB 调试。\r\n2. 保持 ADB 路径为 MuMu 自带的 adb.exe。\r\n3. 端口默认留空，自动匹配正在运行的实例；多开时可手动填写后点击“连接端口”。\r\n4. 在“日常”页用每行左侧复选框选择本轮任务，点任务名或“设置”查看参数，再用列表上方的 ↑ / ↓ 移动当前任务。顺序会保存到本机。核对底栏顺序后点“运行任务”，任一失败即停。市集付费项按需勾选，召唤与香肠伯仅用每日免费次数；公会只确认每日免费签到收据并领取一次达标档位奖励，不许愿、不捐献、不参与公会战。\r\n5. 出击需在任务设置中选择模式与关卡（主线普通刷升级材料、困难刷角色碎片，留空自动选已解锁关卡；支线刷果冻工坊 LV1；活动速通「出包-4」）。\r\n6. 登录遇平台会员登录表单、滑块验证或已登入提示会报错暂停，请先在模拟器中手动登录后重试。\r\n7. 过程与结果记录在右侧“运行日志”中，可随时清空。",
                 SS_NOPREFIX,
             ),
             (DETAIL_BODY, w!("EDIT"), "", memo),
@@ -1446,7 +1428,8 @@ impl App {
             (WALLPAPER_BROWSE, w!("BUTTON"), "选择图片", button),
             (WALLPAPER_CLEAR, w!("BUTTON"), "恢复默认", button),
         ];
-        for (id, class, text, style) in items {
+        let settings = TASK_SETTINGS.map(|id| (id, w!("BUTTON"), "", button));
+        for (id, class, text, style) in items.into_iter().chain(settings) {
             let child = CreateWindowExW(
                 0,
                 class,
@@ -1468,6 +1451,10 @@ impl App {
                 self.attach_widget(child, id);
             }
         }
+        for (id, task) in TASK_SETTINGS.into_iter().zip(TASKS.iter()) {
+            self.set(id, &format!("{}设置", task.name));
+        }
+        self.sync_task_tabs();
         self.apply_fonts();
         self.apply_metrics();
         SendMessageW(self.control(CHECK_LOGIN), BM_SETCHECK, BST_CHECKED, 0);
@@ -1496,9 +1483,12 @@ impl App {
         visible[CLEAR] = true;
         if self.tab.get() == 0 {
             visible[TASKS_TITLE] = true;
-            for id in TASK_CONTROLS {
+            for id in TASK_CONTROLS.into_iter().chain(TASK_SETTINGS) {
                 visible[id] = true;
             }
+            visible[QUEUE_PREVIEW] = true;
+            visible[ORDER_UP] = true;
+            visible[ORDER_DOWN] = true;
             visible[ALL] = true;
             visible[NONE] = true;
             visible[PANEL_TITLE] = true;
@@ -1633,11 +1623,58 @@ impl App {
                 self.set(DETAIL_BODY, &detail_text(task));
             }
         }
-        for id in TASK_CONTROLS {
-            InvalidateRect(self.control(id), ptr::null(), 1);
-        }
         self.layout();
         self.enable_actions();
+    }
+
+    // Keyboard navigation follows the same rows as the visible list.
+    unsafe fn sync_task_tabs(&self) {
+        let mut previous = self.control(ORDER_DOWN);
+        for index in self.task_order.get().ids() {
+            for id in [TASK_CONTROLS[index], TASK_SETTINGS[index]] {
+                let hwnd = self.control(id);
+                SetWindowPos(
+                    hwnd,
+                    previous,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+                previous = hwnd;
+            }
+        }
+    }
+
+    unsafe fn move_focused_task(&self, direction: Direction) {
+        if self.pending.borrow().is_some() || self.tab.get() != 0 {
+            return;
+        }
+        let focus = self.focus_task.get();
+        let Some(next) = self.task_order.get().moved(focus, direction) else {
+            return;
+        };
+        let Some(path) = task_order_config_path() else {
+            self.append_log("任务顺序保存失败，找不到本机配置目录，顺序未更改。");
+            return;
+        };
+        if let Err(error) = next.save(&path) {
+            self.append_log(&format!("任务顺序保存失败，顺序未更改。{error}"));
+            return;
+        }
+        self.task_order.set(next);
+        self.sync_task_tabs();
+        self.layout();
+        self.enable_actions();
+        let action = match direction {
+            Direction::Up => "上移",
+            Direction::Down => "下移",
+        };
+        self.append_log(&format!(
+            "已{action}“{}”，任务顺序已保存。",
+            TASKS[focus].name
+        ));
     }
 
     unsafe fn layout(&self) {
@@ -1706,18 +1743,45 @@ impl App {
             B4 {
                 x: g.left.x + 18,
                 y: g.tasks_title_y,
-                w: g.left.w - 36 - 56,
+                w: 76,
                 h: 26,
             },
         );
-        let mut row_y = g.rows_y;
-        for id in TASK_CONTROLS {
+        for (id, offset) in [(ORDER_UP, 82), (ORDER_DOWN, 44)] {
             self.place(
                 id,
                 B4 {
-                    x: g.left.x + 10,
+                    x: g.left.right() - offset,
+                    y: g.tasks_title_y,
+                    w: 32,
+                    h: 26,
+                },
+            );
+        }
+        self.place(
+            QUEUE_PREVIEW,
+            B4 {
+                x: 236,
+                y: g.footer_y + 12,
+                w: g.login.x - 250,
+                h: 36,
+            },
+        );
+        let mut row_y = g.rows_y;
+        for index in self.task_order.get().ids() {
+            let check = B4 {
+                x: g.left.x + 10,
+                y: row_y,
+                w: 36,
+                h: g.row_h,
+            };
+            self.place(TASK_CONTROLS[index], check);
+            self.place(
+                TASK_SETTINGS[index],
+                B4 {
+                    x: check.right(),
                     y: row_y,
-                    w: g.left.w - 20,
+                    w: g.left.w - 56,
                     h: g.row_h,
                 },
             );
@@ -2024,7 +2088,7 @@ impl App {
         if msg == WM_CTLCOLORSTATIC {
             self.paint_child_scene(hdc, child);
             let fg = match id {
-                DONE_LABEL => ACCENT_DEEP,
+                DONE_LABEL | QUEUE_PREVIEW => ACCENT_DEEP,
                 HEADER | TASKS_TITLE | PANEL_TITLE | SETTINGS_TITLE | SETTINGS_HELP_TITLE
                 | REPORT_TITLE => INK,
                 PATH_LABEL
@@ -2120,7 +2184,7 @@ impl App {
         GetClientRect(self.hwnd, &mut rc);
         let cw = rc.right.max(1);
         let ch = rc.bottom.max(1);
-        let checked = TASK_CONTROLS.iter().filter(|&&id| check_state(id)).count() as u8;
+        let checked = self.checked_tasks().count() as u8;
         let key = (
             self.tab.get(),
             self.focus_task.get() as u8,
@@ -2280,7 +2344,11 @@ impl App {
             RECT {
                 left: 24,
                 top: geo.footer_y,
-                right: geo.login.x - 16,
+                right: if self.tab.get() == 0 {
+                    228
+                } else {
+                    geo.login.x - 16
+                },
                 bottom: h,
             },
             MUTED,
@@ -2351,13 +2419,7 @@ impl App {
 
     unsafe fn paint_daily_cards(&self, hdc: HDC, g: &Geometry) {
         let focus = self.focus_task.get();
-        let supported = focus == 0
-            || focus == 3
-            || focus == 4
-            || focus == 5
-            || focus == 6
-            || focus == 7
-            || focus == 8;
+        let supported = is_runnable(TASK_CONTROLS[focus]);
         let chip = RECT {
             left: g.middle.right() - 22 - 64,
             top: g.panel_title_y + 2,
@@ -2430,14 +2492,14 @@ impl App {
             }
             GdipDeleteGraphics(gp);
         }
-        let checked = TASK_CONTROLS.iter().filter(|&&id| check_state(id)).count();
+        let checked = self.checked_tasks().count();
         draw_text(
             hdc,
             &format!("已选 {checked}"),
             RECT {
-                left: g.left.right() - 18 - 60,
+                left: g.left.x + 94,
                 top: g.tasks_title_y,
-                right: g.left.right() - 18,
+                right: g.left.right() - 92,
                 bottom: g.tasks_title_y + 26,
             },
             MUTED,
@@ -2575,8 +2637,10 @@ impl App {
         }
         if matches!(id, TAB_DAILY | TAB_SETTINGS) {
             self.draw_tab_item(ds, id);
-        } else if id == CHECK_LOGIN || CHECK_TASKS.contains(&id) {
+        } else if TASK_CONTROLS.contains(&id) {
             self.draw_check_item(ds, id);
+        } else if let Some(index) = task_setting_index(id) {
+            self.draw_task_settings(ds, index);
         } else if MARKET_OPTION_IDS.contains(&id) {
             self.draw_market_option(ds, id);
         } else {
@@ -2638,7 +2702,11 @@ impl App {
         let rect = ds.rcItem;
         let enabled = (ds.itemState & ODS_DISABLED_RAW) == 0;
         let pressed = (ds.itemState & ODS_SELECTED_RAW) != 0;
-        let label = self.text(id);
+        let label = match id {
+            ORDER_UP => "↑".to_owned(),
+            ORDER_DOWN => "↓".to_owned(),
+            _ => self.text(id),
+        };
         let primary = id == LOGIN || id == SORTIE_ACTION;
         let mode_selected = mode_from_control(id) == Some(self.sortie_mode.get());
         let diff_selected = diff_from_control(id) == Some(self.sortie_difficulty.get());
@@ -2731,118 +2799,96 @@ impl App {
         let hdc = ds.hDC;
         let rect = ds.rcItem;
         let enabled = (ds.itemState & ODS_DISABLED_RAW) == 0;
-        let supported = id == CHECK_LOGIN
-            || id == CHECK_GUILD
-            || id == CHECK_SORTIE
-            || id == CHECK_SUMMON
-            || id == CHECK_QUEST
-            || id == CHECK_MARKET
-            || id == CHECK_WORK
-            || id == CHECK_SAUSAGE;
-        let checked = supported && check_state(id);
-        let focused = task_index(id) == Some(self.focus_task.get());
-        let full = self.text(id);
-        let (base, badge) = full.split_once(" · ").unwrap_or((full.as_str(), ""));
-        let badge_text = if supported { "已接入" } else { badge };
-        let badge_face = self.fonts().small_bold;
-        let bw = if badge_text.is_empty() {
-            0
-        } else if supported {
-            (text_width(hdc, badge_text, badge_face) + 18).clamp(46, 72)
-        } else {
-            text_width(hdc, badge_text, badge_face) + 4
-        };
-        let bx = rect.right - 12 - bw;
-        let pill = RECT {
-            left: bx,
-            top: (rect.top + rect.bottom) / 2 - 11,
-            right: bx + bw,
-            bottom: (rect.top + rect.bottom) / 2 + 11,
-        };
-        let text_right = if bw > 0 { bx - 6 } else { rect.right - 10 };
-        let fg = if !enabled {
-            MUTED
-        } else if focused {
-            INK
-        } else {
-            INK_2
-        };
+        let checked = is_runnable(id) && check_state(id);
         let cy = (rect.top + rect.bottom) / 2;
+        let sx = rect.left + 9;
+        let sy = cy - 9;
         let gp = gfx(hdc);
         if !gp.is_null() {
-            if focused {
-                gp_round_rect(
-                    gp,
-                    rect,
-                    10.0,
-                    Some((ACCENT_SOFT2, 235)),
-                    Some((ACCENT_LINE, 235, 1.0)),
-                );
-            }
-            let sx = rect.left + 12;
-            let sy = cy - 9;
             let cb = RECT {
                 left: sx,
                 top: sy,
                 right: sx + 18,
                 bottom: sy + 18,
             };
-            if checked && enabled {
-                gp_round_rect(gp, cb, 5.0, Some((ACCENT, 255)), None);
+            if checked {
+                gp_round_rect(
+                    gp,
+                    cb,
+                    5.0,
+                    Some((if enabled { ACCENT } else { MUTED }, 255)),
+                    None,
+                );
                 gp_check(gp, (sx + 4) as f32, (sy + 4) as f32, 9.5, CARD, 1.9);
             } else {
-                let edge = if focused { ACCENT } else { FAINT };
-                gp_round_rect(gp, cb, 5.0, Some((CARD, 255)), Some((edge, 255, 1.3)));
-            }
-            if supported && bw > 0 {
-                gp_round_rect(gp, pill, 11.0, Some((ACCENT_SOFT, 255)), None);
+                gp_round_rect(
+                    gp,
+                    cb,
+                    5.0,
+                    Some((if enabled { CARD } else { PILL_BG }, 255)),
+                    Some((FAINT, 255, 1.3)),
+                );
             }
             GdipDeleteGraphics(gp);
         }
-        let face = if focused || checked {
-            self.fonts().semibold
-        } else {
-            self.fonts().medium
-        };
-        draw_text(
-            hdc,
-            base,
-            RECT {
-                left: rect.left + 44,
-                top: rect.top,
-                right: text_right.max(rect.left + 48),
-                bottom: rect.bottom,
-            },
-            fg,
-            face,
-            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
-        );
-        if bw > 0 {
-            if supported {
-                draw_text(
-                    hdc,
-                    badge_text,
-                    pill,
-                    ACCENT_DARK,
-                    badge_face,
-                    DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-                );
-            } else {
-                draw_text(
-                    hdc,
-                    badge_text,
-                    RECT {
-                        left: bx,
-                        top: rect.top,
-                        right: bx + bw,
-                        bottom: rect.bottom,
-                    },
-                    MUTED,
-                    badge_face,
-                    DT_RIGHT | DT_VCENTER | DT_SINGLELINE,
+    }
+
+    unsafe fn draw_task_settings(&self, ds: &DRAWITEMSTRUCT, index: usize) {
+        let hdc = ds.hDC;
+        let rect = ds.rcItem;
+        let focused = self.focus_task.get() == index;
+        let supported = is_runnable(TASK_CONTROLS[index]);
+        let pressed = ds.itemState & ODS_SELECTED_RAW != 0;
+        let gp = gfx(hdc);
+        if !gp.is_null() {
+            if focused || pressed {
+                gp_round_rect(
+                    gp,
+                    rect,
+                    9.0,
+                    Some((if pressed { ACCENT_LINE } else { ACCENT_SOFT2 }, 235)),
+                    Some((ACCENT_LINE, 235, 1.0)),
                 );
             }
+            GdipDeleteGraphics(gp);
         }
+        let label = if supported { "设置" } else { "待开发" };
+        let right = rect.right - 12;
+        let split = right - text_width(hdc, label, self.fonts().small_bold);
+        draw_text(
+            hdc,
+            TASKS[index].name,
+            RECT {
+                left: rect.left + 10,
+                right: split - 6,
+                ..rect
+            },
+            if focused {
+                ACCENT_DEEP
+            } else if supported {
+                INK
+            } else {
+                MUTED
+            },
+            if focused || check_state(TASK_CONTROLS[index]) {
+                self.fonts().semibold
+            } else {
+                self.fonts().medium
+            },
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+        );
+        draw_text(
+            hdc,
+            label,
+            RECT {
+                left: split,
+                right,
+                ..rect
+            },
+            if focused { ACCENT_DARK } else { MUTED },
+            self.fonts().small_bold,
+            DT_RIGHT | DT_VCENTER | DT_SINGLELINE,
+        );
     }
 
     unsafe fn draw_market_option(&self, ds: &DRAWITEMSTRUCT, id: usize) {
@@ -2869,7 +2915,7 @@ impl App {
                 right: sx + 18,
                 bottom: sy + 18,
             };
-            if checked && enabled {
+            if checked {
                 gp_round_rect(gp, cb, 5.0, Some((ACCENT, 255)), None);
                 gp_check(gp, (sx + 4) as f32, (sy + 4) as f32, 9.5, CARD, 1.9);
             } else {
@@ -3126,12 +3172,42 @@ impl App {
         self.devices.borrow().get(index as usize).cloned()
     }
 
+    fn checked_tasks(&self) -> impl Iterator<Item = usize> {
+        self.task_order.get().ids().into_iter().filter(|&index| {
+            let id = TASK_CONTROLS[index];
+            is_runnable(id) && check_state(id)
+        })
+    }
+
+    fn has_runnable_checked(&self) -> bool {
+        self.checked_tasks()
+            .any(|i| TASK_CONTROLS[i] != CHECK_SORTIE || self.sortie_mode.get().available())
+    }
+
+    fn checked_names(&self) -> Vec<&'static str> {
+        self.checked_tasks().map(|i| TASKS[i].name).collect()
+    }
+
     unsafe fn enable_actions(&self) {
         let idle = self.pending.borrow().is_none();
-        for id in CHECK_TASKS {
-            EnableWindow(self.control(id), 1);
+        for id in TASK_CONTROLS {
+            EnableWindow(self.control(id), (idle && is_runnable(id)) as i32);
         }
-        for id in [CHECK_LOGIN, ALL, NONE, CONNECT, REFRESH, PORT] {
+        for (id, direction) in [(ORDER_UP, Direction::Up), (ORDER_DOWN, Direction::Down)] {
+            let can_move = self
+                .task_order
+                .get()
+                .moved(self.focus_task.get(), direction)
+                .is_some();
+            EnableWindow(
+                self.control(id),
+                (idle && self.tab.get() == 0 && can_move) as i32,
+            );
+        }
+        for id in [ALL, NONE, CONNECT, REFRESH, PORT]
+            .into_iter()
+            .chain(MARKET_OPTION_IDS)
+        {
             EnableWindow(self.control(id), idle as i32);
         }
         EnableWindow(self.control(WALLPAPER_BROWSE), idle as i32);
@@ -3145,7 +3221,14 @@ impl App {
         let focus = self.focus_task.get();
         let sortie_mode = self.sortie_mode.get();
         let on_daily = self.tab.get() == 0;
-        let runnable = has_runnable_checked(sortie_mode);
+        let names = self.checked_names();
+        let runnable = self.has_runnable_checked();
+        let preview = if names.is_empty() {
+            "本轮未勾选任务".to_owned()
+        } else {
+            format!("本轮 {} 项 · {}", names.len(), names.join(" → "))
+        };
+        self.set(QUEUE_PREVIEW, &preview);
         EnableWindow(
             self.control(LOGIN),
             (idle && ready && runnable && on_daily) as i32,
@@ -3194,7 +3277,12 @@ impl App {
             SORTIE_DIFF_HARD,
             SORTIE_CHAPTER,
             SORTIE_STAGE,
-        ] {
+            ORDER_UP,
+            ORDER_DOWN,
+        ]
+        .into_iter()
+        .chain(TASK_SETTINGS)
+        {
             let child = self.control(id);
             if !child.is_null() {
                 InvalidateRect(child, ptr::null(), 0);
@@ -3245,9 +3333,20 @@ impl App {
     }
 
     unsafe fn command(&self, id: usize, event: u32) {
+        if event == 0 {
+            if IsWindowEnabled(self.control(id)) == 0 {
+                return;
+            }
+            if let Some(index) = task_setting_index(id) {
+                self.set_focus_task(index);
+                return;
+            }
+        }
         match (id, event) {
             (TAB_DAILY, 0) => self.set_tab(0),
             (TAB_SETTINGS, 0) => self.set_tab(1),
+            (ORDER_UP, 0) => self.move_focused_task(Direction::Up),
+            (ORDER_DOWN, 0) => self.move_focused_task(Direction::Down),
             (id, 0) if MARKET_OPTION_IDS.contains(&id) => {
                 let checked = !check_state(id);
                 set_check_state(id, checked);
@@ -3263,74 +3362,30 @@ impl App {
                 self.append_log(&text);
                 self.enable_actions();
             }
-            (id, 0) if id == CHECK_LOGIN || CHECK_TASKS.contains(&id) => {
-                if id == CHECK_LOGIN
-                    || id == CHECK_GUILD
-                    || id == CHECK_SORTIE
-                    || id == CHECK_SUMMON
-                    || id == CHECK_QUEST
-                    || id == CHECK_WORK
-                    || id == CHECK_MARKET
-                    || id == CHECK_SAUSAGE
-                {
-                    let checked = !check_state(id);
-                    set_check_state(id, checked);
-                    InvalidateRect(self.control(id), ptr::null(), 1);
-                    let name = match id {
-                        CHECK_LOGIN => "登录",
-                        CHECK_GUILD => "公会",
-                        CHECK_SORTIE => "出击",
-                        CHECK_SUMMON => "召唤",
-                        CHECK_QUEST => "任务",
-                        CHECK_WORK => "打工",
-                        CHECK_SAUSAGE => "香肠伯",
-                        _ => "市集",
-                    };
-                    let text = if checked {
-                        format!("已勾选“{name}”。")
-                    } else if has_runnable_checked(self.sortie_mode.get()) {
-                        format!("已取消勾选“{name}”；其他已勾选任务仍会继续执行。")
-                    } else {
-                        format!("已取消勾选“{name}”；运行任务已禁用。")
-                    };
-                    self.append_log(&text);
-                }
-                self.set_focus_task(task_index(id).unwrap_or(0));
-            }
-            (ALL, 0) => {
-                for id in [
-                    CHECK_LOGIN,
-                    CHECK_GUILD,
-                    CHECK_SORTIE,
-                    CHECK_WORK,
-                    CHECK_SUMMON,
-                    CHECK_QUEST,
-                    CHECK_MARKET,
-                    CHECK_SAUSAGE,
-                ] {
-                    set_check_state(id, true);
-                    InvalidateRect(self.control(id), ptr::null(), 1);
-                }
-                self.append_log(
-                    "已全选可执行任务（登录、公会、任务、打工、香肠伯、召唤、市集、出击）。",
-                );
+            (id, 0) if is_runnable(id) => {
+                let checked = !check_state(id);
+                set_check_state(id, checked);
                 self.enable_actions();
+                let name = self.text(id);
+                let text = if checked {
+                    format!("已勾选“{name}”。")
+                } else if self.has_runnable_checked() {
+                    format!("已取消勾选“{name}”；其他已勾选任务仍会继续执行。")
+                } else {
+                    format!("已取消勾选“{name}”；运行任务已禁用。")
+                };
+                self.append_log(&text);
             }
-            (NONE, 0) => {
-                for id in [
-                    CHECK_LOGIN,
-                    CHECK_GUILD,
-                    CHECK_SORTIE,
-                    CHECK_WORK,
-                    CHECK_SUMMON,
-                    CHECK_QUEST,
-                    CHECK_MARKET,
-                    CHECK_SAUSAGE,
-                ] {
-                    set_check_state(id, false);
-                    InvalidateRect(self.control(id), ptr::null(), 1);
+            (ALL | NONE, 0) => {
+                for control in TASK_CONTROLS {
+                    set_check_state(control, id == ALL && is_runnable(control));
                 }
-                self.append_log("已清空任务勾选。");
+                if id == ALL {
+                    let names = self.checked_names();
+                    self.append_log(&format!("已全选可执行任务（{}）。", names.join("、")));
+                } else {
+                    self.append_log("已清空任务勾选。");
+                }
                 self.enable_actions();
             }
             (id, 0) if mode_from_control(id).is_some() => {
@@ -3471,13 +3526,7 @@ impl App {
 
     unsafe fn build_checked_requests(&self, device: &Device) -> Result<Vec<Request>, String> {
         let mut requests = Vec::new();
-        for index in [0usize, 1, 6, 4, 8, 5, 7, 3] {
-            let Some(check) = task_check_id(index) else {
-                continue;
-            };
-            if !check_state(check) {
-                continue;
-            }
+        for index in self.checked_tasks() {
             match index {
                 0 => requests.push(Request::Login(device.clone())),
                 3 => {
@@ -4029,6 +4078,11 @@ fn rect_of(b: B4) -> RECT {
 fn wallpaper_config_path() -> Option<PathBuf> {
     let base = std::env::var_os("LOCALAPPDATA").or_else(|| std::env::var_os("APPDATA"))?;
     Some(PathBuf::from(base).join("MaaXXL").join("wallpaper.txt"))
+}
+
+fn task_order_config_path() -> Option<PathBuf> {
+    let base = std::env::var_os("LOCALAPPDATA").or_else(|| std::env::var_os("APPDATA"))?;
+    Some(PathBuf::from(base).join("MaaXXL").join("task-order.txt"))
 }
 
 fn load_wallpaper_config() -> String {
