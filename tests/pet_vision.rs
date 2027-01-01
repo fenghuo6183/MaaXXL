@@ -283,6 +283,120 @@ fn all_three_slots_keep_independent_evidence_and_reject_conflicts() {
 }
 
 #[test]
+fn only_the_back_arrows_small_horizontal_animation_can_move_between_frames() {
+    let samples = Samples::new("back-motion");
+    let mut v = samples.vision();
+    let mut frame = samples.list();
+    for (x, y, page) in [
+        (4, 1195, PetPage::Unknown),
+        (8, 1195, PetPage::List),
+        (13, 1195, PetPage::Unknown),
+        (13, 1196, PetPage::Unknown),
+        (13, 1196, PetPage::List),
+    ] {
+        paint(&mut frame, [0, 1174, 87, 76], [0; 3]);
+        blit(&mut frame, &asset("guild/nav_back.png"), x, y);
+        assert_eq!(v.inspect_frame(&frame).unwrap().page, page);
+    }
+}
+
+#[test]
+fn noisy_lock_needs_the_dim_strip_at_the_far_edge() {
+    let samples = Samples::new("dim-strip");
+    let mut v = samples.vision();
+    let mut f = samples.list();
+    let mut lock = open_png(&samples.0.join("locked.png")).unwrap();
+    for px in lock.bgra.as_chunks_mut::<4>().0 {
+        for c in &mut px[..3] {
+            *c += 22;
+        }
+    }
+    blit(&mut f, &lock, 335, 960);
+    paint(&mut f, [590, 833, 130, 43], [0; 3]);
+    let mut strip = open_png(&samples.0.join("film.png")).unwrap();
+    for px in strip.bgra.as_chunks_mut::<4>().0 {
+        for c in &mut px[..3] {
+            *c = (u16::from(*c) * 3 / 8) as u8;
+        }
+    }
+    blit(&mut f, &strip, 39, 840);
+    for _ in 0..2 {
+        assert_eq!(v.inspect_frame(&f).unwrap(), PetObservation::default());
+    }
+    blit(&mut f, &strip, 599, 840);
+    assert_eq!(stable(&mut v, &f).rooms[2], RoomState::NotOpen);
+    paint(&mut f, [320, 946, 80, 85], [0; 3]);
+    for _ in 0..2 {
+        assert_eq!(v.inspect_frame(&f).unwrap(), PetObservation::default());
+    }
+}
+
+#[test]
+fn idle_plus_keeps_its_shape_on_different_backgrounds() {
+    let samples = Samples::new("plus");
+    let mut template = blank();
+    // A generated cream cross over a different background in each room.
+    let cross = |f: &mut Frame, x: u32, y: u32| {
+        paint(f, [x + 12, y + 3, 7, 26], [247, 239, 227]);
+        paint(f, [x + 2, y + 13, 27, 7], [247, 239, 227]);
+    };
+    cross(&mut template, 0, 0);
+    let mut data = Vec::new();
+    for row in template.bgra.as_chunks::<{ 720 * 4 }>().0.iter().take(32) {
+        for px in row.as_chunks::<4>().0.iter().take(31) {
+            data.extend([px[2], px[1], px[0]]);
+        }
+    }
+    let mut enc = png::Encoder::new(
+        fs::File::create(samples.0.join("empty.png")).unwrap(),
+        31,
+        32,
+    );
+    enc.set_color(png::ColorType::Rgb);
+    enc.set_depth(png::BitDepth::Eight);
+    enc.write_header().unwrap().write_image_data(&data).unwrap();
+    let mut v = samples.vision();
+    let mut f = samples.list();
+    for (dy, color) in [(0, [19, 40, 45]), (321, [83, 55, 33])] {
+        paint(&mut f, [345, 331 + dy, 31, 32], color);
+        cross(&mut f, 345, 331 + dy);
+        for x in [304, 410] {
+            paint(&mut f, [x, 302 + dy, 7, 3], [246, 239, 227]);
+        }
+    }
+    assert_eq!(
+        stable(&mut v, &f).rooms,
+        [RoomState::Idle, RoomState::Idle, RoomState::Unknown]
+    );
+    paint(&mut f, [345, 331, 31, 32], [247, 239, 227]);
+    paint(&mut f, [410, 623, 7, 3], [0; 3]);
+    assert_eq!(stable(&mut v, &f).rooms, [RoomState::Unknown; 3]);
+}
+
+#[test]
+fn compressed_gray_edges_still_need_alignment_and_both_ends() {
+    let samples = Samples::new("gray-spacing");
+    let mut v = samples.vision();
+    for (gap, state) in [
+        (127, SettlementState::Unavailable),
+        (126, SettlementState::Unknown),
+    ] {
+        let mut f = samples.list();
+        paint(&mut f, [376, 1188, 153, 46], GRAY);
+        for (side, x) in [("left", 374), ("right", 374 + gap)] {
+            let mut end = asset(&format!("guild/claim_gray_{side}.png"));
+            for px in end.bgra.as_chunks_mut::<4>().0 {
+                for c in &mut px[..3] {
+                    *c = c.saturating_sub(16);
+                }
+            }
+            blit(&mut f, &end, x, 1186);
+        }
+        assert_eq!(stable(&mut v, &f).settlement, state);
+    }
+}
+
+#[test]
 fn extra_status_labels_are_optional_local_evidence() {
     use RoomState::*;
     let samples = Samples::new("labels");

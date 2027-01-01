@@ -16,7 +16,7 @@ struct Marker {
     image: Frame,
     // Sparse prefilter only. Every surviving candidate is checked on all pixels.
     probes: Vec<(usize, [u8; 3])>,
-    limit: u64,
+    rms: u32,
 }
 
 impl Marker {
@@ -31,11 +31,7 @@ impl Marker {
                 ));
             }
         }
-        Self {
-            image,
-            probes,
-            limit: u64::from(rms * rms * 3),
-        }
+        Self { image, probes, rms }
     }
 
     fn load(dir: &Path, name: &str, dimensions: (u32, u32), rms: u32) -> Result<Self, String> {
@@ -75,9 +71,14 @@ impl Marker {
 
     /// RGB RMS retains brightness. Normalized correlation alone accepts the same
     /// icon behind a modal. Search every offset, including both ROI edges.
-    fn locate(&self, frame: &Frame, [x, y, w, h]: Region) -> Option<Point> {
+    fn locate(&self, frame: &Frame, region: Region) -> Option<Point> {
+        self.locate_with_rms(frame, region, self.rms)
+    }
+
+    fn locate_with_rms(&self, frame: &Frame, [x, y, w, h]: Region, rms: u32) -> Option<Point> {
+        let limit = u64::from(rms * rms * 3);
         let tpl = &self.image;
-        let mut best = self.limit * u64::from(tpl.width * tpl.height) + 1;
+        let mut best = limit * u64::from(tpl.width * tpl.height) + 1;
         let mut point = None;
         for top in y..=y + h.checked_sub(tpl.height)? {
             'candidate: for left in x..=x + w.checked_sub(tpl.width)? {
@@ -85,7 +86,7 @@ impl Marker {
                 let mut score = 0;
                 for (offset, pixel) in &self.probes {
                     score += distance(&frame.bgra[base + offset..], pixel);
-                    if score > self.limit * 4 * self.probes.len() as u64 {
+                    if score > limit * 4 * self.probes.len() as u64 {
                         continue 'candidate;
                     }
                 }
@@ -118,6 +119,43 @@ impl Marker {
 fn distance(a: &[u8], b: &[u8]) -> u64 {
     let d = |i: usize| (i32::from(a[i]) - i32::from(b[i])).pow(2) as u64;
     d(0) + d(1) + d(2)
+}
+
+// The cream plus stays the same over different room art. Compare both ink
+// and gaps so a solid highlight or a dimmed plus cannot stand in for it.
+fn plus_on_background(template: &Frame, frame: &Frame, region: Region) -> bool {
+    fn rows(f: &Frame, [x, y, w, h]: Region) -> Vec<u128> {
+        (y..y + h)
+            .map(|row| {
+                let start = ((row * f.width + x) * 4) as usize;
+                f.bgra[start..start + w as usize * 4]
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .fold(0, |bits, p| {
+                        let cream = p[2] >= 209 && p[1] >= 199 && p[0] >= 185;
+                        (bits << 1) | u128::from(cream)
+                    })
+            })
+            .collect()
+    }
+
+    let mask = rows(template, [0, 0, template.width, template.height]);
+    let ink: u32 = mask.iter().map(|row| row.count_ones()).sum();
+    if !(250..=400).contains(&ink) {
+        return false;
+    }
+    let window = rows(frame, region);
+    let span = (1u128 << template.width) - 1;
+    window.windows(mask.len()).any(|band| {
+        (0..=region[2] - template.width).any(|shift| {
+            let mut errors = 0;
+            band.iter().zip(&mask).all(|(row, expected)| {
+                errors += (((row >> shift) & span) ^ expected).count_ones();
+                errors * 10 <= ink
+            })
+        })
+    })
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -173,18 +211,17 @@ struct Ends {
 }
 
 impl Ends {
-    fn aligned(&self, f: &Frame) -> bool {
+    fn aligned(&self, f: &Frame, min_span: u32) -> bool {
         let Some((x1, y1)) = self.left.locate(f, [363, 1178, 50, 67]) else {
             return false;
         };
         let Some((x2, y2)) = self.right.locate(f, [493, 1178, 50, 67]) else {
             return false;
         };
-        (x1 + 130).abs_diff(x2) <= 2 && y1.abs_diff(y2) <= 2
+        (min_span..=132).contains(&(x2 - x1)) && y1.abs_diff(y2) <= 2
     }
 }
 
-#[derive(PartialEq, Eq)]
 struct ListEvidence {
     width: u32,
     title: Point,
@@ -194,12 +231,26 @@ struct ListEvidence {
     observation: PetObservation,
 }
 
+impl ListEvidence {
+    fn stable_with(&self, other: &Self) -> bool {
+        // The back arrow animates horizontally even on a settled list.
+        self.back.0.abs_diff(other.back.0) <= 4
+            && self.back.1 == other.back.1
+            && self.title == other.title
+            && self.width == other.width
+            && self.films == other.films
+            && self.locks == other.locks
+            && self.observation == other.observation
+    }
+}
+
 /// Reuse one instance for consecutive captures from the same screen source.
 pub struct PetVision {
     home: Marker,
     work: Marker,
     title: Marker,
     film: Marker,
+    locked_film: Marker,
     back: Marker,
     picker: Marker,
     locked: Marker,
@@ -216,14 +267,24 @@ pub struct PetVision {
 impl PetVision {
     /// Load only the local session marker directory. Do not depend on a build path.
     pub fn load(dir: &Path) -> Result<Self, String> {
+        let film = Marker::load(dir, "film.png", (112, 20), 10)?;
+        // On the captured locked row the strip averages RGB (20,20,20)
+        // instead of (54,55,51). Keep the normal strip's strict limit.
+        let mut dim = film.image.clone();
+        for pixel in dim.bgra.as_chunks_mut::<4>().0 {
+            for channel in &mut pixel[..3] {
+                *channel = (u16::from(*channel) * 3 / 8) as u8;
+            }
+        }
         Ok(Self {
             home: Marker::load(dir, "home.png", (84, 61), 24)?,
             work: Marker::new(
                 decode(include_bytes!("../../assets/work/lobby_work.png"))?,
                 25,
             ),
-            title: Marker::load(dir, "link.png", (65, 48), 18)?,
-            film: Marker::load(dir, "film.png", (112, 20), 10)?,
+            title: Marker::load(dir, "link.png", (65, 48), 21)?,
+            film,
+            locked_film: Marker::new(dim, 5),
             picker: Marker::load(dir, "picker.png", (71, 22), 18)?,
             locked: Marker::load(dir, "locked.png", (49, 59), 20)?,
             enter: Marker::load(dir, "enter.png", (28, 47), 14)?,
@@ -248,11 +309,11 @@ impl PetVision {
             gray: Ends {
                 left: Marker::new(
                     decode(include_bytes!("../../assets/guild/claim_gray_left.png"))?,
-                    12,
+                    18,
                 ),
                 right: Marker::new(
                     decode(include_bytes!("../../assets/guild/claim_gray_right.png"))?,
-                    12,
+                    19,
                 ),
             },
             previous: None,
@@ -295,7 +356,7 @@ impl PetVision {
         let Some(current) = title.and_then(|p| self.list(frame, raw.width, p)) else {
             return Ok(PetObservation::default());
         };
-        let stable = previous.as_ref() == Some(&current);
+        let stable = previous.is_some_and(|last| last.stable_with(&current));
         let result = current.observation;
         self.previous = Some(current);
         Ok(if stable {
@@ -311,18 +372,24 @@ impl PetVision {
         if self.picker.locate(frame, [302, 460, 116, 47]).is_some() {
             return None;
         }
-        let films = [[0, 187, 218, 42], [0, 511, 150, 35], [590, 833, 130, 43]]
-            .map(|r| self.film.locate(frame, r));
-        let locks = [
+        const LAST_STRIP: Region = [590, 833, 130, 43];
+        const LAST_LOCK: Region = [320, 946, 80, 85];
+        let mut films =
+            [[0, 187, 218, 42], [0, 511, 150, 35], LAST_STRIP].map(|r| self.film.locate(frame, r));
+        let mut locks = [
             None,
             self.locked.locate(frame, [320, 625, 80, 85]),
-            self.locked.locate(frame, [320, 946, 80, 85]),
+            self.locked.locate(frame, LAST_LOCK),
         ];
         // The last strip is checked at the far edge so a sliding room cannot
         // stand in for a settled one. Locked rooms have their own icon.
         films[0]?;
-        for i in 1..3 {
-            films[i].or(locks[i])?;
+        films[1].or(locks[1])?;
+        if films[2].is_none() && locks[2].is_none() {
+            // Compressed captures can blur the lock. Require the exposed
+            // dark strip as well; the tutorial covers this edge.
+            films[2] = Some(self.locked_film.locate(frame, LAST_STRIP)?);
+            locks[2] = Some(self.locked.locate_with_rms(frame, LAST_LOCK, 23)?);
         }
         let rooms = std::array::from_fn(|i| self.room(frame, i, locks[i].is_some()));
         let observation = PetObservation {
@@ -349,10 +416,11 @@ impl PetVision {
         let dy = i as u32 * 321;
         let center = [327, 315 + dy, 68, 66];
         let plus = self.empty.locate(f, center).is_some()
-            || (i == 0 && self.empty_dark.locate(f, center).is_some());
+            || (i == 0 && self.empty_dark.locate(f, center).is_some())
+            || plus_on_background(&self.empty.image, f, center);
         let corners = [297, 401]
             .into_iter()
-            .all(|x| color_count(f, [x, 298 + dy, 22, 22], [226, 219, 208], [255; 3]) >= 30);
+            .all(|x| color_count(f, [x, 298 + dy, 22, 22], [226, 219, 208], [255; 3]) >= 20);
 
         // Only calibrated, fixed text may identify these states. The prefab
         // aligns CoolingText with Bar/Level. Stars and exchange icons belong
@@ -382,8 +450,8 @@ impl PetVision {
         let gold = color_count(f, FILL, [233, 205, 50], [255, 239, 85]) >= 4600;
         let gray = color_count(f, FILL, [116, 112, 109], [143, 138, 139]) >= 4600;
         match (gold, gray) {
-            (true, false) if self.gold.aligned(f) => SettlementState::Available,
-            (false, true) if self.gray.aligned(f) => SettlementState::Unavailable,
+            (true, false) if self.gold.aligned(f, 128) => SettlementState::Available,
+            (false, true) if self.gray.aligned(f, 127) => SettlementState::Unavailable,
             _ => SettlementState::Unknown,
         }
     }
