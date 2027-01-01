@@ -20,7 +20,7 @@
 | 功能现状、构建与测试 | [使用说明](USAGE.md) · [开发与验收指南](DEVELOPMENT.md) · [复跑验收](DEVELOPMENT.md#开发者怎样复跑验收) |
 | 自动化、识别与点击 | [模块化点击](MODULAR_CLICK.md) · [登录弹窗](LOGIN_POPUPS.md) · [玩法说明弹窗](HELP_POPUPS.md) |
 | 日常任务与队列 | [任务编排参考](MAA_TASK_QUEUE_REFERENCE.md) · [日常样本准备](DAILY_SAMPLES.md) · [合成图演练](DAILY_REHEARSAL.md) |
-| 公会、培欲 | [公会流程与素材](GUILD.md) · [培欲进度与复跑](CULTIVATION_PROGRESS.md) · [培育模块开发提示词](CULTIVATION_PROMPT.md) |
+| 公会、培欲 | [公会流程与素材](GUILD.md) · [公会资料与离线验收](GUILD_OFFLINE_SPEC.md) · [培欲进度与复跑](CULTIVATION_PROGRESS.md) · [培育模块开发提示词](CULTIVATION_PROMPT.md) |
 | 计划与设计沿革 | [逐步执行计划](PLAN.md) · [初始设计草案](ROADMAP.md) |
 | 许可、署名与素材 | [项目许可](../../LICENSE) · [版权及出处](../../NOTICE) · [素材说明](USAGE.md#识别与素材) |
 
