@@ -703,6 +703,104 @@ def write_guild_frames(adb):
     guild_quests_frame(False).resize((1080, 1920), Image.BILINEAR).save(adb.with_name("guild-quests-claimed.png"))
     guild_popup_frame().resize((1080, 1920), Image.BILINEAR).save(adb.with_name("guild-popup.png"))
 
+RUN_STATUS = 304
+
+def check_queue_guard(adb, capture=screenshot):
+    """Use a bounded barrier in the mock, never a real ADB endpoint."""
+    folder = adb.parent
+    assert Path(read(PATH)) == adb
+    locked = TASKS + MARKET_OPTIONS + [ALL, NONE, PATH, BROWSE, DEVICES, PORT, CONNECT,
+                                       REFRESH, DIAGNOSE, ACCOUNT, PASSWORD, SAVE, SORTIE_ACTION]
+    click(NONE)
+    click(CHECK_QUEST)
+    click(CHECK_MARKET)
+    assert all(not send(i, BM_GETCHECK) for i in MARKET_OPTIONS)
+    click(OPT_SILVER_20)
+    assert "任务 → 市集" in read(RUN_STATUS)
+    for scenario in ("disconnected", "replaced", "late", "complete"):
+        if send(DEVICES, LB_GETCURSEL) != 1:
+            click(REFRESH)
+            wait(lambda: enabled(REFRESH) and send(DEVICES, LB_GETCOUNT) == 4, "restore devices")
+            assert send(DEVICES, LB_GETCURSEL) == -1 and not enabled(LOGIN)
+            select_device(1)
+        for name in ("quest_taps", "quest_state", "quest_returned", "quest_popup",
+                     "market_taps", "unknown_tap", "capture_started"):
+            (folder / name).unlink(missing_ok=True)
+        (folder / "quest_active").touch()
+        (folder / "title_tapped").touch()
+        hold = folder / "hold_capture"
+        hold.touch()
+        click(CLEAR)
+        click(LOGIN)
+        try:
+            wait(lambda: (folder / "capture_started").exists(), "capture barrier")
+            assert not any(map(enabled, locked)), [i for i in locked if enabled(i)]
+            status = read(RUN_STATUS)
+            assert all(x in status for x in ("16384", "1/2", "任务", "购买设置 1 项", "待执行  市集")), status
+            if scenario in ("disconnected", "replaced"):
+                (folder / scenario).touch()
+            elif scenario == "late":
+                # Simulate a stale selection with no notification, then deliver the original result.
+                assert send(DEVICES, LB_SETCURSEL, 3) == 3
+            else:
+                for i in (CHECK_MARKET, OPT_SILVER_20, NONE, ALL):
+                    send(i, BM_CLICK)
+                    send(i, 0x100, 0x20)
+                    send(i, 0x101, 0x20)
+                    send(i, 0xF1, 0)
+                    U.SendMessageW(window, 0x111, i, handle(i))
+                assert send(CHECK_MARKET, BM_GETCHECK) == send(OPT_SILVER_20, BM_GETCHECK) == 1
+                assert "已关闭" not in read(LOG) and "已取消勾选" not in read(LOG)
+                select_device(3)
+                assert send(DEVICES, LB_GETCURSEL) == 1
+                capture("after-market.png")
+                click(TAB_SETTINGS)
+                edit(PATH, str(folder / "unused.exe"))
+                assert Path(read(PATH)) == adb
+                click(CLEAR)
+                assert not read(LOG) and read(RUN_STATUS) == status and visible(RUN_STATUS)
+                capture("after-device.png")
+                click(TAB_DAILY)
+        finally:
+            hold.unlink(missing_ok=True)
+        if scenario == "complete":
+            wait(lambda: "2/2" in read(RUN_STATUS), "second task", 35)
+            assert "付费项：20%OFF 银酒铃" in read(LOG)
+            capture("after-next.png")
+        wait(lambda: enabled(REFRESH), scenario, 75)
+        restored = TASKS + MARKET_OPTIONS + [PATH, DEVICES, BROWSE, ALL, NONE]
+        wait(lambda: all(enabled(i) for i in restored), "restore all editable controls", 3)
+        assert "本轮已锁定" not in read(RUN_STATUS)
+        if scenario != "complete":
+            (folder / scenario).unlink(missing_ok=True)
+            assert "当前项结果待核对" in read(LOG) and "运行任务“市集”" not in read(LOG), read(LOG)
+            assert not (folder / "market_taps").exists() and send(DEVICES, LB_GETCOUNT) == 0
+            assert not enabled(LOGIN)
+            capture(f"after-{scenario}.png")
+        else:
+            assert "市集流程完成" in read(LOG) and "购买付费铃铛 1 件" in read(LOG), read(LOG)
+            assert (folder / "market_taps").is_file() and not (folder / "unknown_tap").exists()
+            capture("after-result.png")
+            click(OPT_SILVER_20)
+            assert "购买设置 0 项" in read(RUN_STATUS)
+        passed("queue guard: " + scenario)
+    # A missing mock process is a real launch failure in the isolated temporary SDK.
+    assert adb.parent.name == "platform-tools" and adb.parent.parent.is_relative_to(ROOT / "local")
+    offline = adb.with_suffix(".offline")
+    adb.rename(offline)
+    try:
+        click(CLEAR)
+        click(LOGIN)
+        wait(lambda: "当前项结果待核对" in read(LOG) and enabled(REFRESH), "failed launch")
+        assert not enabled(LOGIN) and "运行任务“市集”" not in read(LOG)
+        assert all(enabled(i) for i in restored)
+        capture("after-start-failure.png")
+    finally:
+        offline.rename(adb)
+    passed("missing mock executable restores controls and cancels pending work")
+    click(NONE)
+
+
 def test(adb, appdata):
     # Initial state: startup fill of the isolated ADB path, default daily tab.
     log_has("已载入 ADB：")
@@ -927,7 +1025,7 @@ def test(adb, appdata):
     wait(lambda: not enabled(REFRESH), "login running", 4)
     assert "自动账号密码登录未配置" in read(LOG)
     assert not enabled(ALL) and not enabled(NONE) and not enabled(CONNECT) and not enabled(LOGIN)
-    assert enabled(CHECK_GUILD) and enabled(CLEAR), "tasks and clear remain responsive while waiting"
+    assert not any(map(enabled, TASKS + MARKET_OPTIONS)) and enabled(CLEAR)
     log_has("登录流程完成：已进入 XXL 游戏大厅（1080×1920）。", 15)
     log_has("本次启动：XXL 正式版（com.nightfun.xxlwoofia）。")
     log_has("更新确认点击 0 次，点击 TAP TO START 1 次，弹窗点击 0 次，弹窗返回 0 次，账号密码自动登录 0 次。")
@@ -1494,6 +1592,11 @@ def test(adb, appdata):
         assert not (clear / name).exists(), name
     (clear / "loginform").unlink()
     passed("multi-task queue stops immediately after a failure and skips remaining checked tasks")
+
+    check_queue_guard(adb)
+    click(REFRESH)
+    wait(lambda: enabled(REFRESH) and send(DEVICES, LB_GETCOUNT) == 4, "fresh target")
+    select_device(1)
 
     # Restore the initial login focus before the remaining shared panel checks.
     for i in MARKET_OPTIONS:
