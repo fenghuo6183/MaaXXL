@@ -1,5 +1,6 @@
 pub mod adb;
 pub mod guild;
+pub mod guild_sim;
 mod help;
 pub mod inspect;
 pub mod login;

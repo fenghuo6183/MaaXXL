@@ -5,6 +5,7 @@ compile_error!("MaaXXL requires a Windows x64 target.");
 
 use maa_xxl::adb::{find_adb, Adb, Device, Program, Version, MIN_API};
 use maa_xxl::guild::{self, GuildOutcome};
+use maa_xxl::guild_sim::{Simulation, NAMES as SIM_NAMES};
 use maa_xxl::login::{self, LoginOutcome};
 use maa_xxl::market::{self, MarketOptions, MarketOutcome};
 use maa_xxl::ports::{self, Discovery};
@@ -150,6 +151,12 @@ const WALLPAPER_PATH: usize = 301;
 const WALLPAPER_BROWSE: usize = 302;
 const WALLPAPER_CLEAR: usize = 303;
 const RUN_STATUS: usize = 304;
+const SIM_TOGGLE: usize = 180;
+const SIM_GUILDS: [usize; 3] = [181, 182, 183];
+const SIM_CLAIM: usize = 184;
+const SIM_ALL: usize = 185;
+const SIM_RESET: usize = 186;
+const SIM_ACTIONS: [usize; 3] = [SIM_CLAIM, SIM_ALL, SIM_RESET];
 // One tab stop per task. Keep the check and its pointer target separate from the name.
 const TASK_CHECK_WIDTH: i32 = 40;
 const WM_VIEW_TASK: u32 = WM_APP + 1;
@@ -245,7 +252,8 @@ const QUEST_NOTE: &str = "执行方式：只领取进度 20 宝箱（20 体力�
 const WORK_NOTE: &str = "操作顺序：先识别并点击「一键领取」领取已完成打工的奖励，关闭奖励弹窗；再识别并点击「一键打工」，在弹出的确认面板中提交，最后返回游戏大厅。\r\n按钮不可用时自动跳过对应步骤；点击后未出现预期弹窗、面板或确认结果时会立即停止并提示人工核对，不会重复点击。";
 const SAUSAGE_DESC: &str = "从游戏大厅右侧进入香肠伯页面，在活动开放且今日未领取时点击“掷骰拼一波”免费领取一次体力（+20~180），核对领奖收据与结算结果页后返回大厅；不会点击付费的“直接领香肠”。页面显示今日已领取或非活动时间时直接返回；大厅未找到入口时只提示未找到入口，不推断已领取。";
 const SAUSAGE_NOTE: &str = "免费体力：默认点击“掷骰拼一波”（免费，+20~180 体力），每日一次；不会点击付费的“直接领香肠”。\r\n领奖核对：点击后先等领奖收据，出现时点击空白处关闭；再核对结算结果页（含“获得体力”紫色条），核对后点击左下角返回并确认关闭页。\r\n已领取或非活动时间：页面出现“目前非活动时间或已完成香肠领取”横幅时直接返回大厅，不重复点击。\r\n返回大厅：结算页返回后若停在中间页，会先点主页按钮，再在主界面页按一次返回键；无法确认大厅时停止并提示人工核对。";
-const GUILD_DESC: &str = "进入公会，确认每日签到收据，领取达标档位奖励后返回游戏大厅。离线 Plus 版 1.7.3（构建 19）在游戏大厅会跳过公会。已打开公会页面时可直接运行。不自动加入、申请或创建公会，不许愿、不捐献、不聊天、不参与公会战。";
+const GUILD_DESC: &str =
+    "进入公会确认每日签到收据，不许愿、不捐献。离线 Plus 版 1.7.3（构建 19）可模拟。";
 const GUILD_NOTE: &str = "离线 Plus 版 1.7.3（构建 19）的大厅入口无响应。若已在公会大厅、签到收据或公会任务页，请只勾选公会后运行。停在游戏大厅时，程序会说明原因并继续后续任务。\r\n其他版本从大厅点击一次公会旗帜。若 8 秒后仍未进入公会，程序会跳过该任务，不自动加入、申请或创建公会。\r\n免费边界为确认每日签到收据和领取达标档位奖励。不许愿、不捐献、不聊天、不参与公会战。\r\n公会任务页的“一键领取”两端为金色角标且按钮为亮色时才点击一次。两端灰色且无亮色填色时跳过领取，其余状态报错。\r\n结果复核时等待奖励弹窗关闭，确认按钮转灰后返回游戏大厅。结果不明时停止，不会重复点击。";
 const DONE_LABEL_TEXT: &str = "停在此画面：游戏大厅";
 
@@ -1135,7 +1143,7 @@ struct SceneCache {
     cw: i32,
     ch: i32,
     scale: f32,
-    key: (usize, u8, u8, u8, u8, u8, u32, bool, bool),
+    key: (usize, u8, u8, u8, u8, u8, u32, bool, bool, bool),
 }
 
 struct App {
@@ -1145,6 +1153,8 @@ struct App {
     tab: Cell<u8>,
     settings_section: Cell<usize>,
     focus_task: Cell<usize>,
+    sim_open: Cell<bool>,
+    guild_sim: RefCell<Simulation>,
     sortie_mode: Cell<SortieMode>,
     sortie_difficulty: Cell<StoryDifficulty>,
     devices: RefCell<Vec<Device>>,
@@ -1229,6 +1239,8 @@ pub fn run() -> Result<(), String> {
             tab: Cell::new(0),
             settings_section: Cell::new(NAV_CONNECTION),
             focus_task: Cell::new(0),
+            sim_open: Cell::new(false),
+            guild_sim: RefCell::new(Simulation::default()),
             sortie_mode: Cell::new(SortieMode::Activity),
             sortie_difficulty: Cell::new(StoryDifficulty::Normal),
             devices: RefCell::default(),
@@ -1613,6 +1625,13 @@ impl App {
                 memo,
             ),
             (DETAIL_BODY, w!("EDIT"), "", memo),
+            (SIM_TOGGLE, w!("BUTTON"), "离线公会模拟", button),
+            (SIM_GUILDS[0], w!("BUTTON"), SIM_NAMES[0], button),
+            (SIM_GUILDS[1], w!("BUTTON"), SIM_NAMES[1], button),
+            (SIM_GUILDS[2], w!("BUTTON"), SIM_NAMES[2], button),
+            (SIM_CLAIM, w!("BUTTON"), "一键领取", button),
+            (SIM_ALL, w!("BUTTON"), "模拟全部", button),
+            (SIM_RESET, w!("BUTTON"), "重置模拟", button),
             (
                 DEV_EMPTY,
                 w!("STATIC"),
@@ -1712,6 +1731,12 @@ impl App {
                 visible[DEV_EMPTY] = self.devices.borrow().is_empty();
             } else {
                 visible[DETAIL_BODY] = true;
+                if self.focus_task.get() == 1 {
+                    visible[SIM_TOGGLE] = true;
+                    for id in SIM_GUILDS.into_iter().chain(SIM_ACTIONS) {
+                        visible[id] = self.sim_open.get();
+                    }
+                }
                 if self.focus_task.get() == 7 {
                     for id in MARKET_OPTION_IDS {
                         visible[id] = true;
@@ -1855,9 +1880,60 @@ impl App {
         })
     }
 
+    fn sim_active(&self) -> bool {
+        self.tab.get() == PAGE_DAILY && self.focus_task.get() == 1 && self.sim_open.get()
+    }
+
+    unsafe fn show_guild_panel(&self) {
+        if self.sim_open.get() {
+            self.set(PANEL_TITLE, "公会 · 离线模拟");
+            self.set(
+                PANEL_DESC,
+                "点击公会名称进入，或点「模拟全部」。不连接设备，不发放游戏奖励。",
+            );
+            self.set(SIM_TOGGLE, "退出模拟，返回公会设置");
+            let details = self.guild_sim.borrow().details();
+            self.set(DETAIL_BODY, &details);
+        } else {
+            self.set(PANEL_TITLE, "任务设置 · 公会");
+            self.set(PANEL_DESC, GUILD_DESC);
+            self.set(SIM_TOGGLE, "离线公会模拟");
+            self.set(DETAIL_BODY, GUILD_NOTE);
+        }
+    }
+
+    unsafe fn simulate_guild(&self, id: usize) {
+        let message = {
+            let mut sim = self.guild_sim.borrow_mut();
+            match id {
+                SIM_CLAIM => sim.claim(),
+                SIM_RESET => {
+                    sim.reset();
+                    Some("已恢复三个示例公会的初始进度。".to_owned())
+                }
+                SIM_ALL => {
+                    let (signs, claims, gained) = sim.run_all();
+                    Some(format!("已模拟全部公会。签到 {signs} 次，领取 {claims} 次，本次 +{gained} 模拟币。"))
+                }
+                _ => SIM_GUILDS
+                    .iter()
+                    .position(|&key| key == id)
+                    .and_then(|i| sim.enter(i)),
+            }
+        };
+        if let Some(message) = message {
+            self.append_log(&format!("【公会模拟】{message}"));
+            self.show_guild_panel();
+            self.enable_actions();
+        }
+    }
+
     unsafe fn set_focus_task(&self, index: usize) {
         if index >= TASKS.len() {
             return;
+        }
+        if index != 1 {
+            self.sim_open.set(false);
         }
         self.focus_task.set(index);
         let task = &TASKS[index];
@@ -1865,7 +1941,7 @@ impl App {
         self.set(PANEL_DESC, task.desc);
         if index > 0 {
             if index == 1 {
-                self.set(DETAIL_BODY, GUILD_NOTE);
+                self.show_guild_panel();
             } else if index == 6 {
                 self.set(DETAIL_BODY, QUEST_NOTE);
             } else if index == 8 {
@@ -2290,7 +2366,44 @@ impl App {
             );
         } else {
             let inner = g.detail_box.inset(10, 10);
-            if self.focus_task.get() == 7 {
+            if self.focus_task.get() == 1 {
+                let row_h = 34;
+                let gap = 8;
+                let toggle_y = inner.bottom() - row_h;
+                self.place(
+                    SIM_TOGGLE,
+                    B4 {
+                        y: toggle_y,
+                        h: row_h,
+                        ..inner
+                    },
+                );
+                let mut body = B4 {
+                    h: inner.h - row_h - gap,
+                    ..inner
+                };
+                if self.sim_open.get() {
+                    let actions_y = toggle_y - gap - row_h;
+                    for (ids, y) in [(SIM_GUILDS, inner.y), (SIM_ACTIONS, actions_y)] {
+                        for (i, id) in ids.into_iter().enumerate() {
+                            let left = inner.x + (inner.w + gap) * i as i32 / 3;
+                            let right = inner.x + (inner.w + gap) * (i as i32 + 1) / 3 - gap;
+                            self.place(
+                                id,
+                                B4 {
+                                    x: left,
+                                    y,
+                                    w: right - left,
+                                    h: row_h,
+                                },
+                            );
+                        }
+                    }
+                    body.y += row_h + gap;
+                    body.h = actions_y - gap - body.y;
+                }
+                self.place(DETAIL_BODY, body);
+            } else if self.focus_task.get() == 7 {
                 self.place(
                     DETAIL_BODY,
                     B4 {
@@ -2655,6 +2768,7 @@ impl App {
             self.wallpaper_version.get(),
             self.port_focused(),
             check_state(AUTO_DETECT),
+            self.sim_active(),
         );
         {
             let sc = self.scene.borrow();
@@ -2976,7 +3090,9 @@ impl App {
             self.fonts().small_bold,
             DT_RIGHT | DT_VCENTER | DT_SINGLELINE,
         );
-        let (fg, label) = if supported {
+        let (fg, label) = if self.sim_active() {
+            (ACCENT_DARK, "模拟中")
+        } else if supported {
             (ACCENT_DARK, "已接入")
         } else {
             (MUTED, "待开发")
@@ -3295,7 +3411,17 @@ impl App {
         let primary = id == LOGIN;
         let mode_selected = mode_from_control(id) == Some(self.sortie_mode.get());
         let diff_selected = diff_from_control(id) == Some(self.sortie_difficulty.get());
-        let soft = matches!(id, ALL | CONNECT | SORTIE_ACTION) || mode_selected || diff_selected;
+        let sim_selected = SIM_GUILDS.contains(&id)
+            && self
+                .guild_sim
+                .borrow()
+                .selected()
+                .is_some_and(|i| SIM_GUILDS[i] == id);
+        let soft = matches!(id, ALL | CONNECT | SORTIE_ACTION | SIM_ALL)
+            || (id == SIM_TOGGLE && !self.sim_open.get())
+            || sim_selected
+            || mode_selected
+            || diff_selected;
         let ghost = matches!(id, CLEAR);
         let (bg, border, fg) = if primary && !enabled {
             (ACCENT_SOFT, Some(ACCENT_LINE), rgb(150, 202, 178))
@@ -3805,7 +3931,10 @@ impl App {
     }
 
     unsafe fn update_status(&self, selected: Option<&Device>) {
-        let status = if let Some(run) = self.active.borrow().as_ref() {
+        let status = if self.sim_active() {
+            "仅在本机模拟    真实任务已禁用\r\n进度保留至本次程序退出，重置模拟可从头开始。"
+                .to_owned()
+        } else if let Some(run) = self.active.borrow().as_ref() {
             let total = run.tasks.len();
             let current = total - self.queue.borrow().len();
             let waiting = if current == total {
@@ -3894,11 +4023,29 @@ impl App {
         let on_battle = self.tab.get() == PAGE_BATTLE;
         let count = runnable_count(sortie_mode);
         let runnable = count > 0 && (!check_state(CHECK_SORTIE) || sortie_mode.available());
-        self.set(LOGIN, &format!("运行所选任务（{count}）"));
+        let simulation = self.sim_active();
+        if simulation {
+            self.set(LOGIN, "真实任务已禁用");
+        } else {
+            self.set(LOGIN, &format!("运行所选任务（{count}）"));
+        }
         EnableWindow(
             self.control(LOGIN),
-            (idle && ready && runnable && on_daily) as i32,
+            (idle && ready && runnable && on_daily && !simulation) as i32,
         );
+        for id in SIM_GUILDS
+            .into_iter()
+            .chain(SIM_ACTIONS)
+            .chain([SIM_TOGGLE])
+        {
+            let enabled = idle
+                && on_daily
+                && focus == 1
+                && (id == SIM_TOGGLE || simulation)
+                && (id != SIM_CLAIM || self.guild_sim.borrow().can_claim());
+            EnableWindow(self.control(id), enabled as i32);
+            InvalidateRect(self.control(id), ptr::null(), 1);
+        }
         let editing_sortie = (on_daily && focus == 3) || on_battle;
         for id in SORTIE_MODE_CONTROLS {
             EnableWindow(self.control(id), (idle && editing_sortie) as i32);
@@ -4034,6 +4181,22 @@ impl App {
             return;
         }
         match (id, event) {
+            (SIM_TOGGLE, 0) if self.tab.get() == PAGE_DAILY && self.focus_task.get() == 1 => {
+                self.sim_open.set(!self.sim_open.get());
+                self.show_guild_panel();
+                self.layout();
+                self.enable_actions();
+                self.append_log(if self.sim_open.get() {
+                    "【公会模拟】已进入本地演练，不会向设备发送操作。"
+                } else {
+                    "【公会模拟】已退出模拟，已恢复真实任务设置。"
+                });
+            }
+            (id, 0)
+                if self.sim_active() && (SIM_GUILDS.contains(&id) || SIM_ACTIONS.contains(&id)) =>
+            {
+                self.simulate_guild(id);
+            }
             (TAB_DAILY, 0) => self.set_tab(PAGE_DAILY),
             (TAB_BATTLE, 0) => self.set_tab(PAGE_BATTLE),
             (TAB_TOOLS, 0) => self.set_tab(PAGE_TOOLS),
@@ -4277,7 +4440,7 @@ impl App {
                     self.start(Request::Diagnose(d));
                 }
             }
-            (LOGIN, 0) if self.tab.get() == PAGE_DAILY => {
+            (LOGIN, 0) if self.tab.get() == PAGE_DAILY && !self.sim_active() => {
                 if let Some(d) = self.selected() {
                     if d.state == "device" {
                         match self.build_checked_requests(&d) {
@@ -4392,7 +4555,8 @@ impl App {
     }
 
     unsafe fn start(&self, request: Request) {
-        if self.pending.borrow().is_some() {
+        // Global refresh shortcuts and delayed device commands bypass button state.
+        if self.sim_active() || self.pending.borrow().is_some() {
             return;
         }
         self.queue.borrow_mut().clear();

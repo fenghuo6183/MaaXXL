@@ -1165,6 +1165,72 @@ def check_four_tabs():
     passed("four tabs order, battle sortie controls, tools connection controls and return to daily")
 
 
+def check_guild_simulation():
+    toggle, pine, star, tide, claim, run_all, reset = range(180, 187)
+    assert visible(toggle) and enabled(toggle) and not visible(claim)
+    checked = [send(i, BM_GETCHECK) for i in TASKS]
+    real_ready = enabled(LOGIN)
+    # The mode badge is painted beside the native title, outside the text control.
+    _, top, left, bottom = client_rect(PANEL_TITLE)
+    badge = (left, top, client_rect(PANEL_DESC)[2], bottom)
+    normal_badge = screenshot("ui-daily-guild.png").crop(badge).convert("RGB").tobytes()
+    click(toggle)
+    assert read(PANEL_TITLE) == "公会 · 离线模拟" and not enabled(LOGIN)
+    assert not enabled(claim) and enabled(run_all)
+    assert "本机模拟" in read(RUN_STATUS) and "真实任务已禁用" in read(LOGIN)
+    # A queued command must not start a device task during local practice.
+    U.SendMessageW(window, 0x111, LOGIN, handle(LOGIN))
+    assert not enabled(LOGIN) and enabled(toggle)
+    assert [read(i) for i in (pine, star, tide)] == ["松风社", "星灯塔", "潮汐港"]
+    check_visible_layout("guild-simulation")
+    # Queue F5 before the reset. Wait for the new result so stale logs cannot pass.
+    before = read(LOG)
+    assert U.PostMessageW(window, 0x100, 0x74, 0)
+    assert U.PostMessageW(window, 0x111, reset, handle(reset))
+    wait(lambda: read(LOG) != before, "simulation after F5")
+    assert "已恢复三个示例公会" in read(LOG)[len(before):], read(LOG)[len(before):]
+    before = read(LOG)
+    click(run_all)
+    report = read(DETAIL_BODY)
+    assert report.count("已领取") == 3 and "220 模拟币" in report
+    for name, amount in [("松风社", 140), ("星灯塔", 80), ("潮汐港", 0)]:
+        assert any(line.startswith(name) and line.endswith(f"+{amount} 模拟币")
+                   for line in report.splitlines()), report
+    assert "签到 1 次，领取 2 次，本次 +220 模拟币" in read(LOG)[len(before):]
+    result = screenshot("ui-guild-simulation.png")
+    assert result.crop(badge).convert("RGB").tobytes() != normal_badge, "stale guild mode badge"
+    before = read(LOG)
+    click(run_all)
+    assert "签到 0 次，领取 0 次，本次 +0 模拟币" in read(LOG)[len(before):]
+    assert read(DETAIL_BODY) == report
+    click(reset)
+    click(pine)
+    assert enabled(claim) and "20 模拟币" in read(DETAIL_BODY)
+    click(claim)
+    assert not enabled(claim) and "140 模拟币" in read(DETAIL_BODY)
+    click(tide)
+    assert not enabled(claim) and "已领取" in read(DETAIL_BODY)
+    click(star)
+    assert enabled(claim) and "已签到" in read(DETAIL_BODY)
+    click(claim)
+    click(pine)
+    assert not enabled(claim) and "220 模拟币" in read(DETAIL_BODY)
+    click(TAB_SETTINGS)
+    assert not any(visible(i) for i in range(toggle, reset + 1))
+    click(TAB_DAILY)
+    assert "220 模拟币" in read(DETAIL_BODY) and not enabled(LOGIN)
+    click(reset)
+    assert "0 模拟币" in read(DETAIL_BODY) and "待签到" in read(DETAIL_BODY)
+    click(toggle)
+    assert read(PANEL_TITLE) == "任务设置 · 公会" and not visible(pine)
+    assert enabled(LOGIN) == real_ready
+    restored = screenshot("ui-guild-restored.png")
+    assert restored.crop(badge).convert("RGB").tobytes() == normal_badge
+    assert [send(i, BM_GETCHECK) for i in TASKS] == checked
+    context = "device selected" if real_ready else "no device"
+    passed(f"local guild simulation ({context}): sign, claim, reset, badge, F5 and queue isolation")
+
+
 def test(adb, appdata):
     # Initial state: startup fill of the isolated ADB path, default daily tab.
     log_has("已载入 ADB：")
@@ -1237,6 +1303,9 @@ def test(adb, appdata):
     assert send(CHECK_LOGIN, BM_GETCHECK) == 1
     for i in TASKS[1:]:
         assert send(i, BM_GETCHECK) == 0, i
+    task_pointer(1)  # Open the demo by name, without enrolling the real guild task.
+    assert not send(CHECK_GUILD, BM_GETCHECK)
+    check_guild_simulation()
     click(CHECK_GUILD)
     assert read(PANEL_TITLE) == "任务设置 · 公会"
     log_has("已勾选“公会”。")
@@ -1252,7 +1321,6 @@ def test(adb, appdata):
     assert visible(LOGIN) and not enabled(LOGIN) and not visible(DEVICES) and not visible(PATH) and not visible(DEV_LABEL)
     assert send(CHECK_GUILD, BM_GETCHECK) == 1 and send(CHECK_LOGIN, BM_GETCHECK) == 1
     check_visible_layout("daily-guild")
-    screenshot("ui-daily-guild.png")
     click(CHECK_GUILD)
     assert send(CHECK_GUILD, BM_GETCHECK) == 0 and send(CHECK_LOGIN, BM_GETCHECK) == 1
     log_has("已取消勾选“公会”；其他已勾选任务仍会继续执行。")
@@ -1646,6 +1714,13 @@ def test(adb, appdata):
     assert enabled(LOGIN)
     click(CLEAR)
     wait(lambda: read(LOG) == "", "log cleared for guild run")
+    device_before = send(DEVICES, LB_GETCURSEL)
+    assert device_before >= 0
+    check_guild_simulation()
+    assert send(DEVICES, LB_GETCURSEL) == device_before and enabled(LOGIN)
+    assert not (clear / "guild_taps").exists() and not (clear / "unknown_tap").exists()
+    click(CLEAR)
+    wait(lambda: read(LOG) == "", "fresh log after simulation")
     click(LOGIN)
     log_has("运行任务“公会”：127.0.0.1:16384（已加入时确认每日签到收据并领取一次达标档位奖励；未加入或入口无响应时跳过；不许愿、不捐献）")
     log_has("公会流程完成：签到确认 1 次，一键领取 1 次。", 40)
