@@ -219,7 +219,10 @@ def all_child_ids():
 
 def check_visible_layout(label):
     cw, ch = client_size()
-    ids = [i for i in range(100, 180) if U.GetDlgItem(window, i) and visible(i)]
+    ids = [i for i in all_child_ids() if visible(i)]
+    wallpaper_ids = set(range(300, 304))
+    assert set(ids) & wallpaper_ids == (wallpaper_ids if visible(SETTINGS_TITLE) else set()), label
+    assert RUN_STATUS in ids and all((i in ids) == visible(TASKS_TITLE) for i in VIEWS)
     rects = {i: client_rect(i) for i in ids}
     for i, (x1, y1, x2, y2) in rects.items():
         assert x1 >= 0 and y1 >= 0 and x2 <= cw + 1 and y2 <= ch + 1, (label, i, rects[i], cw, ch)
@@ -238,7 +241,15 @@ def screenshot(name):
     time.sleep(0.08)
     assert U.RedrawWindow(window, None, None, 0x185)  # invalidate, erase, children, now
     C.windll.dwmapi.DwmFlush()
-    image = ImageGrab.grab(window=window)
+    def read_client():
+        try:
+            return ImageGrab.grab(window=window)
+        except OSError:
+            if not U.IsWindow(window) or not U.IsWindowVisible(window):
+                raise
+            C.windll.dwmapi.DwmFlush()
+            return None
+    image = wait(read_client, f"native screenshot {name}", 3)
     image.save(ART / name)
     colors = image.convert("RGB").getcolors(4_000_000) or []
     assert len(colors) > 20, (name, len(colors))
@@ -269,6 +280,10 @@ def choose(button, path):
     assert enabled(button)
     U.PostMessageW(handle(button), BM_CLICK, 0, 0)
     dialog = wait(find_dialog, "file dialog")
+    if path is None:
+        U.PostMessageW(dialog, 0x10, 0, 0)
+        wait(lambda: not U.IsWindow(dialog), "file selection cancelled", 5)
+        return
     def find_edit():
         edits = []
         @callback
@@ -285,6 +300,7 @@ def choose(button, path):
     assert U.SendMessageW(field, 12, 0, C.addressof(name))
     U.PostMessageW(U.GetDlgItem(dialog, 1), BM_CLICK, 0, 0)
     wait(lambda: not U.IsWindow(dialog), "file selected", 5)
+    wait(lambda: U.IsWindowEnabled(window), "dialog released window")
 
 def base_cover(template_dir):
     canvas = Image.new("RGB", (1080, 1920), (15, 22, 30))
@@ -836,6 +852,60 @@ def check_queue_guard(adb, capture=screenshot):
     click(NONE)
 
 
+def check_wallpaper_recovery(sdk, appdata, restart):
+    """The test owns this SDK, its synthetic files and its private LOCALAPPDATA."""
+    config = appdata / "MaaXXL" / "wallpaper.txt"
+    assert not config.exists()
+    pic = sdk / "sample.png"
+    Image.new("RGB", (240, 140), "black").save(pic)
+    bad = sdk / "damaged.png"
+    bad.write_bytes(b"invalid")
+    click(TAB_SETTINGS)
+    choose(302, None)
+    assert not read(301) and not enabled(303)
+    click(CLEAR)
+    choose(302, pic)
+    wait(lambda: enabled(303) and "已设置并保存" in read(LOG), "picture persisted")
+    assert Path(config.read_text(encoding="utf-8")) == pic
+    screenshot("after-dark.png")
+    choose(302, bad)
+    wait(lambda: "已保留原壁纸" in read(LOG), "bad image retained previous wallpaper")
+    assert str(pic) not in read(LOG) and str(bad) not in read(LOG)
+    assert Path(read(301)) == pic
+    screenshot("after-bad.png")
+    restart()
+    click(TAB_SETTINGS)
+    assert Path(read(301)) == pic and enabled(303)
+    restart(lambda: pic.rename(sdk / "moved.png"))
+    click(TAB_SETTINGS)
+    assert "原图片不可用" in read(300) and enabled(303) and read(302) == "重新选择"
+    assert str(pic) not in read(LOG)
+    screenshot("after-missing.png")
+    click(303)
+    assert not enabled(303) and not config.exists() and not read(301)
+    restart()
+    click(TAB_SETTINGS)
+    assert not read(301) and "原图片不可用" not in read(LOG)
+    screenshot("after-default.png")
+    passed("wallpaper cancel, invalid image, restart, missing image, restore and restart")
+
+    # A directory in the file slot makes both write and delete fail without changing ACLs.
+    config.mkdir()
+    click(CLEAR)
+    choose(302, sdk / "moved.png")
+    wait(lambda: "本次有效，未能保存" in read(LOG), "write failure")
+    assert config.is_dir() and enabled(303) and read(301) and "已设置并保存" not in read(LOG)
+    screenshot("after-write.png")
+    click(303)
+    assert "未能清除" in read(LOG) and enabled(303) and read(301)
+    screenshot("after-delete.png")
+    config.rmdir()
+    click(303)
+    assert not read(301) and not enabled(303)
+    passed("wallpaper failed persistence, failed deletion and retry")
+    click(TAB_DAILY)
+
+
 def test(adb, appdata):
     # Initial state: startup fill of the isolated ADB path, default daily tab.
     log_has("已载入 ADB：")
@@ -867,7 +937,7 @@ def test(adb, appdata):
     passed("startup tab texts, login panel, log timestamp and removed recognition controls")
 
     # Native control contract: owner-drawn buttons keep BUTTON semantics; log stays a memo.
-    for i in OWNER_BUTTONS:
+    for i in OWNER_BUTTONS + VIEWS + [302, 303]:
         assert class_name(i) == "Button", (i, class_name(i))
         st = style(i)
         assert st & 0xF == 0xB, (i, hex(st))  # BS_OWNERDRAW
@@ -893,7 +963,7 @@ def test(adb, appdata):
     rects, cw, ch = check_visible_layout("daily-login")
     for a, b in [(CHECK_LOGIN, PANEL_TITLE)]:
         assert rects[a][2] <= rects[b][0], (rects[a], rects[b])
-    assert rects[TASKS_TITLE][1] < rects[CHECK_LOGIN][1] and rects[TASKS_TITLE][2] <= rects[CHECK_LOGIN][2]
+    assert rects[TASKS_TITLE][1] < rects[CHECK_LOGIN][1] and rects[TASKS_TITLE][2] <= rects[VIEWS[0]][2]
     assert max(rects[i][2] for i in [CHECK_LOGIN, ALL, NONE]) < min(rects[i][0] for i in [PANEL_TITLE, PANEL_DESC, PATH_LABEL, PORT_LABEL, DONE_LABEL])
     assert max(rects[i][2] for i in [PANEL_TITLE, PANEL_DESC, DEVICES, PATH_LABEL, PATH, BROWSE, PORT_LABEL, PORT, ACCOUNT_LABEL, ACCOUNT, PASSWORD_LABEL, PASSWORD, SAVE, CONNECT, REFRESH, DIAGNOSE, DONE_LABEL]) < rects[LOG][0]
     assert rects[SAVE][3] <= rects[CONNECT][1], "credentials row sits above connection buttons"
@@ -974,7 +1044,8 @@ def test(adb, appdata):
     click(TAB_SETTINGS)
     assert visible(SETTINGS_TITLE) and visible(SETTINGS_HELP) and ctrl_text(SETTINGS_TITLE) == "连接设置"
     settings_help = ctrl_text(SETTINGS_HELP)
-    assert "在“日常”页勾选任务（可多选）后点击“运行任务”" in settings_help
+    assert "点击右下角“运行所选任务”" in settings_help and "仅运行出击" in settings_help
+    assert class_name(SETTINGS_HELP) == "Edit" and style(SETTINGS_HELP) & 0x800
     assert "顺序为 登录 → 公会 → 任务 → 打工 → 香肠伯 → 召唤 → 市集 → 出击" in settings_help
     assert "公会只确认每日免费签到收据并领取一次达标档位奖励，不许愿、不捐献、不参与公会战。" in settings_help
     for i in TASKS + MARKET_OPTIONS + SORTIE_PANEL + [ALL, NONE, TASKS_TITLE, PANEL_TITLE, PANEL_DESC, DETAIL_BODY, DEV_LABEL, DEVICES,
@@ -1690,10 +1761,10 @@ def test(adb, appdata):
     log_has("ADB 路径已更改，请确认后刷新设备列表。")
     edit(PATH, f'"{adb}"')
     log_has("ADB 路径已更改，请确认后刷新设备列表。")
+    click(CLEAR)
     click(REFRESH)
-    log_has("已刷新，发现 4 台本机设备。")
-    assert send(DEVICES, LB_GETCOUNT) == 4
-    wait(lambda: enabled(REFRESH), "quoted path refresh idle")
+    wait(lambda: enabled(REFRESH) and send(DEVICES, LB_GETCOUNT) == 4, "quoted path refresh idle")
+    assert "已刷新，发现 4 台本机设备。" in read(LOG)
     passed("path edit invalidates devices; file dialog selects mock adb; quoted path works")
 
     # Resize to minimum and wide; controls stay inside client and never overlap.
@@ -1706,11 +1777,21 @@ def test(adb, appdata):
         assert rects[LOGIN][1] < ch and rects[LOGIN][2] <= cw + 1 and rects[LOG][3] > ch - round(110 * scale)
         assert rects[LOGIN][1] > rects[LOG][3], "run task button stays below the log card at minimum size"
         screenshot("ui-min.png")
+        click(TAB_SETTINGS)
+        check_visible_layout("settings-min")
+        send(SETTINGS_HELP, 0x115, 7)  # WM_VSCROLL, SB_BOTTOM
+        assert send(SETTINGS_HELP, 0xCE) > 0
+        screenshot("ui-settings-end.png")
+        click(TAB_DAILY)
         assert U.SetWindowPos(window, 0, 0, 0, round(1400 * scale), round(900 * scale), 0x16)
         wait(lambda: client_size()[0] > round(1360 * scale), "wide resize", 3)
         time.sleep(0.2)
         check_visible_layout("daily-wide")
         screenshot("ui-wide.png")
+        click(TAB_SETTINGS)
+        check_visible_layout("settings-wide")
+        screenshot("ui-settings-wide.png")
+        click(TAB_DAILY)
     finally:
         pass
     passed("minimum and wide resize keep three columns, bounds and non-overlap")
@@ -1757,6 +1838,20 @@ def main():
         window = None
         try:
             window = wait(find, "main window")
+            def restart(between=None):
+                global window, proc
+                wait(lambda: enabled(REFRESH), "idle before restart")
+                U.PostMessageW(window, 0x10, 0, 0)
+                assert proc.wait(timeout=8) == 0
+                window = None
+                if between:
+                    between()
+                proc = subprocess.Popen([str(EXE)], env=fixture_env)
+                window = wait(find, "restart window")
+                wait(lambda: enabled(REFRESH) and Path(read(PATH)) == adb, "isolated restart")
+
+            check_wallpaper_recovery(sdk, appdata, restart)
+            restart()
             test(adb, appdata)
         except Exception:
             try:
