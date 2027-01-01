@@ -50,7 +50,7 @@ use windows_sys::{
                 GetOpenFileNameW, OFN_DONTADDTORECENT, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR,
                 OFN_PATHMUSTEXIST, OPENFILENAMEW,
             },
-            Controls::{DRAWITEMSTRUCT, MEASUREITEMSTRUCT},
+            Controls::{GetComboBoxInfo, COMBOBOXINFO, DRAWITEMSTRUCT, MEASUREITEMSTRUCT},
             HiDpi::{
                 GetDpiForSystem, GetDpiForWindow, SetProcessDpiAwareness,
                 SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
@@ -141,13 +141,11 @@ const RUN_STATUS: usize = 304;
 // One tab stop per task. Keep the check and its pointer target separate from the name.
 const TASK_CHECK_WIDTH: i32 = 40;
 const WM_VIEW_TASK: u32 = WM_APP + 1;
-// Combo-box messages and notifications are not exposed by every windows-sys
-// feature set used by this project, so keep the stable Win32 values local.
-const CB_ADDSTRING_RAW: u32 = 0x0143;
-const CB_RESETCONTENT_RAW: u32 = 0x014B;
-const CBS_DROPDOWN_RAW: u32 = 0x0002;
-const CBS_AUTOHSCROLL_RAW: u32 = 0x0040;
-const CBN_SELCHANGE_RAW: u32 = 1;
+const PORT_PREFIX: &str = "127.0.0.1:";
+const FIELD_PAD: i32 = 12;
+const PORT_ROW: i32 = 32;
+const DEVICE_ROW: i32 = 42;
+const DEVICE_PAD: i32 = 3;
 const RUN_ORDER: [usize; 8] = [0, 1, 6, 4, 8, 5, 7, 3];
 const NAV_CONNECTION: usize = 314;
 const NAV_WALLPAPER: usize = 315;
@@ -212,6 +210,7 @@ const ACCENT_SOFT2: u32 = rgb(241, 248, 245);
 const ACCENT_LINE: u32 = rgb(199, 224, 212);
 const BORDER: u32 = rgb(224, 231, 226);
 const FIELD_BORDER: u32 = rgb(215, 223, 217);
+const PORT_BORDER: u32 = rgb(187, 204, 194);
 const LOG_BG: u32 = rgb(248, 250, 248);
 const PILL_BG: u32 = rgb(238, 242, 239);
 const DISABLED_TEXT: u32 = rgb(159, 178, 168);
@@ -750,7 +749,7 @@ impl Geometry {
         // The device chooser only needs a couple of rows. Letting it consume
         // all remaining space made the connection fields look detached from
         // the rest of the card, especially on the default 1200×800 window.
-        let dev_box_h = (path_label_y - 10 - dev_box_y).clamp(72, 92);
+        let dev_box_h = (path_label_y - 10 - dev_box_y).clamp(72, 2 * DEVICE_ROW + 2 * DEVICE_PAD);
         let dev_box = B4 {
             x: middle.x + 22,
             y: dev_box_y,
@@ -787,7 +786,7 @@ impl Geometry {
             x: set_card.x + 24,
             y: top + 304,
             w: set_card.w - 48,
-            h: (set_card.h - 328).clamp(88, 132),
+            h: (set_card.h - 328).clamp(88, 3 * DEVICE_ROW + 2 * DEVICE_PAD),
         };
         let set_path_box = B4 {
             x: set_card.x + 24,
@@ -902,7 +901,6 @@ struct Fonts {
     semibold: HFONT,
     small: HFONT,
     small_bold: HFONT,
-    label: HFONT,
     label_bold: HFONT,
     section: HFONT,
     title: HFONT,
@@ -917,7 +915,6 @@ impl Fonts {
             semibold: font(14, FW_SEMIBOLD, scale),
             small: font(12, FW_NORMAL, scale),
             small_bold: font(12, FW_SEMIBOLD, scale),
-            label: font(13, FW_NORMAL, scale),
             label_bold: font(13, FW_SEMIBOLD, scale),
             section: font(16, FW_SEMIBOLD, scale),
             title: font(21, FW_SEMIBOLD, scale),
@@ -932,7 +929,6 @@ impl Fonts {
             self.semibold,
             self.small,
             self.small_bold,
-            self.label,
             self.label_bold,
             self.section,
             self.title,
@@ -1112,7 +1108,7 @@ struct SceneCache {
     cw: i32,
     ch: i32,
     scale: f32,
-    key: (usize, u8, u8, u8, u8, u8, u32),
+    key: (usize, u8, u8, u8, u8, u8, u32, bool),
 }
 
 struct App {
@@ -1427,13 +1423,29 @@ impl App {
 
     unsafe fn apply_metrics(&self) {
         let s = self.scale.get();
+        // Owner-drawn rows and the editable selection have independent heights.
+        // Reserve the full font height in the edit, including its internal leading.
+        let port = self.control(PORT);
+        let dc = GetDC(port);
+        let old = SelectObject(dc, self.fonts().regular);
+        let mut metrics = mem::zeroed::<TEXTMETRICW>();
+        if GetTextMetricsW(dc, &mut metrics) != 0 {
+            SendMessageW(
+                port,
+                CB_SETITEMHEIGHT,
+                usize::MAX,
+                metrics.tmHeight as isize,
+            );
+        }
+        SelectObject(dc, old);
+        ReleaseDC(port, dc);
+        SendMessageW(port, CB_SETITEMHEIGHT, 0, sp(PORT_ROW) as isize);
         let list = self.control(DEVICES);
         if !list.is_null() {
-            SendMessageW(list, LB_SETITEMHEIGHT, 0, (42.0 * s).round() as isize);
+            SendMessageW(list, LB_SETITEMHEIGHT, 0, sp(DEVICE_ROW) as isize);
         }
         for id in [
             PATH,
-            PORT,
             LOG,
             DETAIL_BODY,
             SORTIE_CHAPTER,
@@ -1446,8 +1458,6 @@ impl App {
             }
             let margin = if id == PATH || id == WALLPAPER_PATH {
                 10.0
-            } else if id == PORT {
-                2.0
             } else if id == LOG || id == SORTIE_CHAPTER || id == SORTIE_STAGE {
                 8.0
             } else {
@@ -1491,7 +1501,10 @@ impl App {
 
     unsafe fn create_controls(&self) -> Result<(), String> {
         let edit = WS_TABSTOP | ES_AUTOHSCROLL as u32;
-        let port_combo = WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWN_RAW | CBS_AUTOHSCROLL_RAW;
+        let port_combo = WS_TABSTOP
+            | WS_VSCROLL
+            | WS_CLIPCHILDREN
+            | (CBS_DROPDOWN | CBS_AUTOHSCROLL | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS) as u32;
         let button = WS_TABSTOP | BS_OWNERDRAW_RAW;
         let list = WS_TABSTOP
             | WS_VSCROLL
@@ -1556,7 +1569,7 @@ impl App {
                 DEV_EMPTY,
                 w!("STATIC"),
                 "未发现设备，点击“刷新”重试",
-                0x0001 | SS_NOPREFIX, // SS_CENTER | SS_NOPREFIX
+                0x0001 | 0x0200 | SS_NOPREFIX, // SS_CENTER | SS_CENTERIMAGE
             ),
             (SORTIE_MODE_STORY, w!("BUTTON"), "主线", button),
             (SORTIE_MODE_SIDE, w!("BUTTON"), "支线", button),
@@ -1591,7 +1604,7 @@ impl App {
             if child.is_null() {
                 return Err("无法创建窗口控件。".into());
             }
-            if class == w!("BUTTON") {
+            if class == w!("BUTTON") || id == PORT {
                 self.attach_widget(child, id);
             }
         }
@@ -1820,6 +1833,46 @@ impl App {
         );
     }
 
+    unsafe fn place_port(&self, field: B4) {
+        // An editable combo's requested height includes the popup. Center its
+        // actual closed height and measure the prefix with the same font.
+        let combo = self.control(PORT);
+        let dc = GetDC(self.hwnd);
+        let prefix = text_width(dc, PORT_PREFIX, self.fonts().regular);
+        ReleaseDC(self.hwnd, dc);
+        let mut rc = mem::zeroed::<RECT>();
+        GetWindowRect(combo, &mut rc);
+        let x = field.x + FIELD_PAD + prefix;
+        MoveWindow(
+            combo,
+            sp(x),
+            sp(field.y) + (sp(field.h) - (rc.bottom - rc.top)) / 2,
+            sp(field.right() - x - 10),
+            sp(field.h) + 6 * sp(PORT_ROW),
+            1,
+        );
+    }
+
+    unsafe fn place_devices(&self, field: B4) {
+        let list = field.inset(5, DEVICE_PAD);
+        // Fractional DPI rounds each row separately. Match that physical height.
+        let rows = list.h / DEVICE_ROW;
+        let height = if list.h == rows * DEVICE_ROW {
+            rows * sp(DEVICE_ROW)
+        } else {
+            sp(list.h)
+        };
+        MoveWindow(
+            self.control(DEVICES),
+            sp(list.x),
+            sp(list.y),
+            sp(list.w),
+            height,
+            1,
+        );
+        self.place(DEV_EMPTY, field.inset(12, (field.h - 24) / 2));
+    }
+
     unsafe fn place_topbar(&self) {
         self.place(
             HEADER,
@@ -1904,16 +1957,7 @@ impl App {
                     h: 20,
                 },
             );
-            self.place(DEVICES, g.dev_box.inset(4, 2));
-            self.place(
-                DEV_EMPTY,
-                B4 {
-                    x: g.dev_box.x + 12,
-                    y: g.dev_box.y + g.dev_box.h / 2 + 4,
-                    w: g.dev_box.w - 24,
-                    h: 24,
-                },
-            );
+            self.place_devices(g.dev_box);
             self.place(
                 PATH_LABEL,
                 B4 {
@@ -1934,15 +1978,7 @@ impl App {
                     h: 20,
                 },
             );
-            self.place(
-                PORT,
-                B4 {
-                    x: g.port_box.x + 88,
-                    y: g.port_box.y + 2,
-                    w: g.port_box.w - 94,
-                    h: 32,
-                },
-            );
+            self.place_port(g.port_box);
             self.place(CONNECT, g.connect);
             self.place(REFRESH, g.refresh);
             self.place(DIAGNOSE, g.diagnose);
@@ -2161,15 +2197,7 @@ impl App {
                 h: 20,
             },
         );
-        self.place(
-            PORT,
-            B4 {
-                x: g.set_port_box.x + 88,
-                y: g.set_port_box.y + 2,
-                w: g.set_port_box.w - 94,
-                h: 32,
-            },
-        );
+        self.place_port(g.set_port_box);
         self.place(CONNECT, g.set_connect);
         self.place(REFRESH, g.set_refresh);
         self.place(DIAGNOSE, g.set_diagnose);
@@ -2191,20 +2219,12 @@ impl App {
                 h: 22,
             },
         );
-        self.place(DEVICES, g.set_devices.inset(6, 6));
-        self.place(
-            DEV_EMPTY,
-            B4 {
-                x: g.set_devices.x + 16,
-                y: g.set_devices.y + (g.set_devices.h - 24) / 2,
-                w: g.set_devices.w - 32,
-                h: 24,
-            },
-        );
+        self.place_devices(g.set_devices);
     }
 
-    unsafe fn attach_widget(&self, child: HWND, _id: usize) {
-        let old = SetWindowLongPtrW(child, GWLP_WNDPROC, button_proc as *const () as isize);
+    unsafe fn attach_widget(&self, child: HWND, id: usize) {
+        let proc = if id == PORT { port_proc } else { button_proc };
+        let old = SetWindowLongPtrW(child, GWLP_WNDPROC, proc as *const () as isize);
         if old != 0 {
             OLD_PROCS.with(|m| {
                 m.borrow_mut().insert(child as isize, old);
@@ -2262,7 +2282,7 @@ impl App {
         }
         let item = &mut *item;
         if item.CtlType == ODT_LISTBOX_RAW && item.CtlID as usize == DEVICES {
-            item.itemHeight = (42.0 * self.scale.get()).round() as u32;
+            item.itemHeight = sp(DEVICE_ROW) as u32;
         }
     }
 
@@ -2326,6 +2346,7 @@ impl App {
             self.pending.borrow().is_some() as u8,
             checked,
             self.wallpaper_version.get(),
+            self.port_focused(),
         );
         {
             let sc = self.scene.borrow();
@@ -2528,6 +2549,33 @@ impl App {
         );
     }
 
+    unsafe fn port_focused(&self) -> bool {
+        let combo = self.control(PORT);
+        let focus = GetFocus();
+        !combo.is_null() && (focus == combo || IsChild(combo, focus) != 0)
+    }
+
+    unsafe fn paint_port(&self, hdc: HDC, field: B4) {
+        let gp = gfx(hdc);
+        if !gp.is_null() {
+            let border = if self.port_focused() {
+                (ACCENT, 255, 1.6)
+            } else {
+                (PORT_BORDER, 255, 1.0)
+            };
+            gp_round_rect(gp, rect_of(field), 9.0, Some((CARD, 255)), Some(border));
+            GdipDeleteGraphics(gp);
+        }
+        draw_text(
+            hdc,
+            PORT_PREFIX,
+            rect_of(field.inset(FIELD_PAD, 0)),
+            INK_2,
+            self.fonts().regular,
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+        );
+    }
+
     unsafe fn paint_daily_cards(&self, hdc: HDC, g: &Geometry) {
         let focus = self.focus_task.get();
         let supported = focus == 0
@@ -2561,13 +2609,6 @@ impl App {
                 gp_round_rect(
                     gp,
                     rect_of(g.path_box),
-                    9.0,
-                    Some((CARD, 255)),
-                    Some((FIELD_BORDER, 255, 1.0)),
-                );
-                gp_round_rect(
-                    gp,
-                    rect_of(g.port_box),
                     9.0,
                     Some((CARD, 255)),
                     Some((FIELD_BORDER, 255, 1.0)),
@@ -2638,19 +2679,7 @@ impl App {
             DT_CENTER | DT_VCENTER | DT_SINGLELINE,
         );
         if focus == 0 {
-            draw_text(
-                hdc,
-                "127.0.0.1:",
-                RECT {
-                    left: g.port_box.x + 12,
-                    top: g.port_box.y,
-                    right: g.port_box.x + 86,
-                    bottom: g.port_box.bottom(),
-                },
-                INK_2,
-                self.fonts().label,
-                DT_LEFT | DT_VCENTER | DT_SINGLELINE,
-            );
+            self.paint_port(hdc, g.port_box);
             draw_text(
                 hdc,
                 "客户端类型：官服",
@@ -2696,7 +2725,7 @@ impl App {
             let fields: &[B4] = match section {
                 NAV_WALLPAPER => &[g.set_wall_box],
                 NAV_HELP => &[],
-                _ => &[g.set_path_box, g.set_port_box, g.set_devices],
+                _ => &[g.set_path_box, g.set_devices],
             };
             for &field in fields {
                 gp_round_rect(
@@ -2728,19 +2757,7 @@ impl App {
             DT_LEFT | DT_VCENTER | DT_SINGLELINE,
         );
         if section == NAV_CONNECTION {
-            draw_text(
-                hdc,
-                "127.0.0.1:",
-                RECT {
-                    left: g.set_port_box.x + 12,
-                    top: g.set_port_box.y,
-                    right: g.set_port_box.x + 86,
-                    bottom: g.set_port_box.bottom(),
-                },
-                INK_2,
-                self.fonts().label,
-                DT_LEFT | DT_VCENTER | DT_SINGLELINE,
-            );
+            self.paint_port(hdc, g.set_port_box);
         }
     }
 
@@ -2820,8 +2837,21 @@ impl App {
         if ds.hDC.is_null() {
             return;
         }
-        self.paint_child_scene(ds.hDC, ds.hwndItem);
         let id = ds.CtlID as usize;
+        // List items share a DC. Restoring the entire control here would
+        // erase every row drawn before the last WM_DRAWITEM.
+        if matches!(id, DEVICES | PORT) {
+            FillRect(ds.hDC, &(*item).rcItem, cached_brush(CARD) as HBRUSH);
+            if ds.itemID == u32::MAX {
+                return;
+            }
+            if id == PORT {
+                self.draw_port_option(ds);
+                return;
+            }
+        } else {
+            self.paint_child_scene(ds.hDC, ds.hwndItem);
+        }
         if id == DEVICES {
             self.draw_list_item(ds);
         } else if matches!(id, TAB_DAILY | TAB_SETTINGS) {
@@ -3140,11 +3170,42 @@ impl App {
         );
     }
 
+    unsafe fn draw_port_option(&self, ds: &DRAWITEMSTRUCT) {
+        let selected = ds.itemState & ODS_SELECTED_RAW != 0;
+        let mut r = ds.rcItem;
+        if selected {
+            let gp = gfx(ds.hDC);
+            if !gp.is_null() {
+                let mut mark = r;
+                InflateRect(&mut mark, -3, -2);
+                gp_round_rect(gp, mark, 6.0, Some((ACCENT_SOFT, 255)), None);
+                gp_check(
+                    gp,
+                    (r.right - 23) as f32,
+                    ((r.top + r.bottom) / 2 - 6) as f32,
+                    12.0,
+                    ACCENT,
+                    1.8,
+                );
+                GdipDeleteGraphics(gp);
+            }
+        }
+        r.left += 11;
+        draw_text(
+            ds.hDC,
+            &list_item_text(ds),
+            r,
+            if selected { ACCENT_DEEP } else { INK },
+            self.fonts().regular,
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+        );
+    }
+
     unsafe fn draw_list_item(&self, ds: &DRAWITEMSTRUCT) {
         let hdc = ds.hDC;
         let rect = ds.rcItem;
         let selected = (ds.itemState & ODS_SELECTED_RAW) != 0;
-        let text = list_item_text(ds.hwndItem, ds.itemID);
+        let text = list_item_text(ds);
         let (serial, state, model) = text
             .split_once("   [")
             .and_then(|(serial, rest)| {
@@ -3534,7 +3595,7 @@ impl App {
     }
 
     unsafe fn reset_port_options(&self) {
-        SendMessageW(self.control(PORT), CB_RESETCONTENT_RAW as u32, 0, 0);
+        SendMessageW(self.control(PORT), CB_RESETCONTENT, 0, 0);
     }
 
     unsafe fn connection_feedback(&self, message: &str) {
@@ -3747,7 +3808,11 @@ impl App {
                     }
                 }
             }
-            (PORT, CBN_SELCHANGE_RAW) => {
+            (PORT, CBN_DROPDOWN | CBN_CLOSEUP | CBN_SETFOCUS | CBN_KILLFOCUS) => {
+                InvalidateRect(self.control(PORT), ptr::null(), 0);
+                InvalidateRect(self.hwnd, ptr::null(), 0);
+            }
+            (PORT, CBN_SELCHANGE) => {
                 self.enable_actions();
             }
             (PATH, EN_CHANGE) => {
@@ -4370,12 +4435,7 @@ impl App {
         self.reset_port_options();
         for port in port_options {
             let label = wide(&port.to_string());
-            SendMessageW(
-                self.control(PORT),
-                CB_ADDSTRING_RAW as u32,
-                0,
-                label.as_ptr() as isize,
-            );
+            SendMessageW(self.control(PORT), CB_ADDSTRING, 0, label.as_ptr() as isize);
         }
         if !connected {
             self.set(PORT, &suggestion.map(|p| p.to_string()).unwrap_or_default());
@@ -4850,15 +4910,79 @@ unsafe fn text_width(hdc: HDC, text: &str, font: HFONT) -> i32 {
     (((rect.right - rect.left).max(0) as f32) / s).round() as i32
 }
 
-unsafe fn list_item_text(hwnd: HWND, index: u32) -> String {
-    let len = SendMessageW(hwnd, LB_GETTEXTLEN, index as usize, 0);
+unsafe fn list_item_text(ds: &DRAWITEMSTRUCT) -> String {
+    let (length, text) = if ds.CtlID as usize == PORT {
+        (CB_GETLBTEXTLEN, CB_GETLBTEXT)
+    } else {
+        (LB_GETTEXTLEN, LB_GETTEXT)
+    };
+    let len = SendMessageW(ds.hwndItem, length, ds.itemID as usize, 0);
     if len < 0 {
         return String::new();
     }
     let mut buf = vec![0u16; len as usize + 1];
-    SendMessageW(hwnd, LB_GETTEXT, index as usize, buf.as_mut_ptr() as isize);
+    SendMessageW(
+        ds.hwndItem,
+        text,
+        ds.itemID as usize,
+        buf.as_mut_ptr() as isize,
+    );
     let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
     String::from_utf16_lossy(&buf[..n])
+}
+
+// Keep the real edit, drop list and button hit testing. Only the area around
+// the edit belongs to us: one border is already painted by the parent.
+unsafe fn paint_port_button(hwnd: HWND, dc: HDC, info: &COMBOBOXINFO) {
+    let mut rc = mem::zeroed::<RECT>();
+    GetClientRect(hwnd, &mut rc);
+    let saved = SaveDC(dc);
+    let edit = info.rcItem;
+    ExcludeClipRect(dc, edit.left, edit.top, edit.right, edit.bottom);
+    FillRect(dc, &rc, cached_brush(CARD) as HBRUSH);
+    let gp = gfx(dc);
+    if !gp.is_null() {
+        let open = SendMessageW(hwnd, CB_GETDROPPEDSTATE, 0, 0) != 0;
+        let color = if IsWindowEnabled(hwnd) == 0 {
+            DISABLED_TEXT
+        } else if open || GetFocus() == info.hwndItem {
+            ACCENT
+        } else {
+            INK_2
+        };
+        let btn = info.rcButton;
+        let x = (btn.left + btn.right) as f32 / (2.0 * ui_scale());
+        let y = rc.bottom as f32 / (2.0 * ui_scale());
+        let dy = if open { -2.5 } else { 2.5 };
+        gp_polyline(
+            gp,
+            &[(x - 5.0, y - dy), (x, y + dy), (x + 5.0, y - dy)],
+            color,
+            255,
+            1.8,
+        );
+        GdipDeleteGraphics(gp);
+    }
+    RestoreDC(dc, saved);
+}
+
+unsafe extern "system" fn port_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if matches!(msg, WM_PAINT | WM_PRINTCLIENT) {
+        let mut info = mem::zeroed::<COMBOBOXINFO>();
+        info.cbSize = mem::size_of::<COMBOBOXINFO>() as u32;
+        if GetComboBoxInfo(hwnd, &mut info) != 0 {
+            if msg == WM_PAINT && wp == 0 {
+                let mut ps = mem::zeroed::<PAINTSTRUCT>();
+                let dc = BeginPaint(hwnd, &mut ps);
+                paint_port_button(hwnd, dc, &info);
+                EndPaint(hwnd, &ps);
+            } else {
+                paint_port_button(hwnd, wp as HDC, &info);
+            }
+            return 0;
+        }
+    }
+    widget_default(hwnd, msg, wp, lp)
 }
 
 unsafe extern "system" fn button_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -4898,6 +5022,10 @@ unsafe extern "system" fn button_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
         }
         return 0;
     }
+    widget_default(hwnd, msg, wp, lp)
+}
+
+unsafe fn widget_default(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let old = OLD_PROCS
         .with(|m| m.borrow().get(&(hwnd as isize)).copied())
         .unwrap_or(0);
