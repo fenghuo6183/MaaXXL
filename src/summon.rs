@@ -12,7 +12,6 @@
 //! 覆盖，首次真实运行会留下逐条日志供核对。
 use crate::adb::{Adb, Device, Frame, Transport};
 use crate::login;
-use std::path::Path;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
@@ -71,12 +70,8 @@ struct Rgba {
 }
 
 fn load_rgba(name: &str) -> Result<Rgba, String> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("assets")
-        .join("summon")
-        .join(name);
-    let data = std::fs::read(&path).map_err(|_| format!("缺少召唤素材：{name}"))?;
-    let mut decoder = png::Decoder::new(&data[..]);
+    let data = crate::resources::template(&format!("summon/{name}"))?;
+    let mut decoder = png::Decoder::new(data);
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
     let mut reader = decoder
         .read_info()
@@ -1037,7 +1032,8 @@ mod tests {
     }
 
     fn lobby_frame() -> Frame {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/login/lobby_market.png");
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/login/lobby_market.png");
         let (w, h, px) = read_rgba(&path);
         assert_eq!((w, h), (220, 100));
         let mut c = Canvas::new(1080, 1920, [50, 50, 50]);

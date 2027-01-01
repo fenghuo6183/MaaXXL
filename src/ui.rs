@@ -172,7 +172,7 @@ const NAV_HELP: usize = 316;
 const NAV_TITLE: usize = 317;
 const CONNECTION_STATUS: usize = 318;
 const WALLPAPER_TITLE: usize = 319;
-const SETTINGS_NAV: [usize; 3] = [NAV_CONNECTION, NAV_WALLPAPER, NAV_HELP];
+const SETTINGS_NAV: [usize; 4] = [NAV_CONNECTION, NAV_WALLPAPER, NAV_UPDATES, NAV_HELP];
 const AUTO_DETECT: usize = 320;
 const INSTANCE: usize = 325;
 const APPLICATION: usize = 326;
@@ -189,6 +189,8 @@ use completion::{Completion, ShutdownCountdown};
 mod completion;
 mod daily_list;
 mod targets;
+mod update_page;
+use update_page::*;
 const TASK_CONTROLS: [usize; 9] = [
     CHECK_LOGIN,
     CHECK_GUILD,
@@ -1174,6 +1176,7 @@ struct App {
     scale: Cell<f32>,
     tab: Cell<u8>,
     settings_section: Cell<usize>,
+    updates: Updates,
     focus_task: Cell<usize>,
     daily: daily_list::DailyList,
     sortie_mode: Cell<SortieMode>,
@@ -1261,6 +1264,7 @@ pub fn run() -> Result<(), String> {
             scale: Cell::new(scale),
             tab: Cell::new(0),
             settings_section: Cell::new(NAV_CONNECTION),
+            updates: Updates::default(),
             focus_task: Cell::new(0),
             daily: daily_list::DailyList::default(),
             sortie_mode: Cell::new(SortieMode::Activity),
@@ -1462,6 +1466,10 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 app.tick_shutdown();
                 0
             }
+            WM_TIMER if wp == UPDATE_TIMER => {
+                app.poll_update();
+                0
+            }
             WM_TIMER if wp == TIMER => {
                 app.poll();
                 0
@@ -1493,19 +1501,21 @@ impl App {
             if child.is_null() {
                 continue;
             }
-            let handle = match id {
-                HEADER => f.title,
-                TASKS_TITLE | PANEL_TITLE | SETTINGS_TITLE | SETTINGS_HELP_TITLE | REPORT_TITLE
-                | WALLPAPER_TITLE | NAV_TITLE | BATTLE_TITLE | TOOLS_TITLE => f.section,
-                PANEL_DESC | SETTINGS_HELP | DETAIL_BODY | BATTLE_DETAIL => f.regular,
-                LOG => f.log,
-                DEV_EMPTY | BATTLE_HINT | TOOLS_HINT => f.small,
-                DONE_LABEL => f.label_bold,
-                PATH_LABEL | PORT_LABEL | DEV_LABEL | APP_LABEL | ROLE_LABEL | WALLPAPER_LABEL => {
-                    f.label_bold
-                }
-                _ => f.regular,
-            };
+            let handle =
+                match id {
+                    HEADER => f.title,
+                    TASKS_TITLE | PANEL_TITLE | SETTINGS_TITLE | SETTINGS_HELP_TITLE
+                    | REPORT_TITLE | WALLPAPER_TITLE | NAV_TITLE | BATTLE_TITLE | TOOLS_TITLE
+                    | UPDATES_TITLE => f.section,
+                    PROGRAM_TITLE | RESOURCES_TITLE => f.semibold,
+                    PANEL_DESC | SETTINGS_HELP | DETAIL_BODY | BATTLE_DETAIL => f.regular,
+                    LOG => f.log,
+                    DEV_EMPTY | BATTLE_HINT | TOOLS_HINT => f.small,
+                    DONE_LABEL => f.label_bold,
+                    PATH_LABEL | PORT_LABEL | DEV_LABEL | APP_LABEL | ROLE_LABEL
+                    | WALLPAPER_LABEL => f.label_bold,
+                    _ => f.regular,
+                };
             SendMessageW(child, WM_SETFONT, handle as usize, 1);
         }
     }
@@ -1614,7 +1624,22 @@ impl App {
             (NAV_TITLE, w!("STATIC"), "设置分类", 0),
             (NAV_CONNECTION, w!("BUTTON"), "连接设置", button),
             (NAV_WALLPAPER, w!("BUTTON"), "界面壁纸", button),
+            (NAV_UPDATES, w!("BUTTON"), "更新", button),
             (NAV_HELP, w!("BUTTON"), "使用说明", button),
+            (UPDATES_TITLE, w!("STATIC"), "更新", 0),
+            (PROGRAM_TITLE, w!("STATIC"), "", 0),
+            (PROGRAM_DESC, w!("STATIC"), "更新 MaaXXL 的功能与界面。新版单独保存，保留原程序和设置。", 0),
+            (PROGRAM_STATUS, w!("STATIC"), "尚未检查程序更新", SS_NOPREFIX),
+            (PROGRAM_CHECK, w!("BUTTON"), "检查更新", button),
+            (PROGRAM_LOCAL, w!("BUTTON"), "选择本地包", button),
+            (PROGRAM_APPLY, w!("BUTTON"), "下载新版", button),
+            (RESOURCES_TITLE, w!("STATIC"), "", 0),
+            (RESOURCES_DESC, w!("STATIC"), "更新用于定位按钮和界面的图像模板。重启 MaaXXL 后生效，不改动游戏文件。", 0),
+            (RESOURCES_STATUS, w!("STATIC"), "尚未检查资源更新", SS_NOPREFIX),
+            (RESOURCES_CHECK, w!("BUTTON"), "检查更新", button),
+            (RESOURCES_LOCAL, w!("BUTTON"), "选择本地包", button),
+            (RESOURCES_APPLY, w!("BUTTON"), "下载资源", button),
+            (RESTORE_RESOURCES, w!("BUTTON"), "恢复内置资源", button),
             (CONNECTION_STATUS, w!("STATIC"), "请确认 ADB 路径后刷新设备列表。", SS_NOPREFIX),
             (WALLPAPER_TITLE, w!("STATIC"), "界面壁纸", 0),
             (AUTO_DETECT, w!("BUTTON"), "自动检测 MuMu", button),
@@ -1742,6 +1767,7 @@ impl App {
         self.apply_metrics();
         self.init_picker();
         self.init_completion()?;
+        self.init_updates();
         for (i, task) in TASKS.iter().enumerate() {
             self.set(REMOVE_TASK + i, &format!("移除{}", task.name));
         }
@@ -1879,6 +1905,7 @@ impl App {
                     WALLPAPER_BROWSE,
                     WALLPAPER_CLEAR,
                 ],
+                NAV_UPDATES => update_page::CONTENT,
                 NAV_HELP => &[SETTINGS_HELP_TITLE, SETTINGS_HELP],
                 _ => &[
                     SETTINGS_TITLE,
@@ -2546,6 +2573,7 @@ impl App {
             );
         }
         let title = match self.settings_section.get() {
+            NAV_UPDATES => UPDATES_TITLE,
             NAV_HELP => SETTINGS_HELP_TITLE,
             NAV_WALLPAPER => WALLPAPER_TITLE,
             _ => SETTINGS_TITLE,
@@ -2560,6 +2588,10 @@ impl App {
             },
         );
         match self.settings_section.get() {
+            NAV_UPDATES => {
+                self.place_updates(card);
+                return;
+            }
             NAV_HELP => {
                 self.place(SETTINGS_HELP, g.help_body);
                 return;
@@ -2646,9 +2678,12 @@ impl App {
         if msg == WM_CTLCOLORSTATIC {
             self.paint_child_scene(hdc, child);
             let fg = match id {
-                DONE_LABEL | RUN_STATUS | CONNECTION_STATUS => ACCENT_DEEP,
+                DONE_LABEL | RUN_STATUS | CONNECTION_STATUS | PROGRAM_STATUS | RESOURCES_STATUS => {
+                    ACCENT_DEEP
+                }
                 HEADER | TASKS_TITLE | PANEL_TITLE | SETTINGS_TITLE | SETTINGS_HELP_TITLE
-                | REPORT_TITLE | WALLPAPER_TITLE | NAV_TITLE | BATTLE_TITLE | TOOLS_TITLE => INK,
+                | REPORT_TITLE | WALLPAPER_TITLE | NAV_TITLE | BATTLE_TITLE | TOOLS_TITLE
+                | UPDATES_TITLE | PROGRAM_TITLE | RESOURCES_TITLE => INK,
                 PATH_LABEL
                 | PORT_LABEL
                 | DEV_LABEL
@@ -3110,9 +3145,21 @@ impl App {
         if !gp.is_null() {
             gp_card(gp, rect_of(rail));
             gp_card(gp, rect_of(card));
+            if section == NAV_UPDATES {
+                gp_line(
+                    gp,
+                    (card.x + 24) as f32,
+                    (card.y + 234) as f32,
+                    (card.right() - 24) as f32,
+                    (card.y + 234) as f32,
+                    BORDER,
+                    255,
+                    1.0,
+                );
+            }
             let fields: &[B4] = match section {
                 NAV_WALLPAPER => &[g.set_wall_box],
-                NAV_HELP => &[],
+                NAV_HELP | NAV_UPDATES => &[],
                 _ => &[g.set_path_box, g.set_devices],
             };
             for &field in fields {
@@ -3128,6 +3175,7 @@ impl App {
         }
         let hint = match section {
             NAV_WALLPAPER => "选择本地图片后立即预览。恢复默认只清除壁纸设置，保留原图。",
+            NAV_UPDATES => "手动检查 GitHub 发布的正式版本，或选择本地更新包。检查时不会自动安装。",
             NAV_HELP => "从连接模拟器到运行任务",
             _ if check_state(AUTO_DETECT) => {
                 "选择运行中的 MuMu，再选择 XXL 应用。大号和小号由你标记。"
@@ -3218,6 +3266,7 @@ impl App {
         }
         let detail = match id {
             NAV_WALLPAPER => "选择图片或恢复默认",
+            NAV_UPDATES => "程序版本与图像模板",
             NAV_HELP => "首次使用与执行顺序",
             _ => "ADB 路径、端口与设备",
         };
@@ -3386,8 +3435,17 @@ impl App {
         let diff_selected = diff_from_control(id) == Some(self.sortie_difficulty.get());
         let pet_selected =
             (id == PET_DAILY_ROUND || PET_ROOM_CONTROLS.contains(&id)) && check_state(id);
-        let soft =
-            matches!(id, CONNECT | SORTIE_ACTION) || mode_selected || diff_selected || pet_selected;
+        let soft = matches!(
+            id,
+            CONNECT
+                | SORTIE_ACTION
+                | PROGRAM_CHECK
+                | RESOURCES_CHECK
+                | PROGRAM_APPLY
+                | RESOURCES_APPLY
+        ) || mode_selected
+            || diff_selected
+            || pet_selected;
         let ghost = matches!(id, CLEAR);
         let (bg, border, fg) = if primary && self.shutdown.active() {
             (if pressed { INK } else { WARN }, None, CARD)
@@ -3753,32 +3811,21 @@ impl App {
     }
 
     unsafe fn choose(&self) -> Option<PathBuf> {
-        use std::os::windows::ffi::OsStringExt;
-        let filter = w!("ADB (adb.exe)\0adb.exe\0程序 (*.exe)\0*.exe\0");
-        let title = w!("选择本机 adb.exe");
-        let mut buf = vec![0u16; 32768];
-        let mut dialog = OPENFILENAMEW {
-            lStructSize: mem::size_of::<OPENFILENAMEW>() as u32,
-            hwndOwner: self.hwnd,
-            lpstrFilter: filter,
-            lpstrTitle: title,
-            lpstrFile: buf.as_mut_ptr(),
-            nMaxFile: buf.len() as u32,
-            Flags: OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_DONTADDTORECENT,
-            ..mem::zeroed()
-        };
-        if GetOpenFileNameW(&mut dialog) != 0 {
-            let end = buf.iter().position(|&c| c == 0)?;
-            return Some(std::ffi::OsString::from_wide(&buf[..end]).into());
-        }
-        None
+        self.choose_file(
+            w!("ADB (adb.exe)\0adb.exe\0程序 (*.exe)\0*.exe\0"),
+            w!("选择本机 adb.exe"),
+        )
     }
 
     unsafe fn choose_wallpaper(&self) -> Option<PathBuf> {
+        self.choose_file(
+            w!("图片 (*.png;*.jpg;*.jpeg;*.bmp)\0*.png;*.jpg;*.jpeg;*.bmp\0所有文件 (*.*)\0*.*\0"),
+            w!("选择界面壁纸"),
+        )
+    }
+
+    unsafe fn choose_file(&self, filter: *const u16, title: *const u16) -> Option<PathBuf> {
         use std::os::windows::ffi::OsStringExt;
-        let filter =
-            w!("图片 (*.png;*.jpg;*.jpeg;*.bmp)\0*.png;*.jpg;*.jpeg;*.bmp\0所有文件 (*.*)\0*.*\0");
-        let title = w!("选择界面壁纸");
         let mut buf = vec![0u16; 32768];
         let mut dialog = OPENFILENAMEW {
             lStructSize: mem::size_of::<OPENFILENAMEW>() as u32,
@@ -3959,7 +4006,8 @@ impl App {
 
     unsafe fn enable_actions(&self) {
         let countdown = self.shutdown.active();
-        let idle = self.pending.borrow().is_none() && !countdown;
+        let idle = self.pending.borrow().is_none() && !countdown && !self.updates.busy();
+        self.enable_updates(idle);
         self.enable_daily_list(idle);
         EnableWindow(self.control(DONE_LABEL), idle.into());
         for id in
@@ -4129,7 +4177,7 @@ impl App {
             self.cancel_shutdown();
             return;
         }
-        if (self.pending.borrow().is_some() || self.shutdown.active())
+        if (self.pending.borrow().is_some() || self.shutdown.active() || self.updates.busy())
             && !TABS.contains(&id)
             && id != CLEAR
         {
@@ -4154,6 +4202,11 @@ impl App {
             return;
         }
         match (id, event) {
+            (
+                PROGRAM_CHECK | PROGRAM_LOCAL | PROGRAM_APPLY | RESOURCES_CHECK | RESOURCES_LOCAL
+                | RESOURCES_APPLY | RESTORE_RESOURCES,
+                0,
+            ) => self.update_command(id),
             (TAB_DAILY, 0) => self.set_tab(PAGE_DAILY),
             (TAB_BATTLE, 0) => self.set_tab(PAGE_BATTLE),
             (TAB_TOOLS, 0) => self.set_tab(PAGE_TOOLS),

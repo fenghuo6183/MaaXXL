@@ -81,15 +81,15 @@ fn templates() -> Result<&'static Templates, String> {
     TEMPLATES
         .get_or_init(|| {
             Ok(Templates {
-                header: decode(include_bytes!("../assets/quest/quest_header.png"))
+                header: decode(crate::resources::template("quest/quest_header.png")?)
                     .map_err(|e| format!("任务页头模板损坏：{e}"))?,
-                back: decode(include_bytes!("../assets/quest/quest_back.png"))
+                back: decode(crate::resources::template("quest/quest_back.png")?)
                     .map_err(|e| format!("任务返回按钮模板损坏：{e}"))?,
-                onekey: decode(include_bytes!("../assets/quest/quest_onekey.png"))
+                onekey: decode(crate::resources::template("quest/quest_onekey.png")?)
                     .map_err(|e| format!("一键领取按钮模板损坏：{e}"))?,
-                chest_plain: decode(include_bytes!("../assets/quest/quest_chest_plain.png"))
+                chest_plain: decode(crate::resources::template("quest/quest_chest_plain.png")?)
                     .map_err(|e| format!("进度宝箱模板损坏：{e}"))?,
-                lobby_quest: decode(include_bytes!("../assets/quest/lobby_quest.png"))
+                lobby_quest: decode(crate::resources::template("quest/lobby_quest.png")?)
                     .map_err(|e| format!("大厅任务入口模板损坏：{e}"))?,
             })
         })

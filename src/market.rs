@@ -13,7 +13,6 @@
 use crate::adb::{Adb, Device, Frame, Transport};
 use crate::login;
 use std::collections::HashSet;
-use std::path::Path;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
@@ -156,12 +155,8 @@ struct Rgba {
 }
 
 fn load_rgba(name: &str) -> Result<Rgba, String> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("assets")
-        .join("market")
-        .join(name);
-    let data = std::fs::read(&path).map_err(|_| format!("缺少市集素材：{name}"))?;
-    let mut decoder = png::Decoder::new(&data[..]);
+    let data = crate::resources::template(&format!("market/{name}"))?;
+    let mut decoder = png::Decoder::new(data);
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
     let mut reader = decoder
         .read_info()

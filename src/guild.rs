@@ -15,7 +15,6 @@
 //! 模板块来自 Higanoneko-MAAXXL（MIT）按当前版本画面（2026-12-27/28 截图，
 //! 720×1280 基准）裁剪的模板，详见 docs/GUILD.md。
 use crate::adb::{Adb, Device, Frame, Transport};
-use std::path::Path;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
@@ -111,12 +110,8 @@ struct Rgba {
 }
 
 fn load_rgba(name: &str) -> Result<Rgba, String> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("assets")
-        .join("guild")
-        .join(name);
-    let data = std::fs::read(&path).map_err(|_| format!("缺少公会素材：{name}"))?;
-    let mut decoder = png::Decoder::new(&data[..]);
+    let data = crate::resources::template(&format!("guild/{name}"))?;
+    let mut decoder = png::Decoder::new(data);
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
     let mut reader = decoder
         .read_info()

@@ -264,43 +264,49 @@ fn templates() -> Result<&'static Templates, String> {
     TEMPLATES
         .get_or_init(|| {
             Ok(Templates {
-                lobby_sortie: decode(include_bytes!("../assets/sortie/lobby_sortie.png"))
+                lobby_sortie: decode(crate::resources::template("sortie/lobby_sortie.png")?)
                     .map_err(|e| format!("大厅出击按钮模板损坏：{e}"))?,
-                sortie_menu: decode(include_bytes!("../assets/sortie/sortie_menu.png"))
+                sortie_menu: decode(crate::resources::template("sortie/sortie_menu.png")?)
                     .map_err(|e| format!("出击菜单模板损坏：{e}"))?,
-                event_list: decode(include_bytes!("../assets/sortie/event_list.png"))
+                event_list: decode(crate::resources::template("sortie/event_list.png")?)
                     .map_err(|e| format!("活动列表模板损坏：{e}"))?,
-                event_lobby: decode(include_bytes!("../assets/sortie/event_lobby.png"))
+                event_lobby: decode(crate::resources::template("sortie/event_lobby.png")?)
                     .map_err(|e| format!("活动页模板损坏：{e}"))?,
-                event_level_header: decode(include_bytes!(
-                    "../assets/sortie/event_level_header.png"
-                ))
+                event_level_header: decode(crate::resources::template(
+                    "sortie/event_level_header.png",
+                )?)
                 .map_err(|e| format!("活动关卡页顶栏模板损坏：{e}"))?,
-                event_level_row: decode(include_bytes!("../assets/sortie/event_level_row.png"))
+                event_level_row: decode(crate::resources::template("sortie/event_level_row.png")?)
                     .map_err(|e| format!("活动关卡行模板损坏：{e}"))?,
-                event_level_row_magic7: decode(include_bytes!(
-                    "../assets/sortie/event_level_row_magic7.png"
-                ))
+                event_level_row_magic7: decode(crate::resources::template(
+                    "sortie/event_level_row_magic7.png",
+                )?)
                 .map_err(|e| format!("魔法-7 关卡行模板损坏：{e}"))?,
-                prepare_sweep: decode(include_bytes!("../assets/sortie/prepare_sweep.png"))
+                prepare_sweep: decode(crate::resources::template("sortie/prepare_sweep.png")?)
                     .map_err(|e| format!("准备页速通模板损坏：{e}"))?,
-                sweep_title: decode(include_bytes!("../assets/sortie/sweep_dialog_title.png"))
+                sweep_title: decode(crate::resources::template("sortie/sweep_dialog_title.png")?)
                     .map_err(|e| format!("速通弹窗标题模板损坏：{e}"))?,
-                sweep_confirm: decode(include_bytes!("../assets/sortie/sweep_dialog_confirm.png"))
-                    .map_err(|e| format!("速通弹窗确定模板损坏：{e}"))?,
-                sweep_done: decode(include_bytes!("../assets/sortie/sweep_result_done.png"))
+                sweep_confirm: decode(crate::resources::template(
+                    "sortie/sweep_dialog_confirm.png",
+                )?)
+                .map_err(|e| format!("速通弹窗确定模板损坏：{e}"))?,
+                sweep_done: decode(crate::resources::template("sortie/sweep_result_done.png")?)
                     .map_err(|e| format!("速通结果完成模板损坏：{e}"))?,
-                energy_item_title: decode(include_bytes!("../assets/sortie/energy_item_title.png"))
-                    .map_err(|e| format!("补充能量道具标题模板损坏：{e}"))?,
-                energy_item_confirm: decode(include_bytes!(
-                    "../assets/sortie/energy_item_confirm.png"
-                ))
+                energy_item_title: decode(crate::resources::template(
+                    "sortie/energy_item_title.png",
+                )?)
+                .map_err(|e| format!("补充能量道具标题模板损坏：{e}"))?,
+                energy_item_confirm: decode(crate::resources::template(
+                    "sortie/energy_item_confirm.png",
+                )?)
                 .map_err(|e| format!("补充能量道具确定模板损坏：{e}"))?,
-                energy_gem_title: decode(include_bytes!("../assets/sortie/energy_gem_title.png"))
-                    .map_err(|e| format!("补充能量钻石标题模板损坏：{e}"))?,
-                energy_gem_confirm: decode(include_bytes!(
-                    "../assets/sortie/energy_gem_confirm.png"
-                ))
+                energy_gem_title: decode(crate::resources::template(
+                    "sortie/energy_gem_title.png",
+                )?)
+                .map_err(|e| format!("补充能量钻石标题模板损坏：{e}"))?,
+                energy_gem_confirm: decode(crate::resources::template(
+                    "sortie/energy_gem_confirm.png",
+                )?)
                 .map_err(|e| format!("补充能量钻石确定模板损坏：{e}"))?,
             })
         })

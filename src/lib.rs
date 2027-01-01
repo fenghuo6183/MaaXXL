@@ -9,11 +9,13 @@ pub mod ports;
 pub mod profiles;
 pub mod quest;
 pub mod queue_order;
+pub mod resources;
 pub mod sausage;
 pub mod sortie;
 pub mod story;
 mod story_ocr;
 pub mod summon;
+pub mod updates;
 pub mod work;
 
 #[cfg(test)]
