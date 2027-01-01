@@ -88,6 +88,8 @@ pub struct GuildOutcome {
     pub sign_actions: u32,
     /// 点击公会任务「一键领取」的次数（已点击记 1，跳过记 0）。
     pub claim_actions: u32,
+    /// 点击大厅公会入口后未进入公会大厅（未加入公会、停在推荐/搜索/申请页，或离线版入口不可用/无响应）时记录原因；此时未执行任何加入、申请、创建或领取动作，后续任务继续执行。
+    pub skipped_reason: Option<String>,
     pub notes: Vec<String>,
 }
 
@@ -565,6 +567,20 @@ fn wait_for<T: Transport>(
 // 流程
 // ---------------------------------------------------------------------------
 
+/// 点击大厅公会入口后的结果：进入可执行的公会页面，或明确跳过（不加入/不申请/不创建）。
+enum GuildEntry {
+    Page(Shot),
+    Skipped(String),
+}
+
+fn entry_skip_reason(still_in_lobby: bool) -> &'static str {
+    if still_in_lobby {
+        "点击大厅的公会入口后游戏仍停留在游戏大厅：当前账号可能未加入公会，或离线版公会入口不可用/无响应。未执行加入、申请、创建或任何领取操作，已跳过公会任务；请先在游戏中加入公会（或确认公会页面能正常打开）后再重试。"
+    } else {
+        "点击大厅的公会入口后未进入公会大厅：当前账号可能未加入公会（停留在推荐/搜索/申请页面），或公会页面未被识别/仍被弹窗遮挡。未执行加入、申请、创建或任何领取操作，已跳过公会任务；请人工核对公会页面后再试。"
+    }
+}
+
 fn tap_template_center<T: Transport>(
     adb: &Adb<T>,
     device: &Device,
@@ -593,7 +609,7 @@ fn establish_guild_page<T: Transport>(
     tpls: &Templates,
     notes: &mut Vec<String>,
     sign_actions: &mut u32,
-) -> Result<Shot, String> {
+) -> Result<GuildEntry, String> {
     let mut shot = capture_shot(adb, device)?;
     let mut entry_tapped_at: Option<Instant> = None;
     let mut target_tapped_at: Option<Instant> = None;
@@ -663,7 +679,7 @@ fn establish_guild_page<T: Transport>(
             }
         }
         if guild_quests_page(&shot.img, tpls) {
-            return Ok(shot);
+            return Ok(GuildEntry::Page(shot));
         }
         if target_tapped_at.is_none() && guild_lobby(&shot.img, tpls) {
             tap_template_center(
@@ -711,13 +727,9 @@ fn establish_guild_page<T: Transport>(
                 });
             }
             if entry_tapped_at.is_some() {
-                return Err(if frame_lobby_ready(&shot, tpls) {
-                    "已点击大厅的公会入口，但游戏仍停留在游戏大厅；请确认模拟器能正常进入公会页面后重试。"
-                        .into()
-                } else {
-                    "已点击大厅的公会入口，但未检测到公会页面（或页面仍被未识别的弹窗遮挡）；请确认模拟器能正常进入公会页面后重试。"
-                        .into()
-                });
+                return Ok(GuildEntry::Skipped(
+                    entry_skip_reason(frame_lobby_ready(&shot, tpls)).into(),
+                ));
             }
             return Err(
                 "当前画面既不是公会页面也不是游戏大厅（或页面仍被未识别的弹窗遮挡）：请先完成登录或手动打开公会页面后重试。"
@@ -785,7 +797,16 @@ pub fn run<T: Transport>(adb: &Adb<T>, device: &Device) -> Result<GuildOutcome, 
     let mut sign_actions = 0u32;
     let mut claim_actions = 0u32;
 
-    let shot = establish_guild_page(adb, device, tpls, &mut notes, &mut sign_actions)?;
+    let shot = match establish_guild_page(adb, device, tpls, &mut notes, &mut sign_actions)? {
+        GuildEntry::Page(shot) => shot,
+        GuildEntry::Skipped(reason) => {
+            return Ok(GuildOutcome {
+                elapsed_ms: started.elapsed().as_millis(),
+                skipped_reason: Some(reason),
+                ..GuildOutcome::default()
+            });
+        }
+    };
     let mut shot = shot;
 
     match claim_state(&shot.img, tpls) {
@@ -876,6 +897,7 @@ pub fn run<T: Transport>(adb: &Adb<T>, device: &Device) -> Result<GuildOutcome, 
         elapsed_ms: started.elapsed().as_millis(),
         sign_actions,
         claim_actions,
+        skipped_reason: None,
         notes,
     })
 }
@@ -1544,6 +1566,38 @@ mod tests {
         assert_eq!(st.taps, vec![HOME_TAP]);
         assert_eq!(st.mode, Mode::QuestsClaimed);
         assert!(has_note(&outcome.notes, "但未确认回到游戏大厅"));
+    }
+
+    #[test]
+    fn unresponsive_guild_entry_skips_without_joining_or_claiming() {
+        // 离线版或未加入公会的账号：点击大厅公会入口后仍停留在大厅。
+        // 只点击一次入口，不尝试加入/申请/创建，也不领取；返回可跳过的结果并保留后续队列。
+        let (fake, shared) = sim(Mode::Home);
+        shared.state.borrow_mut().after_entry = Mode::Home;
+        let adb = Adb(fake);
+        let outcome = run(&adb, &test_device()).unwrap();
+        let st = shared.state.borrow();
+        assert_eq!(st.taps, vec![ENTRY_TAP]);
+        assert_eq!(st.mode, Mode::Home);
+        assert_eq!(outcome.sign_actions, 0);
+        assert_eq!(outcome.claim_actions, 0);
+        assert!(outcome.notes.is_empty());
+        let reason = outcome.skipped_reason.expect("应记录跳过原因");
+        assert!(reason.contains("仍停留在游戏大厅"), "{reason}");
+        assert!(reason.contains("未加入公会"), "{reason}");
+        assert!(reason.contains("离线版"), "{reason}");
+        assert!(reason.contains("未执行加入、申请、创建"), "{reason}");
+    }
+
+    #[test]
+    fn entry_skip_reason_covers_guild_search_or_unknown_page() {
+        let lobby = entry_skip_reason(true);
+        assert!(lobby.contains("仍停留在游戏大厅"), "{lobby}");
+        assert!(lobby.contains("离线版"), "{lobby}");
+        let other = entry_skip_reason(false);
+        assert!(other.contains("未进入公会大厅"), "{other}");
+        assert!(other.contains("推荐/搜索/申请"), "{other}");
+        assert!(other.contains("未执行加入、申请、创建"), "{other}");
     }
 
     #[test]

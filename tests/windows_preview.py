@@ -686,7 +686,10 @@ def write_guild_frames(adb):
     home = guild_page_base()
     blit_guild(home, "lobby_work.png", 628, 470)
     blit_guild(home, "home_flag.png", 87, 1053)
-    home.resize((1080, 1920), Image.BILINEAR).save(adb.with_name("guild-home.png"))
+    home_resized = home.resize((1080, 1920), Image.BILINEAR)
+    with Image.open(ROOT / "assets" / "login" / "lobby_market.png") as lobby_market:
+        home_resized.paste(lobby_market.convert("RGB"), (118, 1458))
+    home_resized.save(adb.with_name("guild-home.png"))
     receipt = guild_page_base()
     blit_guild(receipt, "sign_target.png", 478, 267)
     blit_guild(receipt, "sign_people.png", 155, 511)
@@ -830,7 +833,7 @@ def test(adb, appdata):
     settings_help = ctrl_text(SETTINGS_HELP)
     assert "在“日常”页勾选任务（可多选）后点击“运行任务”" in settings_help
     assert "顺序为 登录 → 公会 → 任务 → 打工 → 香肠伯 → 召唤 → 市集 → 出击" in settings_help
-    assert "公会只确认每日免费签到收据并领取一次达标档位奖励，不许愿、不捐献、不参与公会战。" in settings_help
+    assert "公会已加入时只确认每日免费签到收据并领取一次达标档位奖励，未加入或入口无响应时跳过公会并继续后续任务（不自动加入/申请/创建），不许愿、不捐献、不参与公会战。" in settings_help
     for i in TASKS + MARKET_OPTIONS + SORTIE_PANEL + [ALL, NONE, TASKS_TITLE, PANEL_TITLE, PANEL_DESC, DETAIL_BODY, DEV_LABEL, DEVICES]:
         assert not visible(i), (i, "should be hidden on settings tab")
     assert visible(LOGIN) and not enabled(LOGIN), "run task stays visible but disabled on settings"
@@ -1176,7 +1179,7 @@ def test(adb, appdata):
     click(CLEAR)
     wait(lambda: read(LOG) == "", "log cleared for guild run")
     click(LOGIN)
-    log_has("运行任务“公会”：127.0.0.1:16384（确认每日签到收据并领取一次公会任务达标档位奖励；不许愿、不捐献）")
+    log_has("运行任务“公会”：127.0.0.1:16384（已加入时确认每日签到收据并领取一次达标档位奖励；未加入或入口无响应时跳过；不许愿、不捐献）")
     log_has("公会流程完成：签到确认 1 次，一键领取 1 次。", 40)
     for note in ["· 已确认公会每日签到收据（进入公会时自动签到，仅关闭收据，不消耗资源）。",
                  "· 已点击公会任务“一键领取”，奖励弹窗已出现并关闭。",
@@ -1190,6 +1193,45 @@ def test(adb, appdata):
     assert not (clear / "guild_active").exists()
     screenshot("ui-guild-run.png")
     passed("guild run: confirms sign receipt once, claims once with popup, verifies claimed state and returns to lobby")
+
+    # 公会未加入/离线版入口无响应：点击入口后仍停留在大厅，跳过公会且不加入/申请/创建，队列继续执行后续市集。
+    skip_files = ["unknown_tap", "guild_active", "guild_stage", "guild_taps",
+                  "market_active", "market_mode", "market_page", "market_mask0", "market_mask1",
+                  "market_kind", "market_pending", "market_swipes", "market_taps", "market_swipes_log"]
+    for name in skip_files:
+        (clear / name).unlink(missing_ok=True)
+    click(NONE)
+    log_has("已清空任务勾选。")
+    (clear / "title_tapped").touch()
+    (clear / "guild_active").touch()
+    (clear / "guild_stage").write_text("blocked")
+    click(CHECK_GUILD)
+    log_has("已勾选“公会”。")
+    click(CHECK_MARKET)
+    assert send(CHECK_MARKET, BM_GETCHECK) == 1
+    for i in MARKET_OPTIONS:
+        if send(i, BM_GETCHECK) == 1:
+            click(i)
+            assert send(i, BM_GETCHECK) == 0, i
+    click(CLEAR)
+    wait(lambda: read(LOG) == "", "log cleared for guild skip run")
+    click(LOGIN)
+    log_has("任务队列开始：共 2 项，依次执行 公会 → 市集；任一任务失败将停止后续任务。")
+    log_has("公会流程跳过：点击大厅的公会入口后游戏仍停留在游戏大厅", 30)
+    log_has("当前账号可能未加入公会，或离线版公会入口不可用/无响应", 5)
+    log_has("未执行加入、申请、创建或任何领取操作，已跳过公会任务", 5)
+    log_has("市集流程完成：领取免费商品 1 件，购买付费铃铛 0 件，跳过 0 项。", 40)
+    skip_log = read(LOG)
+    assert "公会流程完成" not in skip_log and "失败：" not in skip_log, skip_log
+    assert skip_log.index("公会流程跳过") < skip_log.index("市集流程完成")
+    assert "任务队列已停止" not in skip_log
+    wait(lambda: enabled(LOGIN) and enabled(REFRESH), "guild skip queue idle", 15)
+    assert (clear / "guild_taps").read_text().splitlines() == ["171 1617"]
+    assert not (clear / "guild_active").exists() and not (clear / "guild_stage").exists()
+    assert (clear / "market_taps").read_text().splitlines() == ["126 782", "689 1214", "540 1824", "56 1818"]
+    assert not (clear / "unknown_tap").exists()
+    screenshot("ui-guild-skip.png")
+    passed("guild skip: unresponsive guild entry stays in lobby, skips without joining, and the queue continues to market")
     # 出击 task panel: four sortie modes, default activity, challenge disabled and story/side descriptions.
     click(CLEAR)
     wait(lambda: read(LOG) == "", "log cleared for sortie panel")

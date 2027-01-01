@@ -204,12 +204,14 @@ class PreviewTest {
         if (stage == "quests") return Path.Combine(here, "guild-quests-claim.png");
         if (stage == "popup") return Path.Combine(here, "guild-popup.png");
         if (stage == "claimed") return Path.Combine(here, "guild-quests-claimed.png");
+        if (stage == "blocked") return Path.Combine(here, "guild-home.png");
         return Path.Combine(here, "guild-home.png");
     }
     static void GuildTap(string here, string coords) {
         File.AppendAllText(Path.Combine(here, "guild_taps"), coords + "\n");
         string stagePath = Path.Combine(here, "guild_stage");
         string stage = GuildStage(here);
+        if (stage == "blocked") return;
         if (stage == "lobby" && Near(coords, "171 1617", 2)) { File.WriteAllText(stagePath, "receipt"); return; }
         if (stage == "receipt" && Near(coords, "539 1233", 2)) { File.WriteAllText(stagePath, "hall"); return; }
         if (stage == "hall" && Near(coords, "777 449", 2)) { File.WriteAllText(stagePath, "quests"); return; }
@@ -318,8 +320,14 @@ class PreviewTest {
                 if (cmd.StartsWith(tapPrefix)) {
                     string coords = cmd.Substring(tapPrefix.Length);
                     if (File.Exists(guildActive)) {
-                        GuildTap(here, coords);
-                        break;
+                        if (GuildStage(here) == "blocked" && !Near(coords, "171 1617", 2)) {
+                            // 公会在离线版入口无响应时会跳过并继续队列；其它任务的首次点击视为离开公会等待态。
+                            RemoveFile(guildActive);
+                            RemoveFile(Path.Combine(here, "guild_stage"));
+                        } else {
+                            GuildTap(here, coords);
+                            break;
+                        }
                     }
                     if (File.Exists(sausageActive)) {
                         SausageTap(here, coords);
