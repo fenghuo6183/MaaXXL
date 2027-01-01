@@ -270,6 +270,14 @@ class PreviewTest {
             case "-s 127.0.0.1:15556 shell getprop ro.build.version.release": Console.WriteLine("9"); break;
             case "-s 127.0.0.1:16384 shell getprop ro.build.version.sdk": Console.WriteLine("35"); break;
             case "-s 127.0.0.1:16384 shell getprop ro.build.version.release": Console.WriteLine("15"); break;
+            case "-s 127.0.0.1:16384 shell dumpsys activity activities":
+                if (File.Exists(Path.Combine(here, "guild_plus")))
+                    Console.WriteLine("  topResumedActivity=ActivityRecord{abc u0 com.nightfun.xxl.offplus/.Game t4}");
+                break;
+            case "-s 127.0.0.1:16384 shell dumpsys package com.nightfun.xxl.offplus":
+                Console.WriteLine("  versionCode=19 minSdk=24 targetSdk=36");
+                Console.WriteLine("  versionName=1.7.3");
+                break;
             case "-s 127.0.0.1:16384 exec-out screencap -p":
                 string hold = Path.Combine(here, "hold_capture");
                 if (File.Exists(hold)) {

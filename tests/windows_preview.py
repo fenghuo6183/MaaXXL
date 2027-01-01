@@ -1244,6 +1244,7 @@ def test(adb, appdata):
     assert "进入公会" in desc and "每日签到收据" in desc and "不许愿、不捐献" in desc
     assert visible(DETAIL_BODY) and enabled(DETAIL_BODY)
     detail = read(DETAIL_BODY)
+    assert "离线 Plus 版 1.7.3（构建 19）" in desc and "只勾选公会" in detail
     for needle in ["每日签到收据", "一键领取", "免费边界", "不许愿", "不捐献", "结果复核", "不会重复点击"]:
         assert needle in detail, needle
     for needle in ["【待开发】", "尚未接入真实流程", "不会向模拟器发送任何操作"]:
@@ -1660,6 +1661,22 @@ def test(adb, appdata):
     assert not (clear / "guild_active").exists()
     screenshot("ui-guild-run.png")
     passed("guild run: confirms sign receipt once, claims once with popup, verifies claimed state and returns to lobby")
+
+    # Plus 版的游戏大厅不发送点击，单独运行也不能把跳过写成完成。
+    (clear / "guild_taps").unlink(missing_ok=True)
+    (clear / "guild_active").touch()
+    (clear / "guild_stage").write_text("blocked")
+    (clear / "guild_plus").touch()
+    click(CLEAR)
+    wait(lambda: read(LOG) == "", "log cleared for offline Plus")
+    click(LOGIN)
+    log_has("公会流程跳过：离线 Plus 版 1.7.3（构建 19）")
+    wait(lambda: enabled(LOGIN) and enabled(REFRESH), "offline Plus idle", 15)
+    assert "未点击、未签到、未领取" in read(LOG)
+    assert "公会流程完成" not in read(LOG) and "失败：" not in read(LOG)
+    assert not (clear / "guild_taps").exists() and not (clear / "unknown_tap").exists()
+    (clear / "guild_plus").unlink()
+    passed("guild: unsupported foreground Plus build sends no taps from home")
 
     # 公会未加入/离线版入口无响应：点击入口后仍停留在大厅，跳过公会且不加入/申请/创建，队列继续执行后续市集。
     skip_files = ["unknown_tap", "guild_active", "guild_stage", "guild_taps",

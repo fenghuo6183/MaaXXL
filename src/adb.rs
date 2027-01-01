@@ -282,9 +282,7 @@ impl<T: Transport> Adb<T> {
         self.screencap(d)
     }
 
-    /// Start the game's launcher activity through Android's monkey command.
-    /// The caller must have explicit authorization to open the game.
-    pub fn launch(&self, d: &Device, package: &str) -> Result<(), String> {
+    fn validate_package(package: &str) -> Result<(), String> {
         if package.is_empty()
             || package.len() > 128
             || !package
@@ -293,6 +291,55 @@ impl<T: Transport> Adb<T> {
         {
             return Err("无效的应用包名。".into());
         }
+        Ok(())
+    }
+
+    /// Match only the foreground app. An installed package or a historical activity
+    /// is not enough. Missing Android diagnostics leave the normal UI flow intact.
+    pub(crate) fn is_foreground_build(
+        &self,
+        d: &Device,
+        package: &str,
+        code: u32,
+        version: &str,
+    ) -> Result<bool, String> {
+        Self::validate_package(package)?;
+        self.check(d)?;
+        let s = &d.serial;
+        let Ok(activities) = self.text(&["-s", s, "shell", "dumpsys", "activity", "activities"])
+        else {
+            return Ok(false);
+        };
+        let mut resumed = activities.lines().map(str::trim).filter(|line| {
+            line.starts_with("topResumedActivity=") || line.starts_with("mResumedActivity:")
+        });
+        let Some(top) = resumed.next() else {
+            return Ok(false);
+        };
+        if resumed.next().is_some()
+            || !top.split_ascii_whitespace().any(|field| {
+                field
+                    .split_once('/')
+                    .is_some_and(|(name, _)| name == package)
+            })
+        {
+            return Ok(false);
+        }
+        let Ok(info) = self.text(&["-s", s, "shell", "dumpsys", "package", package]) else {
+            return Ok(false);
+        };
+        let version_code = format!("versionCode={code}");
+        let version_name = format!("versionName={version}");
+        Ok(info
+            .lines()
+            .any(|line| line.split_ascii_whitespace().next() == Some(&version_code))
+            && info.lines().any(|line| line.trim() == version_name))
+    }
+
+    /// Start the game's launcher activity through Android's monkey command.
+    /// The caller must have explicit authorization to open the game.
+    pub fn launch(&self, d: &Device, package: &str) -> Result<(), String> {
+        Self::validate_package(package)?;
         self.check(d)?;
         let out = self.text(&[
             "-s",

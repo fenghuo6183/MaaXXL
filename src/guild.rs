@@ -2,7 +2,7 @@
 //! 不消耗任何资源），再到公会任务页领取达标档位的「一键领取」，最后返回游戏大厅。
 //!
 //! 识别基于 720×1280 基准画面（16:9 模拟器画面等比缩小）。流程：
-//! 1. 游戏大厅点击公会入口（公会旗帜图标模板，允许在 ROI 内偏移）；
+//! 1. 从游戏大厅按旗帜模板进入公会，已确认不支持入口的离线构建直接跳过；
 //! 2. 若出现公会每日签到收据（暗底靶心、人数、币种、确认键与黄色填色齐全），
 //!    只点击一次确认键关闭收据；不进入许愿池、不捐献、不聊天、不公会战；
 //! 3. 在公会大厅点击任务入口（靶心图标），核对公会任务页（公会标识、重置时钟、
@@ -15,7 +15,6 @@
 //! 模板块来自 Higanoneko-MAAXXL（MIT）按当前版本画面（2026-12-27/28 截图，
 //! 720×1280 基准）裁剪的模板，详见 docs/GUILD.md。
 use crate::adb::{Adb, Device, Frame, Transport};
-use std::path::Path;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
@@ -88,7 +87,7 @@ pub struct GuildOutcome {
     pub sign_actions: u32,
     /// 点击公会任务「一键领取」的次数（已点击记 1，跳过记 0）。
     pub claim_actions: u32,
-    /// 点击大厅公会入口后未进入公会大厅（未加入公会、停在推荐/搜索/申请页，或离线版入口不可用/无响应）时记录原因；此时未执行任何加入、申请、创建或领取动作，后续任务继续执行。
+    /// 当前版本不支持公会入口，或点击后未进入公会大厅（未加入公会、停在推荐/搜索/申请页，或离线版入口不可用/无响应）时记录原因；此时未执行任何加入、申请、创建或领取动作，后续任务继续执行。
     pub skipped_reason: Option<String>,
     pub notes: Vec<String>,
 }
@@ -110,13 +109,8 @@ struct Rgba {
     px: Vec<u8>,
 }
 
-fn load_rgba(name: &str) -> Result<Rgba, String> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("assets")
-        .join("guild")
-        .join(name);
-    let data = std::fs::read(&path).map_err(|_| format!("缺少公会素材：{name}"))?;
-    let mut decoder = png::Decoder::new(&data[..]);
+fn load_rgba(name: &str, data: &[u8]) -> Result<Rgba, String> {
+    let mut decoder = png::Decoder::new(data);
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
     let mut reader = decoder
         .read_info()
@@ -203,28 +197,33 @@ struct Templates {
     nav_home: RgbTpl,
 }
 
-fn rgb_template(name: &str) -> Result<RgbTpl, String> {
-    Ok(RgbTpl::from_rgba(&load_rgba(name)?))
-}
-
 fn load_templates() -> Result<Templates, String> {
+    // 公会流程随单文件程序分发，运行时不应依赖构建机器上的源码目录。
+    macro_rules! template {
+        ($name:literal) => {
+            RgbTpl::from_rgba(&load_rgba(
+                $name,
+                include_bytes!(concat!("../assets/guild/", $name)),
+            )?)
+        };
+    }
     Ok(Templates {
-        lobby_work: rgb_template("lobby_work.png")?,
-        entry: rgb_template("home_flag.png")?,
-        lobby_target: rgb_template("target.png")?,
-        gear: rgb_template("gear.png")?,
-        title: rgb_template("title.png")?,
-        reset: rgb_template("reset.png")?,
-        sign_target: rgb_template("sign_target.png")?,
-        sign_people: rgb_template("sign_people.png")?,
-        sign_coin: rgb_template("sign_coin.png")?,
-        sign_button: rgb_template("sign_button.png")?,
-        claim_gold_left: rgb_template("claim_gold_left.png")?,
-        claim_gold_right: rgb_template("claim_gold_right.png")?,
-        claim_gray_left: rgb_template("claim_gray_left.png")?,
-        claim_gray_right: rgb_template("claim_gray_right.png")?,
-        nav_back: rgb_template("nav_back.png")?,
-        nav_home: rgb_template("nav_home.png")?,
+        lobby_work: template!("lobby_work.png"),
+        entry: template!("home_flag.png"),
+        lobby_target: template!("target.png"),
+        gear: template!("gear.png"),
+        title: template!("title.png"),
+        reset: template!("reset.png"),
+        sign_target: template!("sign_target.png"),
+        sign_people: template!("sign_people.png"),
+        sign_coin: template!("sign_coin.png"),
+        sign_button: template!("sign_button.png"),
+        claim_gold_left: template!("claim_gold_left.png"),
+        claim_gold_right: template!("claim_gold_right.png"),
+        claim_gray_left: template!("claim_gray_left.png"),
+        claim_gray_right: template!("claim_gray_right.png"),
+        nav_back: template!("nav_back.png"),
+        nav_home: template!("nav_home.png"),
     })
 }
 
@@ -698,6 +697,12 @@ fn establish_guild_page<T: Transport>(
         }
         if entry_tapped_at.is_none() && target_tapped_at.is_none() && frame_lobby_ready(&shot, tpls)
         {
+            // 只在游戏大厅判断版本。已打开的公会页、签到收据和任务页优先按画面处理。
+            if adb.is_foreground_build(device, "com.nightfun.xxl.offplus", 19, "1.7.3")? {
+                return Ok(GuildEntry::Skipped(
+                    "离线 Plus 版 1.7.3（构建 19）未接入大厅的公会入口。未点击、未签到、未领取。若能手动打开公会大厅或公会任务页，可在该页单独运行公会。".into(),
+                ));
+            }
             tap_template_center(
                 adb,
                 device,
@@ -1140,6 +1145,8 @@ mod tests {
 
     struct SimState {
         mode: Mode,
+        foreground: &'static str,
+        plus_version: &'static str,
         after_entry: Mode,
         after_sign: Mode,
         after_target: Mode,
@@ -1161,6 +1168,8 @@ mod tests {
         let shared = Rc::new(Shared {
             state: RefCell::new(SimState {
                 mode,
+                foreground: "",
+                plus_version: "",
                 after_entry: Mode::Receipt,
                 after_sign: Mode::GuildLobby,
                 after_target: Mode::QuestsClaim,
@@ -1236,6 +1245,12 @@ mod tests {
                 ["-s", SERIAL, "shell", "getprop", "ro.build.version.sdk"] => Ok(b"31".to_vec()),
                 ["-s", SERIAL, "shell", "getprop", "ro.build.version.release"] => {
                     Ok(b"12".to_vec())
+                }
+                ["-s", SERIAL, "shell", "dumpsys", "activity", "activities"] => {
+                    Ok(self.0.state.borrow().foreground.as_bytes().to_vec())
+                }
+                ["-s", SERIAL, "shell", "dumpsys", "package", "com.nightfun.xxl.offplus"] => {
+                    Ok(self.0.state.borrow().plus_version.as_bytes().to_vec())
                 }
                 ["-s", SERIAL, "exec-out", "screencap", "-p"] => Ok(self.0.screencap()),
                 ["-s", SERIAL, "shell", "input", "tap", x, y] => {
@@ -1566,6 +1581,65 @@ mod tests {
         assert_eq!(st.taps, vec![HOME_TAP]);
         assert_eq!(st.mode, Mode::QuestsClaimed);
         assert!(has_note(&outcome.notes, "但未确认回到游戏大厅"));
+    }
+
+    const PLUS_FOCUS: &str =
+        "  topResumedActivity=ActivityRecord{abc u0 com.nightfun.xxl.offplus/.Game t4}";
+    const PLUS_BUILD: &str = "  versionCode=19 minSdk=24 targetSdk=36\n  versionName=1.7.3";
+
+    #[test]
+    fn unsupported_plus_lobby_skips_without_tapping_or_claiming() {
+        let (fake, shared) = sim(Mode::Home);
+        {
+            let mut st = shared.state.borrow_mut();
+            st.foreground = PLUS_FOCUS;
+            st.plus_version = PLUS_BUILD;
+            st.after_entry = Mode::Home;
+        }
+        let outcome = run(&Adb(fake), &test_device()).unwrap();
+        assert!(shared.state.borrow().taps.is_empty());
+        assert_eq!((outcome.sign_actions, outcome.claim_actions), (0, 0));
+        let reason = outcome.skipped_reason.unwrap();
+        assert!(
+            reason.contains("离线 Plus 版") && reason.contains("1.7.3"),
+            "{reason}"
+        );
+        assert!(!reason.contains("未加入"), "{reason}");
+    }
+
+    #[test]
+    fn already_open_guild_takes_precedence_over_plus_build() {
+        let (fake, shared) = sim(Mode::QuestsClaimed);
+        {
+            let mut st = shared.state.borrow_mut();
+            st.foreground = PLUS_FOCUS;
+            st.plus_version = PLUS_BUILD;
+        }
+        let outcome = run(&Adb(fake), &test_device()).unwrap();
+        assert_eq!(outcome.skipped_reason, None);
+        assert_eq!(shared.state.borrow().taps, [HOME_TAP]);
+    }
+
+    #[test]
+    fn other_builds_and_background_plus_still_use_the_guild_entry() {
+        for (foreground, version) in [
+            (PLUS_FOCUS, "versionCode=190\nversionName=1.7.3"),
+            (PLUS_FOCUS, "versionCode=19\nversionName=1.7.30"),
+            (PLUS_FOCUS, ""),
+            ("topResumedActivity=ActivityRecord{abc u0 com.nightfun.xxl.offplus.beta/.Game t4}", PLUS_BUILD),
+            ("topResumedActivity=ActivityRecord{abc u0 com.nightfun.xxlwoofia/.Game t4}\nHist #1: ActivityRecord{abc u0 com.nightfun.xxl.offplus/.Game t3}", PLUS_BUILD),
+        ] {
+            let (fake, shared) = sim(Mode::Home);
+            {
+                let mut st = shared.state.borrow_mut();
+                st.foreground = foreground;
+                st.plus_version = version;
+                st.after_entry = Mode::QuestsClaimed;
+            }
+            let outcome = run(&Adb(fake), &test_device()).unwrap();
+            assert_eq!(outcome.skipped_reason, None, "{foreground} {version}");
+            assert_eq!(shared.state.borrow().taps, [ENTRY_TAP, HOME_TAP]);
+        }
     }
 
     #[test]
