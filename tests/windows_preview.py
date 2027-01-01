@@ -2510,7 +2510,8 @@ def main():
         fixture_env = {**os.environ, "ANDROID_SDK_ROOT": str(sdk), "ANDROID_HOME": str(sdk),
                        "LOCALAPPDATA": str(appdata),
                        "PATH": str(adb.parent) + os.pathsep + str(Path(os.environ["WINDIR"]) / "System32")}
-        proc = subprocess.Popen([str(EXE)], env=fixture_env)
+        # Match Explorer launch. Only the fixture generator uses the source tree.
+        proc = subprocess.Popen([str(EXE)], cwd=EXE.parent, env=fixture_env)
         window = None
         try:
             window = wait(find, "main window")
@@ -2522,7 +2523,7 @@ def main():
                 window = None
                 if between:
                     between()
-                proc = subprocess.Popen([str(EXE)], env=fixture_env)
+                proc = subprocess.Popen([str(EXE)], cwd=EXE.parent, env=fixture_env)
                 window = wait(find, "restart window")
                 wait(lambda: enabled(REFRESH) and Path(read(PATH)) == adb, "isolated restart")
 
