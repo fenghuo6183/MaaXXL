@@ -1057,7 +1057,8 @@ def test(adb, appdata):
     assert class_name(DEVICES) == "ListBox"
     dev_style = style(DEVICES)
     assert dev_style & 0x1 and dev_style & 0x10 and dev_style & 0x40 and dev_style & 0x10000
-    assert class_name(PATH) == "Edit" and class_name(PORT) == "Edit"
+    assert class_name(PATH) == "Edit"
+    assert class_name(PORT) == "ComboBox" and style(PORT) & 3 == 2  # editable CBS_DROPDOWN
     for i, expected in [(SETTINGS_TITLE, "连接设置"), (SETTINGS_HELP_TITLE, "使用说明")]:
         assert ctrl_text(i) == expected
     passed("native control classes, owner-draw styles, tab stops and log memo semantics")

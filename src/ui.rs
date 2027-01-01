@@ -3534,7 +3534,7 @@ impl App {
     }
 
     unsafe fn reset_port_options(&self) {
-        SendMessageW(self.control(PORT), CB_RESETCONTENT_RAW as u32, 0, 0);
+        SendMessageW(self.control(PORT), CB_RESETCONTENT_RAW, 0, 0);
     }
 
     unsafe fn connection_feedback(&self, message: &str) {
@@ -4372,7 +4372,7 @@ impl App {
             let label = wide(&port.to_string());
             SendMessageW(
                 self.control(PORT),
-                CB_ADDSTRING_RAW as u32,
+                CB_ADDSTRING_RAW,
                 0,
                 label.as_ptr() as isize,
             );
