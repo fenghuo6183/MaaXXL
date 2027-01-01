@@ -88,6 +88,11 @@ SORTIE_TARGETS = [SORTIE_TARGET_CAPTION, SORTIE_CHAPTER, SORTIE_STAGE]
 SORTIE_PANEL = SORTIE_MODES + [SORTIE_ACTION] + SORTIE_DIFFS + SORTIE_TARGETS
 MARKET_LABELS = ["20%OFF 银酒铃", "50%OFF 银酒铃", "20%OFF 金酒铃",
                  "50%OFF 金酒铃", "金币 银酒铃", "金币 金酒铃"]
+NAV_CONNECTION, NAV_WALLPAPER, NAV_HELP = 314, 315, 316
+SETTINGS_NAV = [NAV_CONNECTION, NAV_WALLPAPER, NAV_HELP]
+CONNECTION_STATUS = 318
+WALLPAPER_TITLE = 319
+
 OWNER_BUTTONS = [TAB_DAILY, TAB_SETTINGS, CONNECT, REFRESH, DIAGNOSE, CLEAR,
                  BROWSE, LOGIN, ALL, NONE] + TASKS + MARKET_OPTIONS + SORTIE_MODES + [SORTIE_ACTION] + SORTIE_DIFFS
 REMOVED = [105, 107, 110, 113, 122, 123, 124, 125, 126, 144, 149, 154, 155, 156, 157, 158]
@@ -220,7 +225,12 @@ def check_visible_layout(label):
     cw, ch = client_size()
     ids = [i for i in all_child_ids() if visible(i)]
     wallpaper_ids = set(range(300, 304))
-    assert set(ids) & wallpaper_ids == (wallpaper_ids if visible(SETTINGS_TITLE) else set()), label
+    daily = TASKS_TITLE in ids
+    assert set(ids) & wallpaper_ids == (wallpaper_ids if WALLPAPER_TITLE in ids else set()), label
+    assert all((i in ids) == daily for i in (REPORT_TITLE, LOG, CLEAR)), label
+    assert all((i in ids) != daily for i in SETTINGS_NAV), label
+    if not daily:
+        assert sum(i in ids for i in (SETTINGS_TITLE, WALLPAPER_TITLE, SETTINGS_HELP_TITLE)) == 1, label
     assert RUN_STATUS in ids and all((i in ids) == visible(TASKS_TITLE) for i in VIEWS)
     rects = {i: client_rect(i) for i in ids}
     for i, (x1, y1, x2, y2) in rects.items():
@@ -807,10 +817,21 @@ def check_queue_guard(adb, capture=screenshot):
                 click(TAB_SETTINGS)
                 edit(PATH, str(folder / "unused.exe"))
                 assert Path(read(PATH)) == adb
+                assert visible(DEVICES) and not any(enabled(i) for i in (PATH, PORT, DEVICES, BROWSE, CONNECT, REFRESH))
+                assert read(RUN_STATUS) == status and visible(RUN_STATUS) and not visible(CLEAR)
+                original = read(LOG)
+                U.SendMessageW(window, 0x111, CLEAR, handle(CLEAR))
+                assert original and read(LOG) == original
+                capture("after-device.png")
+                click(NAV_WALLPAPER)
+                assert visible(302) and not enabled(302) and not visible(LOG)
+                click(NAV_HELP)
+                assert visible(SETTINGS_HELP) and read(RUN_STATUS) == status
+                click(NAV_CONNECTION)
+                click(TAB_DAILY)
+                assert visible(LOG) and read(LOG) == original
                 click(CLEAR)
                 assert not read(LOG) and read(RUN_STATUS) == status and visible(RUN_STATUS)
-                capture("after-device.png")
-                click(TAB_DAILY)
         finally:
             hold.unlink(missing_ok=True)
         if scenario == "complete":
@@ -851,6 +872,42 @@ def check_queue_guard(adb, capture=screenshot):
     click(NONE)
 
 
+def assert_help_end_visible():
+    assert visible(SETTINGS_HELP) and "7. 运行时锁定" in read(SETTINGS_HELP)
+    send(SETTINGS_HELP, 0x115, 7)  # WM_VSCROLL, SB_BOTTOM
+    # Wide layouts may already fit the whole document. Check the last character itself.
+    last = send(SETTINGS_HELP, 0x0E) - 1  # WM_GETTEXTLENGTH
+    pos = send(SETTINGS_HELP, 0xD6, last)  # EM_POSFROMCHAR
+    assert pos != -1
+    x, y = pos & 0xFFFF, (pos >> 16) & 0xFFFF
+    left, top, right, bottom = client_rect(SETTINGS_HELP)
+    assert x < right - left and y + round(14 * dpi_scale()) <= bottom - top, (x, y, right-left, bottom-top)
+
+
+def check_settings_navigation():
+    original = read(LOG)
+    assert original and visible(LOG)
+    assert all(not visible(i) for i in SETTINGS_NAV)
+    screenshot("nav-daily-before.png")
+    click(TAB_SETTINGS)
+    screenshot("nav-connection.png")
+    assert not any(visible(i) for i in (REPORT_TITLE, CLEAR, LOG)), "settings must hide the log"
+    assert visible(PATH) and not visible(301) and not visible(SETTINGS_HELP)
+    assert [read(i) for i in SETTINGS_NAV] == ["连接设置", "界面壁纸", "使用说明"]
+    for button, content in [(NAV_WALLPAPER, 301), (NAV_HELP, SETTINGS_HELP), (NAV_CONNECTION, PATH)]:
+        click(button)
+        assert all(visible(i) and enabled(i) for i in SETTINGS_NAV)
+        assert [i for i in (PATH, 301, SETTINGS_HELP) if visible(i)] == [content]
+        assert not any(visible(i) for i in (REPORT_TITLE, CLEAR, LOG))
+        check_visible_layout(f"category-{button}")
+        assert client_rect(button)[2] < client_rect(content)[0]
+        screenshot(f"nav-{button}.png")
+    click(TAB_DAILY)
+    assert visible(LOG) and visible(REPORT_TITLE) and visible(CLEAR) and read(LOG) == original
+    screenshot("nav-daily-after.png")
+    passed("settings navigation separates connection, wallpaper and help and preserves the daily log")
+
+
 def check_wallpaper_recovery(sdk, appdata, restart):
     """The test owns this SDK, its synthetic files and its private LOCALAPPDATA."""
     config = appdata / "MaaXXL" / "wallpaper.txt"
@@ -860,9 +917,10 @@ def check_wallpaper_recovery(sdk, appdata, restart):
     bad = sdk / "damaged.png"
     bad.write_bytes(b"invalid")
     click(TAB_SETTINGS)
+    click(NAV_WALLPAPER)
+    assert visible(300) and visible(302) and not visible(LOG)
     choose(302, None)
     assert not read(301) and not enabled(303)
-    click(CLEAR)
     choose(302, pic)
     wait(lambda: enabled(303) and "已设置并保存" in read(LOG), "picture persisted")
     assert Path(config.read_text(encoding="utf-8")) == pic
@@ -870,13 +928,17 @@ def check_wallpaper_recovery(sdk, appdata, restart):
     choose(302, bad)
     wait(lambda: "已保留原壁纸" in read(LOG), "bad image retained previous wallpaper")
     assert str(pic) not in read(LOG) and str(bad) not in read(LOG)
-    assert Path(read(301)) == pic
+    assert Path(read(301)) == pic and "已保留原壁纸" in read(300)
     screenshot("after-bad.png")
     restart()
     click(TAB_SETTINGS)
+    click(NAV_WALLPAPER)
+    assert visible(300) and visible(302) and not visible(LOG)
     assert Path(read(301)) == pic and enabled(303)
     restart(lambda: pic.rename(sdk / "moved.png"))
     click(TAB_SETTINGS)
+    click(NAV_WALLPAPER)
+    assert visible(300) and visible(302) and not visible(LOG)
     assert "原图片不可用" in read(300) and enabled(303) and read(302) == "重新选择"
     assert str(pic) not in read(LOG)
     screenshot("after-missing.png")
@@ -884,19 +946,21 @@ def check_wallpaper_recovery(sdk, appdata, restart):
     assert not enabled(303) and not config.exists() and not read(301)
     restart()
     click(TAB_SETTINGS)
+    click(NAV_WALLPAPER)
+    assert visible(300) and visible(302) and not visible(LOG)
     assert not read(301) and "原图片不可用" not in read(LOG)
     screenshot("after-default.png")
     passed("wallpaper cancel, invalid image, restart, missing image, restore and restart")
 
     # A directory in the file slot makes both write and delete fail without changing ACLs.
     config.mkdir()
-    click(CLEAR)
     choose(302, sdk / "moved.png")
     wait(lambda: "本次有效，未能保存" in read(LOG), "write failure")
+    assert "本次有效，未能保存" in read(300)
     assert config.is_dir() and enabled(303) and read(301) and "已设置并保存" not in read(LOG)
     screenshot("after-write.png")
     click(303)
-    assert "未能清除" in read(LOG) and enabled(303) and read(301)
+    assert "未能清除" in read(300) and "未能清除" in read(LOG) and enabled(303) and read(301)
     screenshot("after-delete.png")
     config.rmdir()
     click(303)
@@ -930,7 +994,7 @@ def test(adb, appdata):
     passed("startup tab texts, login panel, log timestamp and removed recognition controls")
 
     # Native control contract: owner-drawn buttons keep BUTTON semantics; log stays a memo.
-    for i in OWNER_BUTTONS + VIEWS + [302, 303]:
+    for i in OWNER_BUTTONS + VIEWS + SETTINGS_NAV + [302, 303]:
         assert class_name(i) == "Button", (i, class_name(i))
         st = style(i)
         assert st & 0xF == 0xB, (i, hex(st))  # BS_OWNERDRAW
@@ -1029,23 +1093,26 @@ def test(adb, appdata):
     click(CHECK_GUILD)
     before_log = read(LOG)
     click(TAB_SETTINGS)
-    assert visible(SETTINGS_TITLE) and visible(SETTINGS_HELP) and ctrl_text(SETTINGS_TITLE) == "连接设置"
+    assert visible(SETTINGS_TITLE) and not visible(SETTINGS_HELP) and ctrl_text(SETTINGS_TITLE) == "连接设置"
     settings_help = ctrl_text(SETTINGS_HELP)
     assert "点击右下角“运行所选任务”" in settings_help and "仅运行出击" in settings_help
     assert class_name(SETTINGS_HELP) == "Edit" and style(SETTINGS_HELP) & 0x800
     assert "顺序为 登录 → 公会 → 任务 → 打工 → 香肠伯 → 召唤 → 市集 → 出击" in settings_help
     assert "公会只确认每日免费签到收据并领取一次达标档位奖励，不许愿、不捐献、不参与公会战。" in settings_help
-    for i in TASKS + MARKET_OPTIONS + SORTIE_PANEL + [ALL, NONE, TASKS_TITLE, PANEL_TITLE, PANEL_DESC, DETAIL_BODY, DEV_LABEL, DEVICES]:
+    for i in TASKS + MARKET_OPTIONS + SORTIE_PANEL + [ALL, NONE, TASKS_TITLE, PANEL_TITLE, PANEL_DESC, DETAIL_BODY]:
         assert not visible(i), (i, "should be hidden on settings tab")
     assert visible(LOGIN) and not enabled(LOGIN), "run task stays visible but disabled on settings"
     for i in [PATH_LABEL, PATH, BROWSE, PORT_LABEL, PORT, CONNECT, REFRESH, DIAGNOSE]:
         assert visible(i), (i, "shared connection controls")
-    assert visible(LOG) and read(LOG) == before_log
+    assert not visible(LOG) and read(LOG) == before_log and visible(DEVICES) and visible(DEV_LABEL)
     rects, _, _ = check_visible_layout("settings")
-    assert rects[SETTINGS_TITLE][0] < rects[LOG][0] and rects[PATH][2] < rects[LOG][0]
-    assert rects[SETTINGS_HELP_TITLE][1] > rects[SETTINGS_TITLE][1]
+    assert rects[SETTINGS_TITLE][0] > rects[NAV_CONNECTION][2]
     screenshot("ui-settings.png")
+    click(NAV_HELP)
+    assert visible(SETTINGS_HELP) and not visible(DEVICES) and not visible(PATH)
+    click(NAV_CONNECTION)
     click(TAB_DAILY)
+    assert visible(LOG) and read(LOG) == before_log
     assert read(PANEL_TITLE) == "任务设置 · 公会" and visible(DETAIL_BODY) and visible(LOGIN) and not enabled(LOGIN)
     click(CHECK_LOGIN)
     assert read(PANEL_TITLE) == "任务设置 · 登录" and visible(LOGIN)
@@ -1686,15 +1753,24 @@ def test(adb, appdata):
     log_has("端口已连接，发现 4 台本机设备。")
     assert send(DEVICES, LB_GETCOUNT) == 4 and send(DEVICES, LB_GETCURSEL) == -1
     assert read(PORT) == "16384" and not enabled(DIAGNOSE)
+    assert "端口已连接，发现 4 台本机设备" in read(CONNECTION_STATUS)
+    screenshot("settings-connected.png")
     wait(lambda: enabled(REFRESH) and enabled(CONNECT), "connect idle")
-    click(TAB_DAILY)
     select_device(1)
+    assert enabled(DIAGNOSE) and "已选择" in read(CONNECTION_STATUS)
+    click(TAB_DAILY)
+    assert send(DEVICES, LB_GETCURSEL) == 1
+    click(TAB_SETTINGS)
     edit(PORT, "65536")
     click(CONNECT)
     log_has("失败：请输入 1 到 65535 的本机端口号。")
     assert send(DEVICES, LB_GETCOUNT) == 0 and send(DEVICES, LB_GETCURSEL) == -1
     assert visible(DEV_EMPTY) and not enabled(DIAGNOSE) and not enabled(LOGIN)
     wait(lambda: enabled(REFRESH), "bad port idle")
+    assert visible(CONNECTION_STATUS) and "1 到 65535" in read(CONNECTION_STATUS)
+    screenshot("settings-invalid-port.png")
+    click(TAB_DAILY)
+    assert visible(DEV_EMPTY) and visible(LOG)
     passed("settings connect succeeds on 16384 and invalid port is rejected with cleared selection")
 
     (clear / "empty").touch()
@@ -1734,8 +1810,11 @@ def test(adb, appdata):
         screenshot("ui-min.png")
         click(TAB_SETTINGS)
         check_visible_layout("settings-min")
-        send(SETTINGS_HELP, 0x115, 7)  # WM_VSCROLL, SB_BOTTOM
-        assert send(SETTINGS_HELP, 0xCE) > 0
+        click(NAV_WALLPAPER)
+        check_visible_layout("wallpaper-min")
+        click(NAV_HELP)
+        check_visible_layout("help-min")
+        assert_help_end_visible()
         screenshot("ui-settings-end.png")
         click(TAB_DAILY)
         assert U.SetWindowPos(window, 0, 0, 0, round(1400 * scale), round(900 * scale), 0x16)
@@ -1744,7 +1823,13 @@ def test(adb, appdata):
         check_visible_layout("daily-wide")
         screenshot("ui-wide.png")
         click(TAB_SETTINGS)
+        click(NAV_CONNECTION)
         check_visible_layout("settings-wide")
+        click(NAV_WALLPAPER)
+        check_visible_layout("wallpaper-wide")
+        click(NAV_HELP)
+        check_visible_layout("help-wide")
+        assert_help_end_visible()
         screenshot("ui-settings-wide.png")
         click(TAB_DAILY)
     finally:
@@ -1807,6 +1892,7 @@ def main():
                 window = wait(find, "restart window")
                 wait(lambda: enabled(REFRESH) and Path(read(PATH)) == adb, "isolated restart")
 
+            check_settings_navigation()
             check_wallpaper_recovery(sdk, appdata, restart)
             restart()
             test(adb, appdata)

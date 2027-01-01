@@ -140,6 +140,13 @@ const RUN_STATUS: usize = 304;
 const VIEW_FIRST: usize = 305;
 const VIEW_END: usize = VIEW_FIRST + TASK_CONTROLS.len();
 const RUN_ORDER: [usize; 8] = [0, 1, 6, 4, 8, 5, 7, 3];
+const NAV_CONNECTION: usize = 314;
+const NAV_WALLPAPER: usize = 315;
+const NAV_HELP: usize = 316;
+const NAV_TITLE: usize = 317;
+const CONNECTION_STATUS: usize = 318;
+const WALLPAPER_TITLE: usize = 319;
+const SETTINGS_NAV: [usize; 3] = [NAV_CONNECTION, NAV_WALLPAPER, NAV_HELP];
 const CONTROL_LIMIT: usize = 320;
 const TASK_CONTROLS: [usize; 9] = [
     CHECK_LOGIN,
@@ -619,7 +626,7 @@ struct Geometry {
     set_wall_box: B4,
     set_wall_browse: B4,
     set_wall_clear: B4,
-    tips_card: B4,
+    set_devices: B4,
     help_body: B4,
     footer_y: i32,
     login: B4,
@@ -757,18 +764,18 @@ impl Geometry {
             w: 84,
             h: 30,
         };
-        let sw = (right.x - 14 - 24).max(560);
+        // Settings keeps the daily rail alignment and uses the full remaining width.
         let set_card = B4 {
-            x: 24,
+            x: middle.x,
             y: top,
-            w: sw,
-            h: 298,
+            w: right.right() - middle.x,
+            h: bottom - top,
         };
-        let tips_card = B4 {
-            x: 24,
-            y: set_card.bottom() + 14,
-            w: sw,
-            h: (bottom - (set_card.bottom() + 14)).clamp(140, 320),
+        let set_devices = B4 {
+            x: set_card.x + 24,
+            y: top + 304,
+            w: set_card.w - 48,
+            h: set_card.h - 328,
         };
         let set_path_box = B4 {
             x: set_card.x + 24,
@@ -808,7 +815,7 @@ impl Geometry {
         };
         let set_wall_box = B4 {
             x: set_card.x + 24,
-            y: set_card.y + 246,
+            y: set_card.y + 110,
             w: set_card.w - 48 - 8 - 84 - 8 - 84,
             h: 36,
         };
@@ -824,11 +831,11 @@ impl Geometry {
             w: 84,
             h: 36,
         };
+        let help_body = set_card.inset(24, 0);
         let help_body = B4 {
-            x: tips_card.x + 24,
-            y: tips_card.y + 48,
-            w: tips_card.w - 48,
-            h: (tips_card.h - 62).max(60),
+            y: top + 88,
+            h: set_card.h - 110,
+            ..help_body
         };
         Self {
             left,
@@ -867,7 +874,7 @@ impl Geometry {
             set_wall_box,
             set_wall_browse,
             set_wall_clear,
-            tips_card,
+            set_devices,
             help_body,
             footer_y,
             login,
@@ -1093,7 +1100,7 @@ struct SceneCache {
     cw: i32,
     ch: i32,
     scale: f32,
-    key: (u8, u8, u8, u8, u8, u8, u32),
+    key: (usize, u8, u8, u8, u8, u8, u32),
 }
 
 struct App {
@@ -1101,6 +1108,7 @@ struct App {
     fonts: Cell<Fonts>,
     scale: Cell<f32>,
     tab: Cell<u8>,
+    settings_section: Cell<usize>,
     focus_task: Cell<usize>,
     sortie_mode: Cell<SortieMode>,
     sortie_difficulty: Cell<StoryDifficulty>,
@@ -1183,6 +1191,7 @@ pub fn run() -> Result<(), String> {
             fonts: Cell::new(Fonts::new(scale)),
             scale: Cell::new(scale),
             tab: Cell::new(0),
+            settings_section: Cell::new(NAV_CONNECTION),
             focus_task: Cell::new(0),
             sortie_mode: Cell::new(SortieMode::Activity),
             sortie_difficulty: Cell::new(StoryDifficulty::Normal),
@@ -1368,9 +1377,8 @@ impl App {
             }
             let handle = match id {
                 HEADER => f.title,
-                TASKS_TITLE | PANEL_TITLE | SETTINGS_TITLE | SETTINGS_HELP_TITLE | REPORT_TITLE => {
-                    f.section
-                }
+                TASKS_TITLE | PANEL_TITLE | SETTINGS_TITLE | SETTINGS_HELP_TITLE | REPORT_TITLE
+                | WALLPAPER_TITLE | NAV_TITLE => f.section,
                 PANEL_DESC | SETTINGS_HELP | DETAIL_BODY => f.regular,
                 LOG => f.log,
                 DEV_EMPTY => f.small,
@@ -1454,6 +1462,12 @@ impl App {
             | (LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS) as u32;
         let memo = (ES_READONLY | ES_MULTILINE | ES_AUTOVSCROLL) as u32 | WS_VSCROLL | WS_TABSTOP;
         let items = [
+            (NAV_TITLE, w!("STATIC"), "设置分类", 0),
+            (NAV_CONNECTION, w!("BUTTON"), "连接设置", button),
+            (NAV_WALLPAPER, w!("BUTTON"), "界面壁纸", button),
+            (NAV_HELP, w!("BUTTON"), "使用说明", button),
+            (CONNECTION_STATUS, w!("STATIC"), "请确认 ADB 路径后刷新设备列表。", SS_NOPREFIX),
+            (WALLPAPER_TITLE, w!("STATIC"), "界面壁纸", 0),
             (PATH, w!("EDIT"), "", edit),
             (PORT, w!("EDIT"), "", edit),
             (CONNECT, w!("BUTTON"), "连接端口", button),
@@ -1498,7 +1512,7 @@ impl App {
             (
                 SETTINGS_HELP,
                 w!("EDIT"),
-                "1. 在 MuMu 中开启本机 ADB 调试。\r\n2. 保持 ADB 路径为 MuMu 自带的 adb.exe。\r\n3. 端口默认留空，自动匹配正在运行的实例；多开时可手动填写后点击“连接端口”。\r\n4. 在“日常”页用“选择设备”核对实例，用“查看设置”浏览。勾选任务后点击右下角“运行所选任务”，顺序为 登录 → 公会 → 任务 → 打工 → 香肠伯 → 召唤 → 市集 → 出击，任一失败即停；市集付费项按需勾选，召唤与香肠伯仅用每日免费次数；公会只确认每日免费签到收据并领取一次达标档位奖励，不许愿、不捐献、不参与公会战。\r\n5. “仅运行出击”只执行当前出击。请先选择模式与关卡（主线普通刷升级材料、困难刷角色碎片，留空自动选已解锁关卡；支线刷果冻工坊 LV1；活动速通「出包-4」）。\r\n6. 登录遇平台会员登录表单、滑块验证或已登入提示会报错暂停，请先在模拟器中手动登录后重试。\r\n7. 运行时锁定设备和任务设置。清空右侧日志不影响执行，底栏仍显示本轮进度。",
+                "1. 在 MuMu 中开启本机 ADB 调试。\r\n2. 保持 ADB 路径为 MuMu 自带的 adb.exe。\r\n3. 端口默认留空，自动匹配正在运行的实例；多开时可手动填写后点击“连接端口”。\r\n4. 在“日常”页用“选择设备”核对实例，用“查看设置”浏览。勾选任务后点击右下角“运行所选任务”，顺序为 登录 → 公会 → 任务 → 打工 → 香肠伯 → 召唤 → 市集 → 出击，任一失败即停；市集付费项按需勾选，召唤与香肠伯仅用每日免费次数；公会只确认每日免费签到收据并领取一次达标档位奖励，不许愿、不捐献、不参与公会战。\r\n5. “仅运行出击”只执行当前出击。请先选择模式与关卡（主线普通刷升级材料、困难刷角色碎片，留空自动选已解锁关卡；支线刷果冻工坊 LV1；活动速通「出包-4」）。\r\n6. 登录遇平台会员登录表单、滑块验证或已登入提示会报错暂停，请先在模拟器中手动登录后重试。\r\n7. 运行时锁定设备和任务设置。清空日常页右侧的日志不影响执行，底栏仍显示本轮进度。",
                 memo,
             ),
             (DETAIL_BODY, w!("EDIT"), "", memo),
@@ -1518,7 +1532,7 @@ impl App {
             (SORTIE_TARGET_CAPTION, w!("STATIC"), "指定关卡：左为章节，右为关卡（都留空自动）", SS_NOPREFIX),
             (SORTIE_CHAPTER, w!("EDIT"), "", edit | WS_BORDER),
             (SORTIE_STAGE, w!("EDIT"), "", edit | WS_BORDER),
-            (WALLPAPER_LABEL, w!("STATIC"), "界面壁纸", 0),
+            (WALLPAPER_LABEL, w!("STATIC"), "当前使用默认背景", SS_NOPREFIX),
             (WALLPAPER_PATH, w!("EDIT"), "", edit | ES_READONLY as u32),
             (WALLPAPER_BROWSE, w!("BUTTON"), "选择图片", button),
             (WALLPAPER_CLEAR, w!("BUTTON"), "恢复默认", button),
@@ -1577,10 +1591,10 @@ impl App {
         visible[TAB_DAILY] = true;
         visible[TAB_SETTINGS] = true;
         visible[LOGIN] = true;
-        visible[REPORT_TITLE] = true;
-        visible[LOG] = true;
-        visible[CLEAR] = true;
         if self.tab.get() == 0 {
+            visible[REPORT_TITLE] = true;
+            visible[LOG] = true;
+            visible[CLEAR] = true;
             visible[TASKS_TITLE] = true;
             visible[VIEW_FIRST..VIEW_END].fill(true);
             for id in TASK_CONTROLS {
@@ -1622,25 +1636,38 @@ impl App {
                 }
             }
         } else {
-            for id in [
-                SETTINGS_TITLE,
-                SETTINGS_HELP_TITLE,
-                SETTINGS_HELP,
-                PATH_LABEL,
-                PATH,
-                BROWSE,
-                PORT_LABEL,
-                PORT,
-                CONNECT,
-                REFRESH,
-                DIAGNOSE,
-                WALLPAPER_LABEL,
-                WALLPAPER_PATH,
-                WALLPAPER_BROWSE,
-                WALLPAPER_CLEAR,
-            ] {
+            visible[NAV_TITLE] = true;
+            for id in SETTINGS_NAV {
                 visible[id] = true;
             }
+            let content: &[usize] = match self.settings_section.get() {
+                NAV_WALLPAPER => &[
+                    WALLPAPER_TITLE,
+                    WALLPAPER_LABEL,
+                    WALLPAPER_PATH,
+                    WALLPAPER_BROWSE,
+                    WALLPAPER_CLEAR,
+                ],
+                NAV_HELP => &[SETTINGS_HELP_TITLE, SETTINGS_HELP],
+                _ => &[
+                    SETTINGS_TITLE,
+                    PATH_LABEL,
+                    PATH,
+                    BROWSE,
+                    PORT_LABEL,
+                    PORT,
+                    CONNECT,
+                    REFRESH,
+                    DIAGNOSE,
+                    CONNECTION_STATUS,
+                    DEV_LABEL,
+                    DEVICES,
+                ],
+            };
+            for &id in content {
+                visible[id] = true;
+            }
+            visible[DEV_EMPTY] = visible[DEVICES] && self.devices.borrow().is_empty();
         }
         for (id, &is_visible) in visible.iter().enumerate().skip(100) {
             self.show(id, is_visible);
@@ -2041,14 +2068,61 @@ impl App {
         let g = Geometry::new(w, h);
         let card = g.set_card;
         self.place(
-            SETTINGS_TITLE,
+            NAV_TITLE,
             B4 {
-                x: card.x + 24,
-                y: card.y + 16,
-                w: 300,
+                x: g.left.x + 18,
+                y: g.left.y + 14,
+                w: g.left.w - 36,
                 h: 26,
             },
         );
+        for (i, id) in SETTINGS_NAV.into_iter().enumerate() {
+            self.place(
+                id,
+                B4 {
+                    x: g.left.x + 12,
+                    y: g.rows_y + 72 * i as i32,
+                    w: g.left.w - 24,
+                    h: 64,
+                },
+            );
+        }
+        let title = match self.settings_section.get() {
+            NAV_HELP => SETTINGS_HELP_TITLE,
+            NAV_WALLPAPER => WALLPAPER_TITLE,
+            _ => SETTINGS_TITLE,
+        };
+        self.place(
+            title,
+            B4 {
+                x: card.x + 24,
+                y: card.y + 16,
+                w: card.w - 48,
+                h: 26,
+            },
+        );
+        match self.settings_section.get() {
+            NAV_HELP => {
+                self.place(SETTINGS_HELP, g.help_body);
+                return;
+            }
+            NAV_WALLPAPER => {
+                self.place(
+                    WALLPAPER_LABEL,
+                    B4 {
+                        x: card.x + 24,
+                        y: card.y + 82,
+                        w: card.w - 48,
+                        h: 24,
+                    },
+                );
+                self.place(WALLPAPER_PATH, g.set_wall_box.inset(10, 4));
+                self.place(WALLPAPER_BROWSE, g.set_wall_browse);
+                self.place(WALLPAPER_CLEAR, g.set_wall_clear);
+                return;
+            }
+            _ => {}
+        }
         self.place(
             PATH_LABEL,
             B4 {
@@ -2082,38 +2156,33 @@ impl App {
         self.place(REFRESH, g.set_refresh);
         self.place(DIAGNOSE, g.set_diagnose);
         self.place(
-            WALLPAPER_LABEL,
+            CONNECTION_STATUS,
             B4 {
                 x: card.x + 24,
-                y: card.y + 224,
+                y: card.y + 222,
                 w: card.w - 48,
-                h: 20,
+                h: 44,
             },
         );
-        self.place(WALLPAPER_PATH, g.set_wall_box.inset(10, 4));
-        self.place(WALLPAPER_BROWSE, g.set_wall_browse);
-        self.place(WALLPAPER_CLEAR, g.set_wall_clear);
         self.place(
-            SETTINGS_HELP_TITLE,
+            DEV_LABEL,
             B4 {
-                x: g.tips_card.x + 24,
-                y: g.tips_card.y + 16,
-                w: 300,
-                h: 26,
+                x: card.x + 24,
+                y: card.y + 276,
+                w: card.w - 48,
+                h: 22,
             },
         );
-        self.place(SETTINGS_HELP, g.help_body);
+        self.place(DEVICES, g.set_devices.inset(6, 6));
         self.place(
-            REPORT_TITLE,
+            DEV_EMPTY,
             B4 {
-                x: g.right.x + 18,
-                y: g.report_title_y,
-                w: g.right.w - 200,
-                h: 26,
+                x: g.set_devices.x + 16,
+                y: g.set_devices.y + (g.set_devices.h - 24) / 2,
+                w: g.set_devices.w - 32,
+                h: 24,
             },
         );
-        self.place(CLEAR, g.clear);
-        self.place(LOG, g.log_box.inset(8, 8));
     }
 
     unsafe fn attach_widget(&self, child: HWND, _id: usize) {
@@ -2130,9 +2199,9 @@ impl App {
         if msg == WM_CTLCOLORSTATIC {
             self.paint_child_scene(hdc, child);
             let fg = match id {
-                DONE_LABEL | RUN_STATUS => ACCENT_DEEP,
+                DONE_LABEL | RUN_STATUS | CONNECTION_STATUS => ACCENT_DEEP,
                 HEADER | TASKS_TITLE | PANEL_TITLE | SETTINGS_TITLE | SETTINGS_HELP_TITLE
-                | REPORT_TITLE => INK,
+                | REPORT_TITLE | WALLPAPER_TITLE | NAV_TITLE => INK,
                 PATH_LABEL
                 | PORT_LABEL
                 | DEV_LABEL
@@ -2228,7 +2297,11 @@ impl App {
         let ch = rc.bottom.max(1);
         let checked = TASK_CONTROLS.iter().filter(|&&id| check_state(id)).count() as u8;
         let key = (
-            self.tab.get(),
+            if self.tab.get() == 0 {
+                0
+            } else {
+                self.settings_section.get()
+            },
             self.focus_task.get() as u8,
             self.sortie_mode.get() as u8,
             self.sortie_difficulty.get() as u8,
@@ -2375,8 +2448,8 @@ impl App {
             GdipDeleteGraphics(gp);
         }
         let geo = Geometry::new(w, h);
-        self.paint_log_card(hdc, &geo);
         if self.tab.get() == 0 {
+            self.paint_log_card(hdc, &geo);
             self.paint_daily_cards(hdc, &geo);
         } else {
             self.paint_settings_cards(hdc, &geo);
@@ -2590,58 +2663,131 @@ impl App {
     }
 
     unsafe fn paint_settings_cards(&self, hdc: HDC, g: &Geometry) {
+        let section = self.settings_section.get();
+        let mut card = g.set_card;
+        let mut rail = g.left;
+        rail.h = 54 + SETTINGS_NAV.len() as i32 * 72 + 6;
+        // Leave the real wallpaper visible below its controls.
+        if section == NAV_WALLPAPER {
+            card.h = 174;
+        }
         let gp = gfx(hdc);
         if !gp.is_null() {
-            gp_card(gp, rect_of(g.set_card));
-            gp_card(gp, rect_of(g.tips_card));
-            gp_round_rect(
-                gp,
-                rect_of(g.set_path_box),
-                9.0,
-                Some((CARD, 255)),
-                Some((FIELD_BORDER, 255, 1.0)),
-            );
-            gp_round_rect(
-                gp,
-                rect_of(g.set_port_box),
-                9.0,
-                Some((CARD, 255)),
-                Some((FIELD_BORDER, 255, 1.0)),
-            );
-            gp_round_rect(
-                gp,
-                rect_of(g.set_wall_box),
-                9.0,
-                Some((CARD, 255)),
-                Some((FIELD_BORDER, 255, 1.0)),
-            );
+            gp_card(gp, rect_of(rail));
+            gp_card(gp, rect_of(card));
+            let fields: &[B4] = match section {
+                NAV_WALLPAPER => &[g.set_wall_box],
+                NAV_HELP => &[],
+                _ => &[g.set_path_box, g.set_port_box, g.set_devices],
+            };
+            for &field in fields {
+                gp_round_rect(
+                    gp,
+                    rect_of(field),
+                    9.0,
+                    Some((CARD, 255)),
+                    Some((FIELD_BORDER, 255, 1.0)),
+                );
+            }
             GdipDeleteGraphics(gp);
         }
+        let hint = match section {
+            NAV_WALLPAPER => "选择本地图片后立即预览。恢复默认只清除壁纸设置，保留原图。",
+            NAV_HELP => "从连接模拟器到运行任务",
+            _ => "使用 MuMu 自带的 adb.exe。端口留空时，点击“刷新”自动查找本机实例。",
+        };
         draw_text(
             hdc,
-            "MuMu 模拟器的 ADB 路径、本机连接端口与界面壁纸。",
+            hint,
             RECT {
-                left: g.set_card.x + 24,
-                top: g.set_card.y + 46,
-                right: g.set_card.right() - 24,
-                bottom: g.set_card.y + 68,
+                left: card.x + 24,
+                top: card.y + 46,
+                right: card.right() - 24,
+                bottom: card.y + 68,
             },
             MUTED,
             self.fonts().small,
             DT_LEFT | DT_VCENTER | DT_SINGLELINE,
         );
+        if section == NAV_CONNECTION {
+            draw_text(
+                hdc,
+                "127.0.0.1:",
+                RECT {
+                    left: g.set_port_box.x + 12,
+                    top: g.set_port_box.y,
+                    right: g.set_port_box.x + 86,
+                    bottom: g.set_port_box.bottom(),
+                },
+                INK_2,
+                self.fonts().label,
+                DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+            );
+        }
+    }
+
+    unsafe fn draw_settings_nav(&self, ds: &DRAWITEMSTRUCT, id: usize) {
+        let r = ds.rcItem;
+        let active = self.settings_section.get() == id;
+        let pressed = ds.itemState & ODS_SELECTED_RAW != 0;
+        let gp = gfx(ds.hDC);
+        if !gp.is_null() {
+            if active || pressed {
+                gp_round_rect(
+                    gp,
+                    r,
+                    9.0,
+                    Some((if pressed { ACCENT_LINE } else { ACCENT_SOFT }, 255)),
+                    None,
+                );
+            }
+            if active {
+                gp_round_rect(
+                    gp,
+                    RECT {
+                        left: r.left + 7,
+                        right: r.left + 11,
+                        top: r.top + 15,
+                        bottom: r.bottom - 15,
+                    },
+                    2.0,
+                    Some((ACCENT, 255)),
+                    None,
+                );
+            }
+            GdipDeleteGraphics(gp);
+        }
+        let detail = match id {
+            NAV_WALLPAPER => "选择图片或恢复默认",
+            NAV_HELP => "首次使用与执行顺序",
+            _ => "ADB 路径、端口与设备",
+        };
+        let label = RECT {
+            left: r.left + 22,
+            right: r.right - 10,
+            top: r.top + 9,
+            bottom: r.top + 33,
+        };
+        let flags = DT_LEFT | DT_VCENTER | DT_SINGLELINE;
         draw_text(
-            hdc,
-            "127.0.0.1:",
+            ds.hDC,
+            &self.text(id),
+            label,
+            if active { ACCENT_DEEP } else { INK },
+            self.fonts().semibold,
+            flags,
+        );
+        draw_text(
+            ds.hDC,
+            detail,
             RECT {
-                left: g.set_port_box.x + 12,
-                top: g.set_port_box.y,
-                right: g.set_port_box.x + 86,
-                bottom: g.set_port_box.bottom(),
+                top: r.top + 34,
+                bottom: r.bottom - 8,
+                ..label
             },
-            INK_2,
-            self.fonts().label,
-            DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+            MUTED,
+            self.fonts().small,
+            flags,
         );
     }
 
@@ -2662,6 +2808,8 @@ impl App {
             self.draw_list_item(ds);
         } else if matches!(id, TAB_DAILY | TAB_SETTINGS) {
             self.draw_tab_item(ds, id);
+        } else if SETTINGS_NAV.contains(&id) {
+            self.draw_settings_nav(ds, id);
         } else if id == CHECK_LOGIN || CHECK_TASKS.contains(&id) {
             self.draw_check_item(ds, id);
         } else if MARKET_OPTION_IDS.contains(&id) {
@@ -3147,6 +3295,7 @@ impl App {
         if let Some(wall) = load_wallpaper_bitmap(&text) {
             self.wallpaper.replace(Some(wall));
             self.wallpaper_version.set(1);
+            self.set(WALLPAPER_LABEL, "当前使用已保存的图片");
         } else {
             self.set(WALLPAPER_LABEL, "界面壁纸 · 原图片不可用，当前显示默认背景");
             self.set(WALLPAPER_BROWSE, "重新选择");
@@ -3162,6 +3311,7 @@ impl App {
             .unwrap_or_default();
         let new_wallpaper = if path.is_some() {
             let Some(wall) = load_wallpaper_bitmap(&text) else {
+                self.set(WALLPAPER_LABEL, "无法读取所选图片，已保留原壁纸。");
                 self.append_log("无法读取所选图片，已保留原壁纸。");
                 return;
             };
@@ -3187,10 +3337,12 @@ impl App {
         self.set(WALLPAPER_BROWSE, "选择图片");
         self.set(
             WALLPAPER_LABEL,
-            if saved {
-                "界面壁纸"
+            if !saved {
+                "本次有效，未能保存。请检查配置目录后重新选择。"
+            } else if path.is_some() {
+                "已保存当前图片"
             } else {
-                "界面壁纸 · 本次有效，未能保存"
+                "已恢复默认背景"
             },
         );
         self.append_log(if !saved {
@@ -3355,12 +3507,19 @@ impl App {
         self.discard.set(true);
         self.devices.borrow_mut().clear();
         SendMessageW(self.control(DEVICES), LB_RESETCONTENT, 0, 0);
-        if self.tab.get() == 0 && self.focus_task.get() == 0 {
+        if (self.tab.get() == 0 && self.focus_task.get() == 0)
+            || (self.tab.get() != 0 && self.settings_section.get() == NAV_CONNECTION)
+        {
             self.show(DEVICES, true);
             self.show(DEV_EMPTY, true);
         }
         InvalidateRect(self.hwnd, ptr::null(), 0);
         self.enable_actions();
+    }
+
+    unsafe fn connection_feedback(&self, message: &str) {
+        self.set(CONNECTION_STATUS, message);
+        self.append_log(message);
     }
 
     unsafe fn append_log(&self, message: &str) {
@@ -3395,6 +3554,18 @@ impl App {
     unsafe fn command(&self, id: usize, event: u32) {
         if (VIEW_FIRST..VIEW_END).contains(&id) && event == 0 && self.tab.get() == 0 {
             self.set_focus_task(id - VIEW_FIRST);
+            return;
+        }
+        if self.tab.get() != 0 && event == 0 && SETTINGS_NAV.contains(&id) {
+            if self.settings_section.replace(id) != id {
+                self.layout();
+                RedrawWindow(
+                    self.hwnd,
+                    ptr::null(),
+                    ptr::null_mut(),
+                    RDW_INVALIDATE | RDW_ALLCHILDREN,
+                );
+            }
             return;
         }
         // Disabled controls can still receive queued notifications and programmatic edits.
@@ -3563,7 +3734,7 @@ impl App {
             (PATH, EN_CHANGE) => {
                 self.set(PORT, "");
                 self.reset_devices();
-                self.append_log("ADB 路径已更改，请确认后刷新设备列表。");
+                self.connection_feedback("ADB 路径已更改，请确认后刷新设备列表。");
             }
             (BROWSE, 0) => {
                 if let Some(path) = self.choose() {
@@ -3590,7 +3761,7 @@ impl App {
                         "unauthorized" => "设备未授权，请在模拟器里确认调试授权后刷新。",
                         _ => "设备离线或未就绪，请检查后刷新。",
                     };
-                    self.append_log(&format!("已选择 {}。{hint}", d.serial));
+                    self.connection_feedback(&format!("已选择 {}。{hint}", d.serial));
                 }
                 self.enable_actions();
             }
@@ -3623,7 +3794,7 @@ impl App {
                     }
                 }
             }
-            (CLEAR, 0) => {
+            (CLEAR, 0) if self.tab.get() == 0 => {
                 self.log_lines.borrow_mut().clear();
                 self.flush_log();
             }
@@ -3711,7 +3882,7 @@ impl App {
         let path = self.text(PATH);
         let path = path.trim().trim_matches('"');
         if path.is_empty() {
-            self.append_log("请先选择本机 adb.exe 的完整路径。");
+            self.connection_feedback("请先选择本机 adb.exe 的完整路径。");
             self.enable_actions();
             return;
         }
@@ -3800,6 +3971,12 @@ impl App {
         if matches!(request, Request::Refresh | Request::Connect(_)) {
             self.reset_devices();
         }
+        if matches!(
+            request,
+            Request::Refresh | Request::Connect(_) | Request::Diagnose(_)
+        ) {
+            self.set(CONNECTION_STATUS, &start_msg);
+        }
         self.append_log(&start_msg);
         let adb = Adb(Program(program));
         let (send, receive) = mpsc::channel();
@@ -3857,7 +4034,7 @@ impl App {
             self.active.take();
             self.reset_devices();
             self.set(PORT, "");
-            self.append_log(
+            self.connection_feedback(
                 "设备无法确认，后续任务已取消，当前项结果待核对。请刷新并重新选择设备。",
             );
         }
@@ -3865,6 +4042,9 @@ impl App {
             self.append_log("选择已变化，上一条结果已丢弃。");
         } else {
             match outcome {
+                Err(error) if self.active.borrow().is_none() => {
+                    self.connection_feedback(&format!("失败：{error}"));
+                }
                 Err(error) => self.append_log(&format!("失败：{error}")),
                 Ok(Response::Devices(list, connected)) => self.populate(list, connected),
                 Ok(Response::Version(d, v)) if self.selected().as_ref() == Some(&d) => {
@@ -3873,7 +4053,7 @@ impl App {
                     } else {
                         "连接检查通过。"
                     };
-                    self.append_log(&format!(
+                    self.connection_feedback(&format!(
                         "{} · Android {} · API {} · {hint}",
                         d.serial, v.release, v.api
                     ));
@@ -4165,7 +4345,7 @@ impl App {
             ) < 0
             {
                 self.reset_devices();
-                self.append_log("无法显示设备列表，请重新刷新。");
+                self.connection_feedback("无法显示设备列表，请重新刷新。");
                 return;
             }
         }
@@ -4175,11 +4355,11 @@ impl App {
             ShowWindow(self.control(DEV_EMPTY), SW_HIDE);
         }
         if failed > 0 {
-            self.append_log(&format!(
+            self.connection_feedback(&format!(
                 "已刷新，发现 {count} 台设备；{failed} 个 MuMu 端口未能连接，请检查模拟器后重试。"
             ));
         } else if count == 0 {
-            self.append_log(
+            self.connection_feedback(
                 "未发现本机设备。请启动 MuMu 实例，或在“设置”中填写端口后点击“连接端口”。",
             );
         } else {
@@ -4188,7 +4368,7 @@ impl App {
             } else {
                 "已刷新"
             };
-            self.append_log(&format!("{action}，发现 {count} 台本机设备。"));
+            self.connection_feedback(&format!("{action}，发现 {count} 台本机设备。"));
             let hint = if !connected && suggestion.is_some() {
                 "端口已自动匹配。请选择目标实例后诊断或运行任务。"
             } else {
