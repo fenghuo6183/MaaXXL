@@ -50,7 +50,10 @@ def pick(button, source):
     assert U.SendMessageW(fields[0], 12, 0, C.addressof(buf))
     assert U.PostMessageW(U.GetDlgItem(hwnd, 1), ui.BM_CLICK, 0, 0)
     ui.wait(lambda: not U.IsWindow(hwnd), "file picker closed")
-    ui.wait(lambda: ui.enabled(button), "package check completed")
+    # The picker can disappear before its callback has started the check.
+    # A re-enabled picker alone can therefore still belong to the previous state.
+    apply = ui.PROGRAM_APPLY if button == ui.PROGRAM_LOCAL else ui.RESOURCES_APPLY
+    ui.wait(lambda: ui.enabled(button) and ui.enabled(apply), "package ready for confirmation")
 
 
 def write_manifest(path, kind, version):
@@ -82,7 +85,7 @@ def main():
         def launch():
             ui.proc = subprocess.Popen([str(ui.EXE)], cwd=base, env=env)
             ui.window = ui.wait(ui.find, "MaaXXL main window")
-            assert "MaaXXL 已启动" in ui.read(ui.LOG)
+            ui.wait(lambda: "MaaXXL 已启动" in ui.read(ui.LOG), "startup log")
             ui.click(ui.TAB_SETTINGS)
             ui.click(ui.NAV_UPDATES)
             ui.check_visible_layout("updates")
