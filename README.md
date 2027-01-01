@@ -113,6 +113,10 @@ Copy-Item -LiteralPath "$env:CARGO_TARGET_DIR\release\maa-xxl.exe" -Destination 
 
 仓库不包含预编译可执行文件，请自行从源码构建；首次获取锁定依赖时去掉 `--offline`。若设置了 `CARGO_BUILD_TARGET=x86_64-pc-windows-gnu`，产物位于 `target\x86_64-pc-windows-gnu\release\maa-xxl.exe`。
 
+## 本地打包
+
+在已提交的干净工作树运行 `python -X utf8 -B tools/package.py`，生成可解压运行的 Windows ZIP。各工作树共用主仓库的 `完成` 目录，自动保留最近三版。详见 [tools 打包与恢复说明](tools/README.md)。
+
 ## 识别与素材
 
 - 运行时模板都在 `assets/` 里（登录弹窗、出击、任务、市集、打工、召唤、香肠伯、公会、玩法说明等），编译时打进 EXE，不需要额外装模型或图像库。
