@@ -17,7 +17,7 @@
 - 资源需要 `MaaXXL-resources.zip` 与 `resources.json`。请保留 ZIP 原样。
 - 只使用可信来源。SHA-256 校验清单与文件是否一致，无法证明本地清单的发布者身份。应用不自动启动下载的程序。
 
-更新文件保存在 `%LOCALAPPDATA%\MaaXXL\updates`，没有 LOCALAPPDATA 时使用 APPDATA。不同安装目录下的 MaaXXL 共享本机用户数据。新版主程序在 `versions\<版本>\MaaXXL.exe`。外部资源为 `resources.zip`，恢复内置时移至 `resources.previous.zip`。恢复不清空账号标记、壁纸或设备设置。程序自带一套模板，外部包须更新、兼容且完整才启用。运行期间所有模块共用启动时的资源，避免已缓存的模板和新模板混用。
+更新文件保存在 `%LOCALAPPDATA%\MaaXXL\updates`，没有 LOCALAPPDATA 时使用 APPDATA。不同安装目录下的 MaaXXL 共享本机用户数据。新版主程序在 `versions\<版本>\MaaXXL.exe`。外部资源为 `resources.zip`，恢复内置时移至 `resources.previous.zip`。恢复不清空账号标记、壁纸、UI 透明度或设备设置。程序自带一套模板，外部包须更新、兼容且完整才启用。运行期间所有模块共用启动时的资源，避免已缓存的模板和新模板混用。
 
 ## 本地生成与复验
 
