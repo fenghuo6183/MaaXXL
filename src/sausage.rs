@@ -127,21 +127,21 @@ fn templates() -> Result<&'static Templates, String> {
     TEMPLATES
         .get_or_init(|| {
             Ok(Templates {
-                lobby_party: decode(include_bytes!("../assets/sausage/lobby_party.png"))
+                lobby_party: decode(crate::resources::template("sausage/lobby_party.png")?)
                     .map_err(|e| format!("大厅锚点模板损坏：{e}"))?,
-                entry: decode(include_bytes!("../assets/sausage/entry.png"))
+                entry: decode(crate::resources::template("sausage/entry.png")?)
                     .map_err(|e| format!("香肠伯入口模板损坏：{e}"))?,
-                title: decode(include_bytes!("../assets/sausage/title.png"))
+                title: decode(crate::resources::template("sausage/title.png")?)
                     .map_err(|e| format!("香肠伯标题模板损坏：{e}"))?,
-                bolt: decode(include_bytes!("../assets/sausage/bolt.png"))
+                bolt: decode(crate::resources::template("sausage/bolt.png")?)
                     .map_err(|e| format!("香肠伯体力图标模板损坏：{e}"))?,
-                banner: decode(include_bytes!("../assets/sausage/banner.png"))
+                banner: decode(crate::resources::template("sausage/banner.png")?)
                     .map_err(|e| format!("香肠伯关闭横幅模板损坏：{e}"))?,
-                back_result: decode(include_bytes!("../assets/sausage/back_result.png"))
+                back_result: decode(crate::resources::template("sausage/back_result.png")?)
                     .map_err(|e| format!("香肠伯结算页返回图标模板损坏：{e}"))?,
-                back_closed: decode(include_bytes!("../assets/sausage/back_closed.png"))
+                back_closed: decode(crate::resources::template("sausage/back_closed.png")?)
                     .map_err(|e| format!("香肠伯关闭页返回图标模板损坏：{e}"))?,
-                home: decode(include_bytes!("../assets/sausage/home.png"))
+                home: decode(crate::resources::template("sausage/home.png")?)
                     .map_err(|e| format!("主界面主页按钮模板损坏：{e}"))?,
             })
         })

@@ -135,38 +135,42 @@ fn templates() -> Result<&'static Templates, String> {
     TEMPLATES
         .get_or_init(|| {
             Ok(Templates {
-                badge: decode(include_bytes!("../assets/login/title_badge.png"))
+                badge: decode(crate::resources::template("login/title_badge.png")?)
                     .map_err(|e| format!("标题徽标模板损坏：{e}"))?,
-                tap: decode(include_bytes!("../assets/login/title_tap.png"))
+                tap: decode(crate::resources::template("login/title_tap.png")?)
                     .map_err(|e| format!("标题文字模板损坏：{e}"))?,
-                clean: decode(include_bytes!("../assets/login/title_clean.png"))
+                clean: decode(crate::resources::template("login/title_clean.png")?)
                     .map_err(|e| format!("标题静帧模板损坏：{e}"))?,
-                lobby: decode(include_bytes!("../assets/login/lobby_market.png"))
+                lobby: decode(crate::resources::template("login/lobby_market.png")?)
                     .map_err(|e| format!("大厅模板损坏：{e}"))?,
-                recommend_text: decode(include_bytes!("../assets/login/recommend_text.png"))
+                recommend_text: decode(crate::resources::template("login/recommend_text.png")?)
                     .map_err(|e| format!("主页推荐弹窗文字模板损坏：{e}"))?,
-                event_year_end: decode(include_bytes!("../assets/login/event_year_end.png"))
+                event_year_end: decode(crate::resources::template("login/event_year_end.png")?)
                     .map_err(|e| format!("岁末同乐会弹窗模板损坏：{e}"))?,
-                event_winter: decode(include_bytes!("../assets/login/event_winter.png"))
+                event_winter: decode(crate::resources::template("login/event_winter.png")?)
                     .map_err(|e| format!("冬日签到弹窗模板损坏：{e}"))?,
-                event_welcome: decode(include_bytes!("../assets/login/event_welcome.png"))
+                event_welcome: decode(crate::resources::template("login/event_welcome.png")?)
                     .map_err(|e| format!("欢迎活动弹窗模板损坏：{e}"))?,
-                checkin_complete: decode(include_bytes!("../assets/login/checkin_complete.png"))
+                checkin_complete: decode(crate::resources::template("login/checkin_complete.png")?)
                     .map_err(|e| format!("签到完成弹窗模板损坏：{e}"))?,
-                checkin_card08: decode(include_bytes!("../assets/login/checkin_card08.png"))
+                checkin_card08: decode(crate::resources::template("login/checkin_card08.png")?)
                     .map_err(|e| format!("签到面板模板损坏：{e}"))?,
-                checkin_claimable: decode(include_bytes!("../assets/login/checkin_claimable.png"))
-                    .map_err(|e| format!("签到可领取模板损坏：{e}"))?,
-                checkin_claimed: decode(include_bytes!("../assets/login/checkin_claimed.png"))
+                checkin_claimable: decode(crate::resources::template(
+                    "login/checkin_claimable.png",
+                )?)
+                .map_err(|e| format!("签到可领取模板损坏：{e}"))?,
+                checkin_claimed: decode(crate::resources::template("login/checkin_claimed.png")?)
                     .map_err(|e| format!("签到已领取模板损坏：{e}"))?,
-                checkin_reward: decode(include_bytes!("../assets/login/checkin_reward.png"))
+                checkin_reward: decode(crate::resources::template("login/checkin_reward.png")?)
                     .map_err(|e| format!("签到奖励弹窗模板损坏：{e}"))?,
-                account_unbound: decode(include_bytes!("../assets/login/account_unbound.png"))
+                account_unbound: decode(crate::resources::template("login/account_unbound.png")?)
                     .map_err(|e| format!("账号未绑定弹窗模板损坏：{e}"))?,
-                health_warning: decode(include_bytes!("../assets/login/health_warning.png"))
+                health_warning: decode(crate::resources::template("login/health_warning.png")?)
                     .map_err(|e| format!("健康游戏忠告模板损坏：{e}"))?,
-                notify_permission: decode(include_bytes!("../assets/login/notify_permission.png"))
-                    .map_err(|e| format!("通知权限弹窗模板损坏：{e}"))?,
+                notify_permission: decode(crate::resources::template(
+                    "login/notify_permission.png",
+                )?)
+                .map_err(|e| format!("通知权限弹窗模板损坏：{e}"))?,
             })
         })
         .as_ref()

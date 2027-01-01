@@ -2,6 +2,7 @@
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::{fs, io::Write, path::Path};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -45,10 +46,11 @@ impl Channel {
     fn limit(self) -> u64 {
         match self {
             Self::Program => 128 * 1024 * 1024,
-            Self::Resources => 16 * 1024 * 1024,
+            Self::Resources => crate::resources::MAX_BYTES,
         }
     }
 
+    #[cfg(windows)]
     fn url(self, file: &str) -> String {
         let tag = match self {
             Self::Program => "program-stable",
@@ -80,6 +82,9 @@ impl Channel {
 
     pub fn manifest(self, version: &str, bytes: &[u8]) -> Result<Vec<u8>, String> {
         stable_version(version)?;
+        if self == Self::Program && !x64_app(bytes) {
+            return Err("只支持 Windows x64 程序。".into());
+        }
         if !(1..=self.limit()).contains(&(bytes.len() as u64)) {
             return Err("文件大小超出允许范围。".into());
         }
@@ -151,7 +156,7 @@ fn fetch(url: &str, limit: u64) -> Result<Option<Vec<u8>>, String> {
 #[cfg(windows)]
 impl Channel {
     pub fn check_online(self, current: &str) -> Result<Check, String> {
-        let data = fetch(&self.url("manifest.json"), 4096)?;
+        let data = fetch(&self.url(self.manifest_name()), 4096)?;
         self.check(current, data.as_deref())
     }
 }
@@ -161,7 +166,111 @@ impl Package {
     pub fn download(&self) -> Result<Vec<u8>, String> {
         let data = fetch(&self.kind.url(self.kind.filename()), self.size)?
             .ok_or("更新文件暂不可用，请稍后重新检查。")?;
-        self.verify(&data)?;
         Ok(data)
+    }
+}
+
+pub(crate) fn lock(dir: &Path) -> Result<fs::File, String> {
+    let err = "无法写入更新目录，请检查权限和磁盘空间。";
+    fs::create_dir_all(dir).map_err(|_| err)?;
+    let file = fs::File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join("update.lock"))
+        .map_err(|_| err)?;
+    file.try_lock()
+        .map_err(|_| "另一个窗口正在更新，请稍后重试。")?;
+    Ok(file)
+}
+
+// Work on the destination volume so rename never exposes a partially written pack.
+pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let temp = path.with_extension(format!("{}.tmp", std::process::id()));
+    let mut file = fs::File::create_new(&temp).map_err(|_| "无法创建更新临时文件。")?;
+    let write = || -> std::io::Result<()> {
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        if fs::read(&temp)? != bytes {
+            return Err(std::io::Error::other("更新文件回读不一致"));
+        }
+        fs::rename(&temp, path)
+    };
+    write().map_err(|_| {
+        let _ = fs::remove_file(&temp);
+        "更新未写入，请检查磁盘空间和目录权限。".into()
+    })
+}
+
+impl Channel {
+    pub fn manifest_name(self) -> &'static str {
+        match self {
+            Self::Program => "program.json",
+            Self::Resources => "resources.json",
+        }
+    }
+
+    pub fn check_local(self, current: &str, path: &Path) -> Result<Check, String> {
+        let manifest = path.with_file_name(self.manifest_name());
+        let bytes = read_limited(&manifest, 4096)
+            .map_err(|_| format!("请将 {} 与更新文件放在同一目录。", self.manifest_name()))?;
+        self.check(current, Some(&bytes))
+    }
+}
+
+fn read_limited(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let file = fs::File::open(path).map_err(|_| "无法打开更新文件。")?;
+    let mut bytes = Vec::new();
+    file.take(limit + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "读取更新文件失败。")?;
+    if bytes.len() as u64 > limit {
+        return Err("更新文件比清单记录的大。".into());
+    }
+    Ok(bytes)
+}
+
+fn x64_app(bytes: &[u8]) -> bool {
+    let Some(offset) = bytes.get(60..64) else {
+        return false;
+    };
+    let start = u32::from_le_bytes(offset.try_into().unwrap()) as usize;
+    bytes.starts_with(b"MZ")
+        && bytes.get(start..start + 6) == Some(b"PE\0\0\x64\x86")
+        && bytes.get(start + 23).is_some_and(|flags| flags & 0x20 == 0)
+        && bytes.get(start + 24..start + 26) == Some(b"\x0b\x02")
+}
+
+impl Package {
+    pub fn read_local(&self, path: &Path) -> Result<Vec<u8>, String> {
+        read_limited(path, self.size)
+    }
+
+    pub fn stage(&self, dir: &Path, bytes: &[u8]) -> Result<std::path::PathBuf, String> {
+        self.verify(bytes)?;
+        match self.kind {
+            Channel::Resources => {
+                crate::resources::install(dir, bytes, &self.version)?;
+                Ok(dir.join(crate::resources::ACTIVE_FILE))
+            }
+            Channel::Program => {
+                if !x64_app(bytes) {
+                    return Err("更新文件不是 Windows x64 应用。".into());
+                }
+                let _lock = lock(dir)?;
+                let folder = dir.join("versions").join(&self.version);
+                fs::create_dir_all(&folder).map_err(|_| "无法创建新版目录。")?;
+                let target = folder.join(self.kind.filename());
+                if target.try_exists().map_err(|_| "无法访问新版目录。")? {
+                    self.verify(&read_limited(&target, self.size)?)
+                        .map_err(|_| "同版本目录已有其他文件，已保留原文件。")?;
+                } else {
+                    atomic_write(&target, bytes)?;
+                }
+                Ok(target)
+            }
+        }
     }
 }

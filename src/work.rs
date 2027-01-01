@@ -11,7 +11,6 @@
 //! 模板与阈值均来自当前离线版 v1.7.3（BD202612292006）真机 1080×1920 截图
 //! 缩放后的 720×1280 帧（见 docs/DEVELOPMENT.md）。
 use crate::adb::{Adb, Device, Frame, Transport};
-use std::path::Path;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
@@ -92,12 +91,8 @@ struct Rgba {
 }
 
 fn load_rgba(name: &str) -> Result<Rgba, String> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("assets")
-        .join("work")
-        .join(name);
-    let data = std::fs::read(&path).map_err(|_| format!("缺少打工素材：{name}"))?;
-    let mut decoder = png::Decoder::new(&data[..]);
+    let data = crate::resources::template(&format!("work/{name}"))?;
+    let mut decoder = png::Decoder::new(data);
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
     let mut reader = decoder
         .read_info()
@@ -1021,7 +1016,8 @@ mod tests {
                 [p[2], p[1], p[0]],
             );
         }
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/login/lobby_market.png");
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/login/lobby_market.png");
         let (w, h, px) = read_png_rgba(&path);
         assert_eq!((w, h), (220, 100));
         for y in 0..h {

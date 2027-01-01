@@ -148,106 +148,109 @@ fn templates() -> Result<&'static Templates, String> {
             };
             Ok(Templates {
                 story_entry: load(
-                    include_bytes!("../assets/story/story_entry.png"),
+                    crate::resources::template("story/story_entry.png")?,
                     "主线入口",
                 )?,
                 challenge_entry: load(
-                    include_bytes!("../assets/story/challenge_entry.png"),
+                    crate::resources::template("story/challenge_entry.png")?,
                     "挑战入口",
                 )?,
                 story_header: load(
-                    include_bytes!("../assets/story/story_header.png"),
+                    crate::resources::template("story/story_header.png")?,
                     "主线章节列表顶栏",
                 )?,
                 story_chapter_icon: load(
-                    include_bytes!("../assets/story/story_chapter_icon.png"),
+                    crate::resources::template("story/story_chapter_icon.png")?,
                     "章节页图标",
                 )?,
                 story_hard_switch: load(
-                    include_bytes!("../assets/story/story_hard_switch.png"),
+                    crate::resources::template("story/story_hard_switch.png")?,
                     "困难开关",
                 )?,
                 normal_switch: load(
-                    include_bytes!("../assets/story/normal_switch.png"),
+                    crate::resources::template("story/normal_switch.png")?,
                     "普通开关",
                 )?,
                 chapter_star: load(
-                    include_bytes!("../assets/story/chapter_star.png"),
+                    crate::resources::template("story/chapter_star.png")?,
                     "章节星标",
                 )?,
                 story_hard_row: load(
-                    include_bytes!("../assets/story/story_hard_row.png"),
+                    crate::resources::template("story/story_hard_row.png")?,
                     "困难关卡行",
                 )?,
                 story_normal_row: load(
-                    include_bytes!("../assets/story/story_normal_row.png"),
+                    crate::resources::template("story/story_normal_row.png")?,
                     "普通关卡行",
                 )?,
                 story_target_row: load(
-                    include_bytes!("../assets/story/story_target_row.png"),
+                    crate::resources::template("story/story_target_row.png")?,
                     "目标关卡行",
                 )?,
                 event_ten: load(
-                    include_bytes!("../assets/story/target/event_ten.png"),
+                    crate::resources::template("story/target/event_ten.png")?,
                     "普通关卡体力消耗",
                 )?,
                 event_ten_red: load(
-                    include_bytes!("../assets/story/target/event_ten_red.png"),
+                    crate::resources::template("story/target/event_ten_red.png")?,
                     "普通关卡体力不足标识",
                 )?,
                 story_hard_balance: load(
-                    include_bytes!("../assets/story/story_hard_balance.png"),
+                    crate::resources::template("story/story_hard_balance.png")?,
                     "困难体力",
                 )?,
                 story_hard_unit: load(
-                    include_bytes!("../assets/story/story_hard_unit.png"),
+                    crate::resources::template("story/story_hard_unit.png")?,
                     "困难次数",
                 )?,
                 story_hard_token: load(
-                    include_bytes!("../assets/story/story_hard_token.png"),
+                    crate::resources::template("story/story_hard_token.png")?,
                     "困难通行证",
                 )?,
                 story_hard_token_after: load(
-                    include_bytes!("../assets/story/story_hard_token_after.png"),
+                    crate::resources::template("story/story_hard_token_after.png")?,
                     "困难通行证消耗后",
                 )?,
                 material_workshop: load(
-                    include_bytes!("../assets/story/material_workshop.png"),
+                    crate::resources::template("story/material_workshop.png")?,
                     "观光工坊入口",
                 )?,
                 material_jelly_row: load(
-                    include_bytes!("../assets/story/material_jelly_row.png"),
+                    crate::resources::template("story/material_jelly_row.png")?,
                     "果冻工坊分类",
                 )?,
                 material_jelly_level1: load(
-                    include_bytes!("../assets/story/material_jelly_level1.png"),
+                    crate::resources::template("story/material_jelly_level1.png")?,
                     "果冻工坊 LV1",
                 )?,
                 material_prepare_banner: load(
-                    include_bytes!("../assets/story/material_prepare_banner.png"),
+                    crate::resources::template("story/material_prepare_banner.png")?,
                     "素材关标题",
                 )?,
                 material_start: load(
-                    include_bytes!("../assets/story/material_start.png"),
+                    crate::resources::template("story/material_start.png")?,
                     "素材关出击按钮",
                 )?,
                 battle_wave: load(
-                    include_bytes!("../assets/story/battle_wave.png"),
+                    crate::resources::template("story/battle_wave.png")?,
                     "战斗波次",
                 )?,
                 battle_auto_off: load(
-                    include_bytes!("../assets/story/battle_auto_off.png"),
+                    crate::resources::template("story/battle_auto_off.png")?,
                     "自动战斗按钮",
                 )?,
                 result_fail: load(
-                    include_bytes!("../assets/story/result_fail.png"),
+                    crate::resources::template("story/result_fail.png")?,
                     "失败结算",
                 )?,
                 result_clear: load(
-                    include_bytes!("../assets/story/result_clear.png"),
+                    crate::resources::template("story/result_clear.png")?,
                     "通关结算",
                 )?,
-                home_icon: load(include_bytes!("../assets/story/home_icon.png"), "主页图标")?,
+                home_icon: load(
+                    crate::resources::template("story/home_icon.png")?,
+                    "主页图标",
+                )?,
             })
         })
         .as_ref()

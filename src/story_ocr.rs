@@ -214,41 +214,19 @@ fn patterns() -> Result<&'static Patterns, String> {
     static PATTERNS: OnceLock<Result<Patterns, String>> = OnceLock::new();
     PATTERNS
         .get_or_init(|| {
-            const CHAPTER: [&[u8]; 10] = [
-                include_bytes!("../assets/story/target/raw/chapter_0.png"),
-                include_bytes!("../assets/story/target/raw/chapter_1.png"),
-                include_bytes!("../assets/story/target/raw/chapter_2.png"),
-                include_bytes!("../assets/story/target/raw/chapter_3.png"),
-                include_bytes!("../assets/story/target/raw/chapter_4.png"),
-                include_bytes!("../assets/story/target/raw/chapter_5.png"),
-                include_bytes!("../assets/story/target/raw/chapter_6.png"),
-                include_bytes!("../assets/story/target/raw/chapter_7.png"),
-                include_bytes!("../assets/story/target/raw/chapter_8.png"),
-                include_bytes!("../assets/story/target/raw/chapter_9.png"),
-            ];
-            const STAGE: [&[u8]; 10] = [
-                include_bytes!("../assets/story/target/raw/stage_0.png"),
-                include_bytes!("../assets/story/target/raw/stage_1.png"),
-                include_bytes!("../assets/story/target/raw/stage_2.png"),
-                include_bytes!("../assets/story/target/raw/stage_3.png"),
-                include_bytes!("../assets/story/target/raw/stage_4.png"),
-                include_bytes!("../assets/story/target/raw/stage_5.png"),
-                include_bytes!("../assets/story/target/raw/stage_6.png"),
-                include_bytes!("../assets/story/target/raw/stage_7.png"),
-                include_bytes!("../assets/story/target/raw/stage_8.png"),
-                include_bytes!("../assets/story/target/raw/stage_9.png"),
-            ];
-            let chapter = CHAPTER
-                .iter()
-                .map(|b| pattern_from_png(b).map(|p| vec![p]))
-                .collect::<Result<Vec<_>, _>>()?;
-            let mut stage: Vec<Vec<Vec<f32>>> = STAGE
-                .iter()
-                .map(|b| pattern_from_png(b).map(|p| vec![p]))
-                .collect::<Result<Vec<_>, _>>()?;
-            stage[6].push(pattern_from_png(include_bytes!(
-                "../assets/story/target/raw/stage_6_shift.png"
-            ))?);
+            let digits = |set: &str| {
+                (0..10)
+                    .map(|digit| {
+                        let name = format!("story/target/raw/{set}_{digit}.png");
+                        pattern_from_png(crate::resources::template(&name)?).map(|p| vec![p])
+                    })
+                    .collect::<Result<Vec<_>, String>>()
+            };
+            let chapter = digits("chapter")?;
+            let mut stage = digits("stage")?;
+            stage[6].push(pattern_from_png(crate::resources::template(
+                "story/target/raw/stage_6_shift.png",
+            )?)?);
             Ok(Patterns { chapter, stage })
         })
         .as_ref()

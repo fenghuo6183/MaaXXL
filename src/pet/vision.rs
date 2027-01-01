@@ -302,7 +302,7 @@ impl PetVision {
         Ok(Self {
             home: Marker::load(dir, "home.png", (84, 61), 24)?,
             work: Marker::new(
-                decode(include_bytes!("../../assets/work/lobby_work.png"))?,
+                decode(crate::resources::template("work/lobby_work.png")?)?,
                 25,
             ),
             title: Marker::load(dir, "link.png", (65, 48), 21)?,
@@ -316,26 +316,26 @@ impl PetVision {
             cleaning: Marker::label(dir, "cleaning.png", 96)?,
             maxed: Marker::label(dir, "bond_max.png", 210)?,
             back: Marker::new(
-                decode(include_bytes!("../../assets/guild/nav_back.png"))?,
+                decode(crate::resources::template("guild/nav_back.png")?)?,
                 17,
             ),
             gold: Ends {
                 left: Marker::new(
-                    decode(include_bytes!("../../assets/guild/claim_gold_left.png"))?,
+                    decode(crate::resources::template("guild/claim_gold_left.png")?)?,
                     14,
                 ),
                 right: Marker::new(
-                    decode(include_bytes!("../../assets/guild/claim_gold_right.png"))?,
+                    decode(crate::resources::template("guild/claim_gold_right.png")?)?,
                     14,
                 ),
             },
             gray: Ends {
                 left: Marker::new(
-                    decode(include_bytes!("../../assets/guild/claim_gray_left.png"))?,
+                    decode(crate::resources::template("guild/claim_gray_left.png")?)?,
                     18,
                 ),
                 right: Marker::new(
-                    decode(include_bytes!("../../assets/guild/claim_gray_right.png"))?,
+                    decode(crate::resources::template("guild/claim_gray_right.png")?)?,
                     19,
                 ),
             },

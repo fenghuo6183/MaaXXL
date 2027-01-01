@@ -73,8 +73,8 @@ fn templates() -> Result<&'static Templates, String> {
     static CACHE: OnceLock<Result<Templates, String>> = OnceLock::new();
     CACHE
         .get_or_init(|| {
-            let right = decode(include_bytes!("../assets/help/right_arrow.png"))?;
-            let left = decode(include_bytes!("../assets/help/left_arrow.png"))?;
+            let right = decode(crate::resources::template("help/right_arrow.png")?)?;
+            let left = decode(crate::resources::template("help/left_arrow.png")?)?;
             let right = build_mask(&right, RIGHT_ARROW_ORIGIN);
             let left = build_mask(&left, LEFT_ARROW_ORIGIN);
             if right.points.is_empty() || left.points.is_empty() {
