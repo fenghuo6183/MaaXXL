@@ -72,12 +72,12 @@ callback = C.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
  SORTIE_DIFF_NORMAL, SORTIE_DIFF_HARD, SORTIE_TARGET_CAPTION,
  SORTIE_CHAPTER, SORTIE_STAGE, CHECK_SAUSAGE,
  TAB_BATTLE, TAB_TOOLS, BATTLE_TITLE, BATTLE_HINT, BATTLE_DETAIL,
- TOOLS_TITLE, TOOLS_HINT) = (
+ TOOLS_TITLE, TOOLS_HINT, PET_DAILY_ROUND, PET_ROOM_1, PET_ROOM_2, PET_ROOM_3) = (
  100, 101, 102, 103, 104, 106, 108, 109, 111, 112, 113, 114, 115, 127, 128,
  129, 131, 132, 133, 134, 135, 136, 137, 138, 139, 116, 117, 118, 119, 120,
  121, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153,
-  160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170,
-  171, 172, 173, 174, 175, 176, 177)
+ 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170,
+ 171, 172, 173, 174, 175, 176, 177, 321, 322, 323, 324)
 TASKS = [CHECK_LOGIN, CHECK_GUILD, CHECK_PET, CHECK_SORTIE, CHECK_WORK,
          CHECK_SUMMON, CHECK_QUEST, CHECK_MARKET, CHECK_SAUSAGE]
 TASK_NAMES = ["登录", "公会", "培欲", "出击", "打工", "召唤", "任务", "市集", "香肠伯"]
@@ -89,6 +89,8 @@ SORTIE_LABELS = ["主线", "支线", "活动", "挑战"]
 SORTIE_DIFFS = [SORTIE_DIFF_NORMAL, SORTIE_DIFF_HARD]
 SORTIE_TARGETS = [SORTIE_TARGET_CAPTION, SORTIE_CHAPTER, SORTIE_STAGE]
 SORTIE_PANEL = SORTIE_MODES + [SORTIE_ACTION] + SORTIE_DIFFS + SORTIE_TARGETS
+PET_ROOMS = [PET_ROOM_1, PET_ROOM_2, PET_ROOM_3]
+PET_PANEL = [PET_DAILY_ROUND] + PET_ROOMS
 MARKET_LABELS = ["20%OFF 银酒铃", "50%OFF 银酒铃", "20%OFF 金酒铃",
                  "50%OFF 金酒铃", "金币 银酒铃", "金币 金酒铃"]
 NAV_CONNECTION, NAV_WALLPAPER, NAV_HELP = 314, 315, 316
@@ -98,7 +100,7 @@ WALLPAPER_TITLE = 319
 AUTO_DETECT = 320
 
 OWNER_BUTTONS = [TAB_DAILY, TAB_BATTLE, TAB_TOOLS, TAB_SETTINGS, CONNECT, REFRESH, DIAGNOSE, CLEAR,
-                 BROWSE, LOGIN, ALL, NONE] + TASKS + MARKET_OPTIONS + SORTIE_MODES + [SORTIE_ACTION] + SORTIE_DIFFS
+                 BROWSE, LOGIN, ALL, NONE, PET_DAILY_ROUND] + TASKS + MARKET_OPTIONS + PET_ROOMS + SORTIE_MODES + [SORTIE_ACTION] + SORTIE_DIFFS
 REMOVED = [105, 107, 110, 113, 122, 123, 124, 125, 126, 144, 149, 154, 155, 156, 157, 158]
 LB_GETCURSEL, LB_GETTEXT, LB_GETTEXTLEN, LB_GETCOUNT = range(0x188, 0x18c)
 BM_GETCHECK, BM_CLICK = 0xF0, 0xF5
@@ -807,17 +809,68 @@ def check_daily_rows():
         assert [send(j, BM_GETCHECK) for j in TASKS] == initial
     screenshot("daily-name.png")
     task_pointer(1, checkbox=True)
-    assert send(CHECK_GUILD, BM_GETCHECK) == 1
+    wait(lambda: send(CHECK_GUILD, BM_GETCHECK) == 1, "guild checkbox click")
     screenshot("daily-check.png")
     task_pointer(1)
     assert send(CHECK_GUILD, BM_GETCHECK) == 1
     task_pointer(1, checkbox=True)
+    wait(lambda: send(CHECK_GUILD, BM_GETCHECK) == 0, "guild checkbox second click")
     task_pointer(0)
     assert [send(j, BM_GETCHECK) for j in TASKS] == initial
     passed("plain task rows: name opens details, only the checkbox toggles selection")
 
+def check_pet_settings():
+    before = [send(i, BM_GETCHECK) for i in TASKS]
+    task_pointer(2)
+    assert read(PANEL_TITLE) == "任务设置 · 培欲" and "未接入" in read(PANEL_DESC)
+    assert not before[2] and "培欲" not in read(RUN_STATUS)
+    assert visible(PET_DAILY_ROUND) and enabled(PET_DAILY_ROUND)
+    assert all(visible(i) and not enabled(i) for i in PET_ROOMS)
+    assert not any(send(i, BM_GETCHECK) for i in PET_PANEL)
+    assert "只结算" in read(DETAIL_BODY) and "不消耗 PLAY" in read(DETAIL_BODY)
+    assert "关闭" in read(PET_DAILY_ROUND)
+    check_visible_layout("daily-pet")
+    screenshot("ui-daily-pet.png")
+
+    click(PET_DAILY_ROUND)
+    assert send(PET_DAILY_ROUND, BM_GETCHECK) and "开启" in read(PET_DAILY_ROUND)
+    assert all(enabled(i) and not send(i, BM_GETCHECK) for i in PET_ROOMS)
+    assert "请选择" in read(DETAIL_BODY) and "每天最多使用 1 次已有 PLAY" in read(DETAIL_BODY)
+    for number, room in enumerate(PET_ROOMS, 1):
+        assert ctrl_text(room) == f"第 {number} 间"
+        click(room)
+        assert [send(i, BM_GETCHECK) for i in PET_ROOMS] == [int(i == room) for i in PET_ROOMS]
+        assert f"目标房间为第 {number} 间" in read(DETAIL_BODY)
+        assert "全部已配置房间" in read(DETAIL_BODY)
+    click(PET_ROOM_3)
+    assert send(PET_ROOM_3, BM_GETCHECK)
+    send(PET_ROOM_1, 0xF1, 1)  # BM_SETCHECK follows the same exclusive selection as a click.
+    assert [send(i, BM_GETCHECK) for i in PET_ROOMS] == [1, 0, 0]
+    assert "目标房间为第 1 间" in read(DETAIL_BODY)
+    click(PET_ROOM_3)
+    screenshot("ui-daily-pet-room.png")
+    click(TAB_SETTINGS)
+    assert all(not visible(i) and not enabled(i) for i in PET_PANEL)
+    click(TAB_DAILY)
+    task_pointer(1)
+    assert all(not visible(i) and not enabled(i) for i in PET_PANEL)
+    task_pointer(2)
+    assert send(PET_ROOM_3, BM_GETCHECK) and "目标房间为第 3 间" in read(DETAIL_BODY)
+    assert [send(i, BM_GETCHECK) for i in TASKS] == before
+    click(PET_DAILY_ROUND)
+    assert "只结算" in read(DETAIL_BODY) and not any(send(i, BM_GETCHECK) for i in PET_PANEL)
+    assert all(not enabled(i) for i in PET_ROOMS)
+    passed("cultivation panel: settlement default, validation, exclusive rooms, navigation and reset")
+
+
 def check_task_views():
     click(NONE)
+    task_pointer(2, checkbox=True)
+    send(CHECK_PET, 0xF1, 1)  # BM_SETCHECK must not select a preview-only task.
+    assert not send(CHECK_PET, BM_GETCHECK)
+    click(PET_DAILY_ROUND)
+    click(PET_ROOM_2)
+    assert "培欲" not in read(RUN_STATUS) and "目标房间为第 2 间" in read(DETAIL_BODY)
     assert not enabled(LOGIN) and read(LOGIN) == "运行所选任务（0）"
     click(CHECK_QUEST)
     click(CHECK_SORTIE)
@@ -850,7 +903,7 @@ def check_queue_guard(adb, capture=screenshot):
     """Use a bounded barrier in the mock, never a real ADB endpoint."""
     folder = adb.parent
     assert Path(read(PATH)) == adb
-    locked = TASKS + MARKET_OPTIONS + [ALL, NONE, PATH, BROWSE, DEVICES, PORT, CONNECT,
+    locked = TASKS + MARKET_OPTIONS + PET_PANEL + [ALL, NONE, PATH, BROWSE, DEVICES, PORT, CONNECT,
                                        REFRESH, DIAGNOSE, SORTIE_ACTION]
     click(NONE)
     click(CHECK_QUEST)
@@ -900,6 +953,13 @@ def check_queue_guard(adb, capture=screenshot):
                 click(TAB_DAILY)
                 task_pointer(0, checkbox=True)
                 assert not send(CHECK_LOGIN, BM_GETCHECK) and "市集" in read(PANEL_TITLE)
+                task_pointer(2)
+                assert all(visible(i) and not enabled(i) for i in PET_PANEL)
+                assert send(PET_ROOM_2, BM_GETCHECK)
+                for i in (PET_DAILY_ROUND, PET_ROOM_1):
+                    U.SendMessageW(window, 0x111, i, handle(i))
+                assert send(PET_DAILY_ROUND, BM_GETCHECK) and send(PET_ROOM_2, BM_GETCHECK)
+                assert "目标房间为第 2 间" in read(DETAIL_BODY)
                 task_pointer(1)
                 assert "公会" in read(PANEL_TITLE) and not send(CHECK_GUILD, BM_GETCHECK)
                 task_pointer(0)
@@ -1285,6 +1345,9 @@ def test(adb, appdata):
     assert "常驻召唤" in detail and "Free" in detail and "1 次" in detail and "揭示" in detail
     assert visible(LOGIN) and not enabled(LOGIN)
     passed("summon task panel: description, free daily single-pull notes and disabled run before device selection")
+
+    # ALL was used above. It must never enable a resource-consuming option.
+    check_pet_settings()
 
     # Settings tab shares connection controls and keeps the log; focus persists.
     click(CHECK_GUILD)
@@ -2046,6 +2109,15 @@ def test(adb, appdata):
         assert rects[LOGIN][1] < ch and rects[LOGIN][2] <= cw + 1 and rects[LOG][3] > ch - round(110 * scale)
         assert rects[LOGIN][1] > rects[LOG][3], "run task button stays below the log card at minimum size"
         screenshot("ui-min.png")
+        task_pointer(2)
+        assert enabled(PET_DAILY_ROUND) and enabled(PET_ROOM_2)
+        rects, _, _ = check_visible_layout("daily-pet-min")
+        last = send(DETAIL_BODY, 0xD6, send(DETAIL_BODY, 0x0E) - 1)  # EM_POSFROMCHAR
+        x, y = last & 0xFFFF, (last >> 16) & 0xFFFF
+        left, top, right, bottom = rects[DETAIL_BODY]
+        assert x < right - left and y + round(14 * scale) <= bottom - top, "clipped cultivation instructions"
+        screenshot("ui-pet-min.png")
+        task_pointer(0)
         click(TAB_SETTINGS)
         check_visible_layout("settings-min")
         click(NAV_WALLPAPER)
@@ -2067,6 +2139,9 @@ def test(adb, appdata):
         time.sleep(0.2)
         check_visible_layout("daily-wide")
         screenshot("ui-wide.png")
+        task_pointer(2)
+        check_visible_layout("daily-pet-wide")
+        task_pointer(0)
         click(TAB_SETTINGS)
         click(NAV_CONNECTION)
         check_visible_layout("settings-wide")
@@ -2148,7 +2223,16 @@ def main():
             check_daily_rows()
             check_settings_navigation()
             check_wallpaper_recovery(sdk, appdata, restart)
+            task_pointer(2)
+            click(PET_DAILY_ROUND)
+            click(PET_ROOM_1)
+            assert send(PET_DAILY_ROUND, BM_GETCHECK) and send(PET_ROOM_1, BM_GETCHECK)
             restart()
+            task_pointer(2)
+            assert not any(send(i, BM_GETCHECK) for i in PET_PANEL)
+            assert "只结算" in read(DETAIL_BODY) and all(not enabled(i) for i in PET_ROOMS)
+            task_pointer(0)
+            passed("cultivation settings: restart never re-enables a daily draw or restores a room")
             test(adb, appdata)
         except Exception:
             try:
