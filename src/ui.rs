@@ -17,7 +17,7 @@ use maa_xxl::summon::{self, SummonOutcome, SummonStatus};
 use maa_xxl::work::{self, WorkOutcome};
 use std::{
     cell::{Cell, RefCell},
-    collections::{HashMap, VecDeque},
+    collections::{BTreeSet, HashMap, VecDeque},
     mem,
     path::PathBuf,
     ptr,
@@ -141,6 +141,13 @@ const RUN_STATUS: usize = 304;
 // One tab stop per task. Keep the check and its pointer target separate from the name.
 const TASK_CHECK_WIDTH: i32 = 40;
 const WM_VIEW_TASK: u32 = WM_APP + 1;
+// Combo-box messages and notifications are not exposed by every windows-sys
+// feature set used by this project, so keep the stable Win32 values local.
+const CB_ADDSTRING_RAW: u32 = 0x0143;
+const CB_RESETCONTENT_RAW: u32 = 0x014B;
+const CBS_DROPDOWN_RAW: u32 = 0x0002;
+const CBS_AUTOHSCROLL_RAW: u32 = 0x0040;
+const CBN_SELCHANGE_RAW: u32 = 1;
 const RUN_ORDER: [usize; 8] = [0, 1, 6, 4, 8, 5, 7, 3];
 const NAV_CONNECTION: usize = 314;
 const NAV_WALLPAPER: usize = 315;
@@ -740,7 +747,10 @@ impl Geometry {
         };
         let dev_box_y = (top + 120).min(path_label_y - 10 - 46);
         let dev_label_y = dev_box_y - 22;
-        let dev_box_h = (path_label_y - 10 - dev_box_y).max(24);
+        // The device chooser only needs a couple of rows. Letting it consume
+        // all remaining space made the connection fields look detached from
+        // the rest of the card, especially on the default 1200×800 window.
+        let dev_box_h = (path_label_y - 10 - dev_box_y).clamp(72, 92);
         let dev_box = B4 {
             x: middle.x + 22,
             y: dev_box_y,
@@ -777,7 +787,7 @@ impl Geometry {
             x: set_card.x + 24,
             y: top + 304,
             w: set_card.w - 48,
-            h: set_card.h - 328,
+            h: (set_card.h - 328).clamp(88, 132),
         };
         let set_path_box = B4 {
             x: set_card.x + 24,
@@ -1481,6 +1491,7 @@ impl App {
 
     unsafe fn create_controls(&self) -> Result<(), String> {
         let edit = WS_TABSTOP | ES_AUTOHSCROLL as u32;
+        let port_combo = WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWN_RAW | CBS_AUTOHSCROLL_RAW;
         let button = WS_TABSTOP | BS_OWNERDRAW_RAW;
         let list = WS_TABSTOP
             | WS_VSCROLL
@@ -1494,7 +1505,7 @@ impl App {
             (CONNECTION_STATUS, w!("STATIC"), "请确认 ADB 路径后刷新设备列表。", SS_NOPREFIX),
             (WALLPAPER_TITLE, w!("STATIC"), "界面壁纸", 0),
             (PATH, w!("EDIT"), "", edit),
-            (PORT, w!("EDIT"), "", edit),
+            (PORT, w!("COMBOBOX"), "", port_combo),
             (CONNECT, w!("BUTTON"), "连接端口", button),
             (REFRESH, w!("BUTTON"), "刷新", button),
             (DIAGNOSE, w!("BUTTON"), "诊断", button),
@@ -1927,9 +1938,9 @@ impl App {
                 PORT,
                 B4 {
                     x: g.port_box.x + 88,
-                    y: g.port_box.y + 4,
+                    y: g.port_box.y + 2,
                     w: g.port_box.w - 94,
-                    h: 28,
+                    h: 32,
                 },
             );
             self.place(CONNECT, g.connect);
@@ -2154,9 +2165,9 @@ impl App {
             PORT,
             B4 {
                 x: g.set_port_box.x + 88,
-                y: g.set_port_box.y + 4,
+                y: g.set_port_box.y + 2,
                 w: g.set_port_box.w - 94,
-                h: 28,
+                h: 32,
             },
         );
         self.place(CONNECT, g.set_connect);
@@ -3522,6 +3533,10 @@ impl App {
         self.enable_actions();
     }
 
+    unsafe fn reset_port_options(&self) {
+        SendMessageW(self.control(PORT), CB_RESETCONTENT_RAW as u32, 0, 0);
+    }
+
     unsafe fn connection_feedback(&self, message: &str) {
         self.set(CONNECTION_STATUS, message);
         self.append_log(message);
@@ -3732,8 +3747,12 @@ impl App {
                     }
                 }
             }
+            (PORT, CBN_SELCHANGE_RAW) => {
+                self.enable_actions();
+            }
             (PATH, EN_CHANGE) => {
                 self.set(PORT, "");
+                self.reset_port_options();
                 self.reset_devices();
                 self.connection_feedback("ADB 路径已更改，请确认后刷新设备列表。");
             }
@@ -3980,6 +3999,7 @@ impl App {
 
         if matches!(request, Request::Refresh) {
             self.set(PORT, "");
+            self.reset_port_options();
         }
         if matches!(request, Request::Refresh | Request::Connect(_)) {
             self.reset_devices();
@@ -4337,15 +4357,33 @@ impl App {
     }
 
     unsafe fn populate(&self, result: Discovery, connected: bool) {
+        let previous_port = self.text(PORT).trim().to_string();
         let suggestion = result.suggestion();
-        if !connected {
-            self.set(PORT, &suggestion.map(|p| p.to_string()).unwrap_or_default());
-        }
         let Discovery {
             devices: list,
             names,
             failed,
         } = result;
+        let mut port_options = BTreeSet::new();
+        port_options.extend(names.keys().copied());
+        port_options.extend(list.iter().filter_map(|d| ports::local_port(&d.serial)));
+        self.reset_port_options();
+        for port in port_options {
+            let label = wide(&port.to_string());
+            SendMessageW(
+                self.control(PORT),
+                CB_ADDSTRING_RAW as u32,
+                0,
+                label.as_ptr() as isize,
+            );
+        }
+        if !connected {
+            self.set(PORT, &suggestion.map(|p| p.to_string()).unwrap_or_default());
+        } else if !previous_port.is_empty() {
+            // Keep the address entered for an explicit connection visible even
+            // when the manager metadata does not contain a name for it.
+            self.set(PORT, &previous_port);
+        }
         for device in &list {
             let name = ports::local_port(&device.serial)
                 .and_then(|p| names.get(&p))
