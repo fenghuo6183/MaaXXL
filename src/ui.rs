@@ -80,6 +80,18 @@ const REPORT_TITLE: usize = 127;
 const LOGIN: usize = 128;
 const TAB_DAILY: usize = 129;
 const TAB_SETTINGS: usize = 131;
+const TAB_BATTLE: usize = 171;
+const TAB_TOOLS: usize = 172;
+const BATTLE_TITLE: usize = 173;
+const BATTLE_HINT: usize = 174;
+const BATTLE_DETAIL: usize = 175;
+const TOOLS_TITLE: usize = 176;
+const TOOLS_HINT: usize = 177;
+const PAGE_DAILY: u8 = 0;
+const PAGE_BATTLE: u8 = 1;
+const PAGE_TOOLS: u8 = 2;
+const PAGE_SETTINGS: u8 = 3;
+const TABS: [usize; 4] = [TAB_DAILY, TAB_BATTLE, TAB_TOOLS, TAB_SETTINGS];
 const CHECK_LOGIN: usize = 132;
 const CHECK_GUILD: usize = 133;
 const CHECK_PET: usize = 134;
@@ -1253,7 +1265,7 @@ pub fn run() -> Result<(), String> {
             if msg.message == WM_KEYDOWN {
                 if msg.wParam == VK_TAB as usize {
                     // Multiline EDIT controls claim Tab even when read-only.
-                    if [LOG, DETAIL_BODY, SETTINGS_HELP]
+                    if [LOG, DETAIL_BODY, BATTLE_DETAIL, SETTINGS_HELP]
                         .iter()
                         .any(|&id| msg.hwnd == app.control(id))
                     {
@@ -1409,10 +1421,10 @@ impl App {
             let handle = match id {
                 HEADER => f.title,
                 TASKS_TITLE | PANEL_TITLE | SETTINGS_TITLE | SETTINGS_HELP_TITLE | REPORT_TITLE
-                | WALLPAPER_TITLE | NAV_TITLE => f.section,
-                PANEL_DESC | SETTINGS_HELP | DETAIL_BODY => f.regular,
+                | WALLPAPER_TITLE | NAV_TITLE | BATTLE_TITLE | TOOLS_TITLE => f.section,
+                PANEL_DESC | SETTINGS_HELP | DETAIL_BODY | BATTLE_DETAIL => f.regular,
                 LOG => f.log,
-                DEV_EMPTY => f.small,
+                DEV_EMPTY | BATTLE_HINT | TOOLS_HINT => f.small,
                 DONE_LABEL => f.label_bold,
                 PATH_LABEL | PORT_LABEL | DEV_LABEL | WALLPAPER_LABEL => f.label_bold,
                 _ => f.regular,
@@ -1448,6 +1460,7 @@ impl App {
             PATH,
             LOG,
             DETAIL_BODY,
+            BATTLE_DETAIL,
             SORTIE_CHAPTER,
             SORTIE_STAGE,
             WALLPAPER_PATH,
@@ -1533,7 +1546,24 @@ impl App {
             (REPORT_TITLE, w!("STATIC"), "运行日志", 0),
             (LOGIN, w!("BUTTON"), "运行所选任务（0）", button),
             (TAB_DAILY, w!("BUTTON"), "日常", button),
+            (TAB_BATTLE, w!("BUTTON"), "自动战斗", button),
+            (TAB_TOOLS, w!("BUTTON"), "工具", button),
             (TAB_SETTINGS, w!("BUTTON"), "设置", button),
+            (BATTLE_TITLE, w!("STATIC"), "自动战斗", 0),
+            (
+                BATTLE_HINT,
+                w!("STATIC"),
+                "仅执行出击流程；请先在“工具”或“日常”连接并选择设备。",
+                SS_NOPREFIX,
+            ),
+            (BATTLE_DETAIL, w!("EDIT"), "", memo),
+            (TOOLS_TITLE, w!("STATIC"), "设备工具", 0),
+            (
+                TOOLS_HINT,
+                w!("STATIC"),
+                "使用 MuMu 自带的 adb.exe。端口留空时，点击“刷新”自动查找本机实例。",
+                SS_NOPREFIX,
+            ),
             (CHECK_LOGIN, w!("BUTTON"), "登录", button),
             (CHECK_GUILD, w!("BUTTON"), "公会", button),
             (CHECK_PET, w!("BUTTON"), "培欲 · 待开发", button),
@@ -1614,6 +1644,7 @@ impl App {
         if let Some(path) = find_adb() {
             self.set(PATH, &path.to_string_lossy());
         }
+        self.refresh_sortie_detail();
         self.enable_actions();
         Ok(())
     }
@@ -1629,10 +1660,11 @@ impl App {
         let mut visible = [false; CONTROL_LIMIT];
         visible[HEADER] = true;
         visible[RUN_STATUS] = true;
-        visible[TAB_DAILY] = true;
-        visible[TAB_SETTINGS] = true;
+        for id in TABS {
+            visible[id] = true;
+        }
         visible[LOGIN] = true;
-        if self.tab.get() == 0 {
+        if self.tab.get() == PAGE_DAILY {
             visible[REPORT_TITLE] = true;
             visible[LOG] = true;
             visible[CLEAR] = true;
@@ -1675,6 +1707,41 @@ impl App {
                     }
                 }
             }
+        } else if self.tab.get() == PAGE_BATTLE {
+            visible[BATTLE_TITLE] = true;
+            visible[BATTLE_HINT] = true;
+            visible[BATTLE_DETAIL] = true;
+            for id in SORTIE_MODE_CONTROLS {
+                visible[id] = true;
+            }
+            visible[SORTIE_ACTION] = true;
+            if self.sortie_mode.get() == SortieMode::Story {
+                for id in SORTIE_DIFF_CONTROLS {
+                    visible[id] = true;
+                }
+                for id in SORTIE_TARGET_CONTROLS {
+                    visible[id] = true;
+                }
+            }
+        } else if self.tab.get() == PAGE_TOOLS {
+            for id in [
+                TOOLS_TITLE,
+                TOOLS_HINT,
+                PATH_LABEL,
+                PATH,
+                BROWSE,
+                PORT_LABEL,
+                PORT,
+                CONNECT,
+                REFRESH,
+                DIAGNOSE,
+                CONNECTION_STATUS,
+                DEV_LABEL,
+                DEVICES,
+            ] {
+                visible[id] = true;
+            }
+            visible[DEV_EMPTY] = self.devices.borrow().is_empty();
         } else {
             visible[NAV_TITLE] = true;
             for id in SETTINGS_NAV {
@@ -1715,8 +1782,11 @@ impl App {
     }
 
     unsafe fn set_tab(&self, tab: u8) {
-        self.tab.set(tab.min(1));
-        for id in [TAB_DAILY, TAB_SETTINGS] {
+        self.tab.set(tab.min(PAGE_SETTINGS));
+        if self.tab.get() == PAGE_BATTLE {
+            self.refresh_sortie_detail();
+        }
+        for id in TABS {
             InvalidateRect(self.control(id), ptr::null(), 1);
         }
         self.layout();
@@ -1732,12 +1802,11 @@ impl App {
     }
 
     unsafe fn refresh_sortie_detail(&self) {
+        let desc = self.sortie_target_desc();
+        let detail = sortie_detail(self.sortie_mode.get(), self.sortie_difficulty.get(), &desc);
+        self.set(BATTLE_DETAIL, &detail);
         if self.focus_task.get() == 3 {
-            let desc = self.sortie_target_desc();
-            self.set(
-                DETAIL_BODY,
-                &sortie_detail(self.sortie_mode.get(), self.sortie_difficulty.get(), &desc),
-            );
+            self.set(DETAIL_BODY, &detail);
         }
     }
 
@@ -1814,10 +1883,11 @@ impl App {
                 h: 44,
             },
         );
-        if self.tab.get() == 0 {
-            self.layout_daily(w, h);
-        } else {
-            self.layout_settings(w, h);
+        match self.tab.get() {
+            PAGE_DAILY => self.layout_daily(w, h),
+            PAGE_BATTLE => self.layout_battle(w, h),
+            PAGE_TOOLS => self.layout_tools(w, h),
+            _ => self.layout_settings(w, h),
         }
         InvalidateRect(self.hwnd, ptr::null(), 0);
     }
@@ -1893,14 +1963,215 @@ impl App {
             },
         );
         self.place(
-            TAB_SETTINGS,
+            TAB_BATTLE,
             B4 {
                 x: 108,
+                y: 56,
+                w: 112,
+                h: 44,
+            },
+        );
+        self.place(
+            TAB_TOOLS,
+            B4 {
+                x: 228,
                 y: 56,
                 w: 76,
                 h: 44,
             },
         );
+        self.place(
+            TAB_SETTINGS,
+            B4 {
+                x: 312,
+                y: 56,
+                w: 76,
+                h: 44,
+            },
+        );
+    }
+
+    fn battle_box(g: &Geometry) -> B4 {
+        let card = g.set_card;
+        let top = card.y + 88;
+        B4 {
+            x: card.x + 24,
+            y: top,
+            w: card.w - 48,
+            h: (card.bottom() - 12 - top).max(160),
+        }
+    }
+
+    unsafe fn layout_battle(&self, w: i32, h: i32) {
+        let g = Geometry::new(w, h);
+        let card = g.set_card;
+        self.place(
+            BATTLE_TITLE,
+            B4 {
+                x: card.x + 24,
+                y: card.y + 16,
+                w: card.w - 48,
+                h: 26,
+            },
+        );
+        self.place(
+            BATTLE_HINT,
+            B4 {
+                x: card.x + 24,
+                y: card.y + 46,
+                w: card.w - 48,
+                h: 20,
+            },
+        );
+        let area = Self::battle_box(&g);
+        let inner = area.inset(10, 10);
+        let gap = 8;
+        let mode_w = ((inner.w - gap * 3) / 4 - 1).max(48);
+        let mode_h = 36;
+        let mode_y = inner.y;
+        for (i, id) in SORTIE_MODE_CONTROLS.iter().enumerate() {
+            self.place(
+                *id,
+                B4 {
+                    x: inner.x + (mode_w + gap) * i as i32,
+                    y: mode_y,
+                    w: mode_w,
+                    h: mode_h,
+                },
+            );
+        }
+        let mut y = mode_y + mode_h + 10;
+        if self.sortie_mode.get() == SortieMode::Story {
+            let diff_w = ((inner.w - gap) / 2 - 1).max(60);
+            for (i, id) in SORTIE_DIFF_CONTROLS.iter().enumerate() {
+                self.place(
+                    *id,
+                    B4 {
+                        x: inner.x + (diff_w + gap) * i as i32,
+                        y,
+                        w: diff_w,
+                        h: 34,
+                    },
+                );
+            }
+            y += 34 + 10;
+            self.place(
+                SORTIE_TARGET_CAPTION,
+                B4 {
+                    x: inner.x,
+                    y,
+                    w: inner.w,
+                    h: 18,
+                },
+            );
+            y += 22;
+            let field_w = ((inner.w - gap) / 2 - 1).max(60);
+            self.place(
+                SORTIE_CHAPTER,
+                B4 {
+                    x: inner.x,
+                    y,
+                    w: field_w,
+                    h: 30,
+                },
+            );
+            self.place(
+                SORTIE_STAGE,
+                B4 {
+                    x: inner.x + field_w + gap,
+                    y,
+                    w: field_w,
+                    h: 30,
+                },
+            );
+            y += 30 + 10;
+        }
+        let action_y = y;
+        self.place(
+            SORTIE_ACTION,
+            B4 {
+                x: inner.x,
+                y: action_y,
+                w: 132,
+                h: 38,
+            },
+        );
+        let body_y = action_y + 38 + 12;
+        self.place(
+            BATTLE_DETAIL,
+            B4 {
+                x: inner.x,
+                y: body_y,
+                w: inner.w,
+                h: (inner.bottom() - body_y - 10).max(80),
+            },
+        );
+    }
+
+    unsafe fn layout_tools(&self, w: i32, h: i32) {
+        let g = Geometry::new(w, h);
+        let card = g.set_card;
+        self.place(
+            TOOLS_TITLE,
+            B4 {
+                x: card.x + 24,
+                y: card.y + 16,
+                w: card.w - 48,
+                h: 26,
+            },
+        );
+        self.place(
+            TOOLS_HINT,
+            B4 {
+                x: card.x + 24,
+                y: card.y + 46,
+                w: card.w - 48,
+                h: 20,
+            },
+        );
+        self.place(
+            PATH_LABEL,
+            B4 {
+                x: card.x + 24,
+                y: card.y + 78,
+                w: 200,
+                h: 20,
+            },
+        );
+        self.place(PATH, g.set_path_box.inset(10, 4));
+        self.place(BROWSE, g.set_browse);
+        self.place(
+            PORT_LABEL,
+            B4 {
+                x: card.x + 24,
+                y: card.y + 152,
+                w: 200,
+                h: 20,
+            },
+        );
+        self.place_port(g.set_port_box);
+        self.place(CONNECT, g.set_connect);
+        self.place(REFRESH, g.set_refresh);
+        self.place(DIAGNOSE, g.set_diagnose);
+        self.place(
+            CONNECTION_STATUS,
+            B4 {
+                x: card.x + 24,
+                y: card.y + 222,
+                w: card.w - 48,
+                h: 44,
+            },
+        );
+        self.place(
+            DEV_LABEL,
+            B4 {
+                x: card.x + 24,
+                y: card.y + 276,
+                w: card.w - 48,
+                h: 22,
+            },
+        );
+        self.place_devices(g.set_devices);
     }
 
     unsafe fn layout_daily(&self, w: i32, h: i32) {
@@ -2239,7 +2510,7 @@ impl App {
             let fg = match id {
                 DONE_LABEL | RUN_STATUS | CONNECTION_STATUS => ACCENT_DEEP,
                 HEADER | TASKS_TITLE | PANEL_TITLE | SETTINGS_TITLE | SETTINGS_HELP_TITLE
-                | REPORT_TITLE | WALLPAPER_TITLE | NAV_TITLE => INK,
+                | REPORT_TITLE | WALLPAPER_TITLE | NAV_TITLE | BATTLE_TITLE | TOOLS_TITLE => INK,
                 PATH_LABEL
                 | PORT_LABEL
                 | DEV_LABEL
@@ -2256,7 +2527,7 @@ impl App {
         let (fg, bg, transparent) = if msg == WM_CTLCOLOREDIT {
             match id {
                 PATH | PORT | SORTIE_CHAPTER | SORTIE_STAGE => (INK, CARD, false),
-                LOG | DETAIL_BODY => (INK_2, LOG_BG, false),
+                LOG | DETAIL_BODY | BATTLE_DETAIL => (INK_2, LOG_BG, false),
                 WALLPAPER_PATH => (INK_2, CARD, false),
                 _ => (INK, CARD, false),
             }
@@ -2335,10 +2606,11 @@ impl App {
         let ch = rc.bottom.max(1);
         let checked = TASK_CONTROLS.iter().filter(|&&id| check_state(id)).count() as u8;
         let key = (
-            if self.tab.get() == 0 {
-                0
-            } else {
-                self.settings_section.get()
+            match self.tab.get() {
+                PAGE_DAILY => 0,
+                PAGE_BATTLE => 1,
+                PAGE_TOOLS => 2,
+                _ => self.settings_section.get(),
             },
             self.focus_task.get() as u8,
             self.sortie_mode.get() as u8,
@@ -2487,11 +2759,14 @@ impl App {
             GdipDeleteGraphics(gp);
         }
         let geo = Geometry::new(w, h);
-        if self.tab.get() == 0 {
-            self.paint_log_card(hdc, &geo);
-            self.paint_daily_cards(hdc, &geo);
-        } else {
-            self.paint_settings_cards(hdc, &geo);
+        match self.tab.get() {
+            PAGE_DAILY => {
+                self.paint_log_card(hdc, &geo);
+                self.paint_daily_cards(hdc, &geo);
+            }
+            PAGE_BATTLE => self.paint_battle_cards(hdc, &geo),
+            PAGE_TOOLS => self.paint_tools_cards(hdc, &geo),
+            _ => self.paint_settings_cards(hdc, &geo),
         }
     }
 
@@ -2761,6 +3036,39 @@ impl App {
         }
     }
 
+    unsafe fn paint_battle_cards(&self, hdc: HDC, g: &Geometry) {
+        let gp = gfx(hdc);
+        if !gp.is_null() {
+            gp_card(gp, rect_of(g.set_card));
+            gp_round_rect(
+                gp,
+                rect_of(Self::battle_box(g)),
+                10.0,
+                Some((LOG_BG, 255)),
+                Some((BORDER, 255, 1.0)),
+            );
+            GdipDeleteGraphics(gp);
+        }
+    }
+
+    unsafe fn paint_tools_cards(&self, hdc: HDC, g: &Geometry) {
+        let gp = gfx(hdc);
+        if !gp.is_null() {
+            gp_card(gp, rect_of(g.set_card));
+            for &field in &[g.set_path_box, g.set_devices] {
+                gp_round_rect(
+                    gp,
+                    rect_of(field),
+                    9.0,
+                    Some((CARD, 255)),
+                    Some((FIELD_BORDER, 255, 1.0)),
+                );
+            }
+            GdipDeleteGraphics(gp);
+        }
+        self.paint_port(hdc, g.set_port_box);
+    }
+
     unsafe fn draw_settings_nav(&self, ds: &DRAWITEMSTRUCT, id: usize) {
         let r = ds.rcItem;
         let active = self.settings_section.get() == id;
@@ -2854,7 +3162,7 @@ impl App {
         }
         if id == DEVICES {
             self.draw_list_item(ds);
-        } else if matches!(id, TAB_DAILY | TAB_SETTINGS) {
+        } else if TABS.contains(&id) {
             self.draw_tab_item(ds, id);
         } else if SETTINGS_NAV.contains(&id) {
             self.draw_settings_nav(ds, id);
@@ -2892,8 +3200,10 @@ impl App {
         let hdc = ds.hDC;
         let rect = ds.rcItem;
         let selected = match id {
-            TAB_DAILY => self.tab.get() == 0,
-            _ => self.tab.get() == 1,
+            TAB_DAILY => self.tab.get() == PAGE_DAILY,
+            TAB_BATTLE => self.tab.get() == PAGE_BATTLE,
+            TAB_TOOLS => self.tab.get() == PAGE_TOOLS,
+            _ => self.tab.get() == PAGE_SETTINGS,
         };
         let label = self.text(id);
         if selected {
@@ -3468,6 +3778,24 @@ impl App {
                 "{}    正在执行 {current}/{total}  {}    购买设置 {} 项    本轮已锁定\r\n待执行  {waiting}",
                 device_label(&run.device), run.tasks[current - 1], run.purchases
             )
+        } else if self.tab.get() == PAGE_BATTLE {
+            let target = selected
+                .filter(|d| d.state == "device")
+                .map(device_label)
+                .unwrap_or_else(|| "请先选择就绪设备".into());
+            let mode = self.sortie_mode.get();
+            let order = if mode.available() {
+                format!("自动战斗：{}", mode.label())
+            } else {
+                format!("自动战斗：{}（挑战尚未接入）", mode.label())
+            };
+            format!("{target}    {order}\r\n仅执行出击流程，不改动“日常”任务勾选")
+        } else if self.tab.get() == PAGE_TOOLS {
+            let target = selected
+                .filter(|d| d.state == "device")
+                .map(device_label)
+                .unwrap_or_else(|| "请先选择就绪设备".into());
+            format!("{target}    设备工具\r\n刷新、连接并诊断本机 MuMu 实例")
         } else {
             let names = RUN_ORDER
                 .into_iter()
@@ -3518,7 +3846,8 @@ impl App {
         let ready = selected.is_some_and(|d| d.state == "device");
         let focus = self.focus_task.get();
         let sortie_mode = self.sortie_mode.get();
-        let on_daily = self.tab.get() == 0;
+        let on_daily = self.tab.get() == PAGE_DAILY;
+        let on_battle = self.tab.get() == PAGE_BATTLE;
         let count = runnable_count(sortie_mode);
         let runnable = count > 0 && (!check_state(CHECK_SORTIE) || sortie_mode.available());
         self.set(LOGIN, &format!("运行所选任务（{count}）"));
@@ -3526,7 +3855,7 @@ impl App {
             self.control(LOGIN),
             (idle && ready && runnable && on_daily) as i32,
         );
-        let editing_sortie = on_daily && focus == 3;
+        let editing_sortie = (on_daily && focus == 3) || on_battle;
         for id in SORTIE_MODE_CONTROLS {
             EnableWindow(self.control(id), (idle && editing_sortie) as i32);
         }
@@ -3584,8 +3913,9 @@ impl App {
         self.discard.set(true);
         self.devices.borrow_mut().clear();
         SendMessageW(self.control(DEVICES), LB_RESETCONTENT, 0, 0);
-        if (self.tab.get() == 0 && self.focus_task.get() == 0)
-            || (self.tab.get() != 0 && self.settings_section.get() == NAV_CONNECTION)
+        if (self.tab.get() == PAGE_DAILY && self.focus_task.get() == 0)
+            || self.tab.get() == PAGE_TOOLS
+            || (self.tab.get() == PAGE_SETTINGS && self.settings_section.get() == NAV_CONNECTION)
         {
             self.show(DEVICES, true);
             self.show(DEV_EMPTY, true);
@@ -3633,7 +3963,7 @@ impl App {
     }
 
     unsafe fn command(&self, id: usize, event: u32) {
-        if self.tab.get() != 0 && event == 0 && SETTINGS_NAV.contains(&id) {
+        if self.tab.get() == PAGE_SETTINGS && event == 0 && SETTINGS_NAV.contains(&id) {
             if self.settings_section.replace(id) != id {
                 self.layout();
                 RedrawWindow(
@@ -3646,7 +3976,7 @@ impl App {
             return;
         }
         // Disabled controls can still receive queued notifications and programmatic edits.
-        if self.pending.borrow().is_some() && !matches!(id, TAB_DAILY | TAB_SETTINGS | CLEAR) {
+        if self.pending.borrow().is_some() && !TABS.contains(&id) && id != CLEAR {
             if let Some(run) = self.active.borrow().as_ref() {
                 if id == PATH && event == EN_CHANGE && self.text(PATH) != run.path {
                     self.set(PATH, &run.path);
@@ -3660,8 +3990,10 @@ impl App {
             return;
         }
         match (id, event) {
-            (TAB_DAILY, 0) => self.set_tab(0),
-            (TAB_SETTINGS, 0) => self.set_tab(1),
+            (TAB_DAILY, 0) => self.set_tab(PAGE_DAILY),
+            (TAB_BATTLE, 0) => self.set_tab(PAGE_BATTLE),
+            (TAB_TOOLS, 0) => self.set_tab(PAGE_TOOLS),
+            (TAB_SETTINGS, 0) => self.set_tab(PAGE_SETTINGS),
             (id, 0) if MARKET_OPTION_IDS.contains(&id) => {
                 let checked = !check_state(id);
                 set_check_state(id, checked);
@@ -3789,11 +4121,16 @@ impl App {
                 }
             }
             (SORTIE_CHAPTER | SORTIE_STAGE, EN_CHANGE) => {
-                if self.focus_task.get() == 3 && self.sortie_mode.get() == SortieMode::Story {
+                if (self.focus_task.get() == 3 || self.tab.get() == PAGE_BATTLE)
+                    && self.sortie_mode.get() == SortieMode::Story
+                {
                     self.refresh_sortie_detail();
                 }
             }
-            (SORTIE_ACTION, 0) if self.tab.get() == 0 && self.focus_task.get() == 3 => {
+            (SORTIE_ACTION, 0)
+                if (self.tab.get() == PAGE_DAILY && self.focus_task.get() == 3)
+                    || self.tab.get() == PAGE_BATTLE =>
+            {
                 if let Some(d) = self.selected() {
                     if d.state == "device" {
                         let mode = self.sortie_mode.get();
@@ -3869,7 +4206,7 @@ impl App {
                     self.start(Request::Diagnose(d));
                 }
             }
-            (LOGIN, 0) if self.tab.get() == 0 => {
+            (LOGIN, 0) if self.tab.get() == PAGE_DAILY => {
                 if let Some(d) = self.selected() {
                     if d.state == "device" {
                         match self.build_checked_requests(&d) {
@@ -3891,7 +4228,7 @@ impl App {
                     }
                 }
             }
-            (CLEAR, 0) if self.tab.get() == 0 => {
+            (CLEAR, 0) if self.tab.get() == PAGE_DAILY => {
                 self.log_lines.borrow_mut().clear();
                 self.flush_log();
             }
