@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720"
+  font-family="Segoe UI, Microsoft YaHei UI, Microsoft YaHei, sans-serif">
+  <title>日常任务 · 五行定位演示</title>
+  <defs>
+    <g id="coin">
+      <circle r="15" fill="#be8536"/>
+      <circle cy="-2" r="14" fill="#ffe5a0"/>
+      <circle cy="-2" r="11" fill="#e2aa52" stroke="#bb8131" stroke-width="1.5"/>
+      <path d="M0 -10 6 -2 0 6 -6 -2Z" fill="#fff2b9"/>
+    </g>
+    <g id="login">
+      <path d="M-20 -15H20V17C20 20 18 22 15 22H-15Q-20 22 -20 17Z" fill="#e0edfa"/>
+      <path d="M-20 -5V-15Q-20 -19 -16 -19H16Q20 -19 20 -15V-5Z" fill="#7eabeb"/>
+      <path d="M-11 -21V-13M11 -21V-13" stroke="#e4efff" stroke-width="5" stroke-linecap="round"/>
+      <path d="m-8 7 5 5 11-11" fill="none" stroke="#345e95" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+    <g id="compass">
+      <circle r="22" fill="#d7c18d"/><circle r="18" fill="#24424c"/>
+      <path d="M0 -16V-12M0 12V16M-16 0H-12M12 0H16" stroke="#b2d7d9" stroke-width="2"/>
+      <path d="m12 -13 -6 18 -18 8 7-18Z" fill="#f6eee0"/>
+      <path d="m12 -13 -6 18 -11-10Z" fill="#ef956d"/><circle r="3" fill="#415969"/>
+    </g>
+    <g id="supply">
+      <path d="M-19 -8 0 -19 19 -8 0 2Z" fill="#97d8c6"/>
+      <path d="M-19 -8 0 2V23L-19 12Z" fill="#5aa993"/>
+      <path d="M19 -8 0 2V23L19 12Z" fill="#387762"/>
+      <path d="m-10 -13 19 10v11M10 -13 -9 -3V8" fill="none" stroke="#d5f1dc" stroke-width="4"/>
+    </g>
+    <g id="pass">
+      <g transform="rotate(-22)">
+        <path d="M-24 -15H24V-6A6 6 0 0 0 24 6V15H-24V6A6 6 0 0 0 -24 -6Z" fill="#e4c597"/>
+        <path d="M11 -13V13" stroke="#9d6846" stroke-width="2.5" stroke-dasharray="4 3"/>
+        <path d="M-7 -9 1 0 -7 9 -15 0Z" fill="#ab714e"/>
+      </g>
+    </g>
+    <g id="mail">
+      <rect x="-22" y="-15" width="44" height="31" rx="4" fill="#a994d5"/>
+      <path d="M-21 13 -4 -1H4L21 13Z" fill="#c4b4e5"/>
+      <path d="M-22 -12 -3 3Q0 5 3 3L22 -12Q22 -16 18 -16H-18Q-22 -16 -22 -12Z" fill="#e5dafa"/>
+      <circle cy="3" r="5" fill="#896cae"/>
+    </g>
+    <g id="row">
+      <rect x="32" width="1216" height="96" rx="6" fill="#2c3644" stroke="#3a4657"/>
+      <rect x="54" y="16" width="64" height="64" rx="10" fill="#202936"/>
+    </g>
+    <g id="progress">
+      <rect x="588" y="64" width="176" height="6" rx="3" fill="#18212c"/>
+    </g>
+  </defs>
+  <rect width="1280" height="720" fill="#1d2632"/>
+  <path d="M0 0H1280V86H0Z" fill="#252f3d"/>
+  <path d="M34 27H42V61H34Z" fill="#ecce92"/>
+  <text x="62" y="56" font-size="34" font-weight="600" fill="#f4f6f8">日常任务</text>
+  <g fill="none" stroke="#c0cbda" stroke-width="2.4" stroke-linecap="round">
+    <circle cx="1047" cy="44" r="12"/><path d="M1047 37V44L1053 48"/>
+  </g>
+  <text x="1072" y="52" font-size="22" fill="#c0cbda">每日 04:00 刷新</text>
+  <g fill="#b6c4d4" font-size="21" text-anchor="middle">
+    <text x="54" y="130" text-anchor="start">任务内容</text>
+    <text x="676" y="130">进度</text>
+    <text x="900" y="130">奖励</text>
+    <text x="1124" y="130">状态</text>
+  </g>
+  <g font-size="25" fill="#f0f4f9">
+    <g transform="translate(0 154)">
+      <use href="#row"/><use href="#login" x="86" y="48"/>
+      <text x="142" y="57">每日登录</text>
+      <use href="#progress"/><rect x="588" y="64" width="176" height="6" rx="3" fill="#7dcebb"/>
+      <text x="676" y="46" text-anchor="middle">1 / 1</text>
+      <use href="#coin" x="861" y="49"/><text x="890" y="57" fill="#f5d698">100</text>
+      <text x="1124" y="57" text-anchor="middle" fill="#8ce5bd">可领取</text>
+    </g>
+    <g transform="translate(0 262)">
+      <use href="#row"/><use href="#compass" x="86" y="48"/>
+      <text x="142" y="57">完成一次巡逻</text>
+      <use href="#progress"/><rect x="588" y="64" width="176" height="6" rx="3" fill="#93a9be"/>
+      <text x="676" y="46" text-anchor="middle">1 / 1</text>
+      <use href="#coin" x="861" y="49"/><text x="890" y="57" fill="#f5d698">150</text>
+      <text x="1124" y="57" text-anchor="middle" fill="#c4cfde">已领取</text>
+    </g>
+    <g transform="translate(0 370)">
+      <use href="#row"/><use href="#supply" x="86" y="48"/>
+      <text x="142" y="57">收集三份补给</text>
+      <use href="#progress"/><rect x="588" y="64" width="117" height="6" rx="3" fill="#eebf79"/>
+      <text x="676" y="46" text-anchor="middle">2 / 3</text>
+      <use href="#coin" x="861" y="49"/><text x="890" y="57" fill="#f5d698">200</text>
+      <text x="1124" y="57" text-anchor="middle" fill="#f6c982">未完成</text>
+    </g>
+    <g transform="translate(0 478)">
+      <use href="#row"/><use href="#pass" x="86" y="48"/>
+      <text x="142" y="57">月卡补给</text>
+      <text x="676" y="57" text-anchor="middle" fill="#c4cfde">—</text>
+      <use href="#coin" x="861" y="49"/><text x="890" y="57" fill="#f5d698">300</text>
+      <text x="1124" y="57" text-anchor="middle" fill="#ffa2ae">需付费</text>
+    </g>
+    <g transform="translate(0 586)">
+      <use href="#row"/><use href="#mail" x="86" y="48"/>
+      <text x="142" y="57">查收邮件</text>
+      <text x="676" y="57" text-anchor="middle" fill="#c4cfde">—</text>
+      <use href="#coin" x="861" y="49"/><text x="890" y="57" fill="#f5d698">50</text>
+      <text x="1124" y="57" text-anchor="middle" fill="#c4cfde">—</text>
+    </g>
+  </g>
+</svg>
