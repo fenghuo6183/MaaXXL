@@ -1,7 +1,8 @@
-//! 培欲的纯策略层。
+//! 培欲策略与离线只读识别。
 //!
-//! 本模块只负责参数校验、每日一局的去重决策和三回合选卡策略。
-//! 它不读取画面、不操作设备，也不持久化账号或游戏状态。
+//! 策略只处理参数、每日资格和选卡。画面识别仅接收已有帧，不操作设备或任务队列。
+
+pub mod vision;
 
 /// One of the three rooms shown in the cultivation list.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

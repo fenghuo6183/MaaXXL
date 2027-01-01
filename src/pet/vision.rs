@@ -1,0 +1,169 @@
+//! 培欲列表的只读检测。每次离线回放使用一个独立实例。
+use crate::{adb::{decode, Frame}, help, inspect::open_png, story_ocr::downscale_720};
+use std::path::Path;
+
+type Region = [u32; 4];
+type Point = (u32,u32);
+
+/// All regions use the portrait 720 × 1280 reference canvas. No device coordinates
+/// or action targets leave this module.
+struct Marker {
+    image: Frame,
+    // Sparse prefilter only. Every surviving candidate is checked on all pixels.
+    probes: Vec<(usize, [u8; 3])>,
+    limit: u64,
+}
+
+impl Marker {
+    fn new(image: Frame, rms: u32) -> Self {
+        let mut probes = Vec::new();
+        for y in (1..image.height).step_by(6) {
+            for x in (1..image.width).step_by(6) {
+                let pos=((y*image.width+x)*4) as usize;
+                probes.push((((y*720+x)*4) as usize, image.bgra[pos..pos+3].try_into().unwrap()));
+            }
+        }
+        Self { image, probes, limit: u64::from(rms*rms*3) }
+    }
+
+    fn load(dir:&Path, name:&str, dimensions:(u32,u32), rms:u32) -> Result<Self,String> {
+        let image = open_png(&dir.join(name)).map_err(|e|format!("培欲模板 {name} 无法加载：{e}"))?;
+        if (image.width,image.height)!=dimensions {
+            return Err(format!("培欲模板 {name} 尺寸应为 {}×{}。", dimensions.0,dimensions.1));
+        }
+        let first=&image.bgra[..3];
+        if image.bgra.chunks_exact(4).all(|p| distance(p,first)<3*16*16) {
+            return Err(format!("培欲模板 {name} 缺少有效图案。"));
+        }
+        Ok(Self::new(image,rms))
+    }
+
+    /// RGB RMS retains brightness. Normalized correlation alone accepts the same
+    /// icon behind a modal. Search every offset, including both ROI edges.
+    fn locate(&self, frame:&Frame, [x,y,w,h]:Region) -> Option<Point> {
+        let tpl=&self.image;
+        let mut best=self.limit*u64::from(tpl.width*tpl.height)+1;
+        let mut point=None;
+        for top in y..=y+h.checked_sub(tpl.height)? {
+            'candidate: for left in x..=x+w.checked_sub(tpl.width)? {
+                let base=((top*720+left)*4) as usize;
+                let mut score=0;
+                for (offset,pixel) in &self.probes {
+                    score+=distance(&frame.bgra[base+offset..],pixel);
+                    if score>self.limit*4*self.probes.len() as u64 {continue 'candidate;}
+                }
+                score=0;
+                for (dy,row) in tpl.bgra.chunks_exact(tpl.width as usize*4).enumerate(){
+                    let pos=base+dy*720*4;
+                    for (a,b) in frame.bgra[pos..pos+row.len()].chunks_exact(4).zip(row.chunks_exact(4)){
+                        score+=distance(a,b);
+                    }
+                    if score>=best {continue 'candidate;}
+                }
+                best=score;
+                point=Some((left,top));
+                if score==0 {return point;}
+            }
+        }
+        point
+    }
+}
+
+fn distance(a:&[u8],b:&[u8])->u64 {
+    let d=|i:usize| (i32::from(a[i])-i32::from(b[i])).pow(2) as u64;
+    d(0)+d(1)+d(2)
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PetPage {
+    #[default]
+    Unknown,
+    Lobby,
+    List,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PetObservation {
+    pub page: PetPage,
+}
+
+#[derive(PartialEq, Eq)]
+struct ListEvidence {
+    width: u32,
+    title: Point,
+    back: Point,
+    films: [Option<Point>; 3],
+    locks: [Option<Point>; 3],
+    observation: PetObservation,
+}
+
+/// Reuse one instance for consecutive captures from the same screen source.
+pub struct PetVision {
+    home: Marker,
+    work: Marker,
+    title: Marker,
+    film: Marker,
+    back: Marker,
+    picker: Marker,
+    locked: Marker,
+    previous: Option<ListEvidence>,
+}
+
+impl PetVision {
+    /// Load only the local session marker directory. Do not depend on a build path.
+    pub fn load(dir: &Path) -> Result<Self, String> {
+        Ok(Self {
+            home: Marker::load(dir,"home.png",(84,61),24)?,
+            work: Marker::new(decode(include_bytes!("../../assets/work/lobby_work.png"))?,25),
+            title: Marker::load(dir,"link.png",(65,48),18)?,
+            film: Marker::load(dir,"film.png",(112,20),10)?,
+            picker: Marker::load(dir,"picker.png",(71,22),18)?,
+            locked: Marker::load(dir,"locked.png",(49,59),20)?,
+            back: Marker::new(decode(include_bytes!("../../assets/guild/nav_back.png"))?,17),
+            previous: None,
+        })
+    }
+
+    /// Only the second consistent list frame yields a reading. Invalid frames,
+    /// overlays, other pages and gaps must break the sequence.
+    pub fn inspect_frame(&mut self, raw: &Frame) -> Result<PetObservation, String> {
+        let previous=self.previous.take();
+        if !matches!((raw.width,raw.height),(720,1280)|(1080,1920))
+            || raw.bgra.len()!=(raw.width*raw.height*4) as usize {
+            return Err("培欲识别需要完整的 720×1280 或 1080×1920 竖屏帧。".into());
+        }
+        if help::detect(raw)?!=help::HelpState::None {
+            return Ok(PetObservation::default());
+        }
+        let scaled;
+        let frame=if raw.width==720 {raw} else {scaled=downscale_720(raw); &scaled};
+        let entry=self.home.locate(frame,[57,1134,132,111]).is_some();
+        let title=self.title.locate(frame,[0,37,85,90]);
+        if entry {
+            return Ok(if title.is_none() && self.work.locate(frame,[590,420,130,150]).is_some() {
+                PetObservation{page:PetPage::Lobby}
+            } else { PetObservation::default() });
+        }
+        let Some(current)=title.and_then(|p| self.list(frame,raw.width,p)) else {
+            return Ok(PetObservation::default());
+        };
+        let stable=previous.as_ref()==Some(&current);
+        let result=current.observation;
+        self.previous=Some(current);
+        Ok(if stable { result } else { PetObservation::default() })
+    }
+
+    fn list(&self,frame:&Frame,width:u32,title:Point)->Option<ListEvidence>{
+        let back=self.back.locate(frame,[0,1174,87,76])?;
+        // The room picker shares the title, first film strip and back button.
+        if self.picker.locate(frame,[302,460,116,47]).is_some() {return None;}
+        let films=[[0,187,218,42],[0,511,150,35],[590,833,130,43]]
+            .map(|r|self.film.locate(frame,r));
+        let locks=[None,self.locked.locate(frame,[320,625,80,85]),self.locked.locate(frame,[320,946,80,85])];
+        // The last strip is checked at the far edge so a sliding room cannot
+        // stand in for a settled one. Locked rooms have their own icon.
+        films[0]?;
+        for i in 1..3 { films[i].or(locks[i])?; }
+        Some(ListEvidence{width,title,back,films,locks,observation:PetObservation{page:PetPage::List}})
+    }
+}

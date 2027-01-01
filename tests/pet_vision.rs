@@ -1,0 +1,149 @@
+//! Offline fixtures. The session markers are generated here, never shipped with the app.
+use maa_xxl::{
+    adb::Frame,
+    inspect::open_png,
+    pet::vision::{PetObservation, PetPage, PetVision},
+};
+use std::{fs, path::{Path, PathBuf}};
+
+struct Samples(PathBuf);
+
+impl Samples {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("maa-pet-{}-{name}",std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let samples = Self(dir);
+        samples.marker("home",84,61,1);
+        samples.marker("link",65,48,2);
+        samples.marker("film",112,20,3);
+        samples.marker("picker",71,22,4);
+        samples.marker("locked",49,59,5);
+        samples
+    }
+
+    fn marker(&self, name:&str, width:u32, height:u32, seed:u32) {
+        let mut bytes=Vec::new();
+        let mut encoder=png::Encoder::new(&mut bytes,width,height);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut pixels=Vec::new();
+        for y in 0..height {
+            for x in 0..width {
+                let a=((x/5*37+y/4*23+seed*71)%211) as u8;
+                pixels.extend([a, 220-a, a/2+50]);
+            }
+        }
+        encoder.write_header().unwrap().write_image_data(&pixels).unwrap();
+        fs::write(self.0.join(format!("{name}.png")),bytes).unwrap();
+    }
+
+    fn vision(&self) -> PetVision { PetVision::load(&self.0).unwrap() }
+    fn stamp(&self,f:&mut Frame,name:&str,x:u32,y:u32) {
+        let image=open_png(&self.0.join(format!("{name}.png"))).unwrap();
+        blit(f,&image,x,y);
+    }
+}
+
+impl Drop for Samples {
+    fn drop(&mut self) {
+        for file in fs::read_dir(&self.0).unwrap().flatten() {
+            fs::remove_file(file.path()).unwrap();
+        }
+        fs::remove_dir(&self.0).unwrap();
+    }
+}
+
+fn asset(relative:&str)->Frame {
+    open_png(&Path::new(env!("CARGO_MANIFEST_DIR")).join("assets").join(relative)).unwrap()
+}
+fn blank()->Frame {
+    Frame{width:720,height:1280,bgra:[12,17,21,255].repeat(720*1280)}
+}
+fn blit(f:&mut Frame,img:&Frame,x:u32,y:u32) {
+    for (dy,row) in img.bgra.chunks_exact(4*img.width as usize).enumerate() {
+        let offset=((y as usize+dy)*f.width as usize+x as usize)*4;
+        f.bgra[offset..offset+row.len()].copy_from_slice(row);
+    }
+}
+
+#[test]
+fn entry_needs_a_visible_lobby_and_rejects_a_dim_overlay() {
+    let samples=Samples::new("lobby");
+    let mut vision=samples.vision();
+    let mut f=blank();
+    samples.stamp(&mut f,"home",80,1162);
+    assert_eq!(vision.inspect_frame(&f).unwrap(),PetObservation::default());
+    blit(&mut f,&asset("work/lobby_work.png"),628,470);
+    assert_eq!(vision.inspect_frame(&f).unwrap().page,PetPage::Lobby);
+    for px in f.bgra.chunks_exact_mut(4) {
+        for ch in &mut px[..3] { *ch/=3; }
+    }
+    assert_eq!(vision.inspect_frame(&f).unwrap(),PetObservation::default());
+}
+
+impl Samples {
+    fn list(&self) -> Frame {
+        let mut f=blank();
+        self.stamp(&mut f,"link",13,57);
+        self.stamp(&mut f,"film",39,201);
+        self.stamp(&mut f,"film",18,518);
+        self.stamp(&mut f,"film",608,856);
+        blit(&mut f,&asset("guild/nav_back.png"),19,1194);
+        f
+    }
+}
+
+fn paint(f:&mut Frame,[x,y,w,h]:[u32;4],rgb:[u8;3]){
+    for dy in y..y+h {
+        for dx in x..x+w {
+            let i=((dy*f.width+dx)*4) as usize;
+            f.bgra[i..i+3].copy_from_slice(&[rgb[2],rgb[1],rgb[0]]);
+        }
+    }
+}
+
+#[test]
+fn stable_list_needs_all_anchors_and_resets_on_a_gap() {
+    let samples=Samples::new("gaps");
+    let mut v=samples.vision();
+    let f=samples.list();
+    let unknown=PetObservation::default();
+    assert_eq!(v.inspect_frame(&f).unwrap(),unknown);
+    assert_eq!(v.inspect_frame(&f).unwrap().page,PetPage::List);
+    for region in [[13,57,65,48],[39,201,112,20],[19,1194,55,34],[18,518,112,20],[608,856,112,20]] {
+        let mut missing=f.clone();
+        paint(&mut missing,region,[0;3]);
+        assert_eq!(v.inspect_frame(&missing).unwrap(),unknown);
+        assert_eq!(v.inspect_frame(&missing).unwrap(),unknown);
+        assert_eq!(v.inspect_frame(&f).unwrap(),unknown);
+        assert_eq!(v.inspect_frame(&f).unwrap().page,PetPage::List);
+    }
+    let mut partial=f.clone();
+    partial.bgra.pop();
+    assert!(v.inspect_frame(&partial).is_err());
+    assert_eq!(v.inspect_frame(&f).unwrap(),unknown);
+    let mut bad=blank();
+    bad.width=u32::MAX;
+    assert!(v.inspect_frame(&bad).is_err());
+    bad.width=1280; bad.height=720;
+    assert!(v.inspect_frame(&bad).is_err());
+}
+
+#[test]
+fn sliding_rooms_picker_and_conflicting_pages_are_not_a_stable_list(){
+    let samples=Samples::new("slide");
+    let mut v=samples.vision();
+    let mut f=samples.list();
+    let unknown=PetObservation::default();
+    assert_eq!(v.inspect_frame(&f).unwrap(),unknown);
+    paint(&mut f,[608,856,112,20],[0;3]);
+    samples.stamp(&mut f,"film",595,856);
+    assert_eq!(v.inspect_frame(&f).unwrap(),unknown);
+    assert_eq!(v.inspect_frame(&f).unwrap().page,PetPage::List);
+    let mut picker=f.clone();
+    samples.stamp(&mut picker,"picker",322,470);
+    for _ in 0..2 { assert_eq!(v.inspect_frame(&picker).unwrap(),unknown); }
+    samples.stamp(&mut f,"home",80,1162);
+    blit(&mut f,&asset("work/lobby_work.png"),628,470);
+    for _ in 0..2 { assert_eq!(v.inspect_frame(&f).unwrap(),unknown); }
+}
