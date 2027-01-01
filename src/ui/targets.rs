@@ -80,12 +80,32 @@ impl App {
                 .get(ds.itemID as usize - 1)
                 .is_some_and(|i| i.device_index(&self.devices.borrow()).is_some());
         let selected = enabled && ds.itemState & ODS_SELECTED_RAW != 0;
-        if selected {
-            FillRect(ds.hDC, &ds.rcItem, cached_brush(ACCENT_SOFT) as HBRUSH);
-        }
         let mut r = ds.rcItem;
-        r.left += 5;
-        r.right -= 3;
+        let gp = gfx(ds.hDC);
+        if !gp.is_null() {
+            if selected {
+                let mut mark = r;
+                InflateRect(&mut mark, -5, -2);
+                gp_round_rect(
+                    gp,
+                    mark,
+                    7.0,
+                    Some((ACCENT_SOFT, 255)),
+                    Some((ACCENT_LINE, 255, 1.0)),
+                );
+                gp_check(
+                    gp,
+                    (r.right - 22) as f32,
+                    ((r.top + r.bottom) / 2 - 5) as f32,
+                    10.0,
+                    ACCENT,
+                    1.8,
+                );
+            }
+            GdipDeleteGraphics(gp);
+        }
+        r.left += 12;
+        r.right -= 26;
         let color = if !enabled {
             DISABLED_TEXT
         } else if selected {

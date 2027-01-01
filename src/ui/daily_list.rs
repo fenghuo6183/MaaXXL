@@ -570,36 +570,48 @@ pub(super) unsafe fn paint_add_task(hwnd: HWND, dc: HDC, _: &COMBOBOXINFO) {
     let rect = rect_logical(rc);
     let enabled = IsWindowEnabled(hwnd) != 0;
     let active = GetFocus() == hwnd || SendMessageW(hwnd, CB_GETDROPPEDSTATE, 0, 0) != 0;
-    let color = if !enabled {
-        FAINT
-    } else if active {
-        ACCENT_DEEP
-    } else {
-        INK
-    };
+    let pressed = SendMessageW(hwnd, CB_GETDROPPEDSTATE, 0, 0) != 0;
+    let hovered = hover_id() == ADD_TASK;
     let gp = gfx(dc);
     if !gp.is_null() {
-        if active && enabled {
-            gp_round_rect(
-                gp,
-                rect,
-                6.0,
-                Some((ACCENT_SOFT, 255)),
-                Some((ACCENT, 255, 1.0)),
-            );
-        }
         let x = rect.right / 2;
         let y = rect.bottom / 2;
-        let ring = RECT {
-            left: x - 10,
-            top: y - 10,
-            right: x + 10,
-            bottom: y + 10,
+        let disc = RECT {
+            left: x - 15,
+            top: y - 15,
+            right: x + 15,
+            bottom: y + 15,
         };
-        gp_ellipse(gp, ring, None, Some((color, 255, 1.6)));
-        let (x, y) = (x as f32, y as f32);
-        gp_line(gp, x - 5.0, y, x + 5.0, y, color, 255, 1.6);
-        gp_line(gp, x, y - 5.0, x, y + 5.0, color, 255, 1.6);
+        let fill = if !enabled {
+            rgb(214, 221, 234)
+        } else if pressed {
+            ACCENT_PRESSED
+        } else if active || hovered {
+            ACCENT_HOVER
+        } else {
+            ACCENT
+        };
+        if enabled {
+            gp_shadow(gp, disc, 15.0, if pressed { 8 } else { 22 });
+        }
+        gp_ellipse(gp, disc, Some((fill, 255)), None);
+        let (fx, fy) = (x as f32, y as f32);
+        let glyph = if enabled { CARD } else { FAINT };
+        gp_line(gp, fx - 6.0, fy, fx + 6.0, fy, glyph, 255, 1.9);
+        gp_line(gp, fx, fy - 6.0, fx, fy + 6.0, glyph, 255, 1.9);
+        if GetFocus() == hwnd {
+            gp_ellipse(
+                gp,
+                RECT {
+                    left: disc.left - 3,
+                    top: disc.top - 3,
+                    right: disc.right + 3,
+                    bottom: disc.bottom + 3,
+                },
+                None,
+                Some((ACCENT, 170, 1.5)),
+            );
+        }
         GdipDeleteGraphics(gp);
     }
 }
