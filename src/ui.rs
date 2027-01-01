@@ -221,7 +221,7 @@ const ODS_SELECTED_RAW: u32 = 0x0001;
 const ODS_DISABLED_RAW: u32 = 0x0004;
 const WM_DPICHANGED_RAW: u32 = 0x02E0;
 
-// Pine Mist v1.7 palette (RGB tokens from docs/design/maaxxl-ui-style/PROMPT.md).
+// Pine Mist v1.7 palette (RGB tokens from docs/agents/design/maaxxl-ui-style/PROMPT.md).
 const BG: u32 = rgb(242, 245, 242);
 const CARD: u32 = rgb(255, 255, 255);
 const INK: u32 = rgb(19, 28, 23);

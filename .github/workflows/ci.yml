@@ -12,6 +12,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Check agent instructions and project docs
+        run: python -X utf8 -B tests/check_agent_docs.py
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy

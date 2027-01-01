@@ -13,7 +13,7 @@
 //! 4. 点击公会任务页右下角主页按钮返回游戏大厅（返回失败只记录提示）。
 //!
 //! 模板块来自 Higanoneko-MAAXXL（MIT）按当前版本画面（2026-12-27/28 截图，
-//! 720×1280 基准）裁剪的模板，详见 docs/GUILD.md。
+//! 720×1280 基准）裁剪的模板，详见 docs/agents/GUILD.md。
 use crate::adb::{Adb, Device, Frame, Transport};
 use std::path::Path;
 use std::sync::OnceLock;

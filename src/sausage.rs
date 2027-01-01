@@ -9,7 +9,7 @@
 //!
 //! All recognition constants were measured on the offline 1.7.3 build (1080x1920
 //! canvas). The lobby anchor and entry area are specific to that layout; see
-//! docs/MODULAR_CLICK.md for the collection notes.
+//! docs/agents/MODULAR_CLICK.md for the collection notes.
 use crate::adb::{decode, Adb, Device, Frame, Transport};
 use crate::login::match_rms;
 use std::sync::OnceLock;

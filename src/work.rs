@@ -9,7 +9,7 @@
 //! 4. 两者都不可用时不做任何点击；结束后点击返回按钮回到游戏大厅。
 //!
 //! 模板与阈值均来自当前离线版 v1.7.3（BD202612292006）真机 1080×1920 截图
-//! 缩放后的 720×1280 帧（见 docs/DEVELOPMENT.md）。
+//! 缩放后的 720×1280 帧（见 docs/agents/DEVELOPMENT.md）。
 use crate::adb::{Adb, Device, Frame, Transport};
 use std::path::Path;
 use std::sync::OnceLock;
