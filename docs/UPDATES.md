@@ -1,6 +1,6 @@
 # MaaXXL 更新
 
-在「设置 → 更新」选择要检查的项目。检查只读取一份清单。发现新版本时，先核对目标版本和大小，再决定是否下载。任务执行、关机倒计时和另一次更新期间，更新操作暂时不可用。网络错误时可以稍后重试，未找到清单表示该渠道没有可读取的发布信息。
+在「设置 → 更新」选择要检查的项目。点「检查更新」会从本仓库 GitHub Releases 的固定稳定标签读取一份清单，状态栏显示 GitHub 上的最新版本；有更高版本时按钮变为「下载新版」或「下载资源」。下载并校验后才会写入本机。任务执行、关机倒计时和另一次更新期间，更新操作暂时不可用。网络错误时可以稍后重试，未找到清单表示该渠道没有可读取的发布信息。
 
 | 项目 | 何时选择 | 生效与回退 |
 | --- | --- | --- |
@@ -21,7 +21,7 @@
 
 ## 本地生成与复验
 
-程序版本取自 Cargo.toml 的 package.version，资源版本单独取自 src/resources.rs 的 BUILTIN_VERSION。只递增产生变更的渠道，使用三段数字正式版本。程序包应来自相同提交和版本的 x64 Release 构建，打包示例不会替维护者验证输入 EXE 的源码版本。使用新输出目录，避免覆盖现有包。
+程序版本取自 Cargo.toml 的 package.version；内置模板版本取自 src/resources.rs 的 BUILTIN_VERSION；交付包与 GitHub 稳定版发布的资源包版本取自同文件的 RELEASE_VERSION，必须高于 BUILTIN_VERSION，客户端才会把它识别为可更新。只递增产生变更的渠道，使用三段数字正式版本。程序包应来自相同提交和版本的 x64 Release 构建，打包示例不会替维护者验证输入 EXE 的源码版本。使用新输出目录，避免覆盖现有包。
 
 ```powershell
 cargo build --release --offline --locked
@@ -32,6 +32,16 @@ python -X utf8 -B tests/windows_updates.py dist/program/MaaXXL.exe dist/resource
 ```
 
 窗口复验使用隔离的应用数据和临时测试版本号，通过实际文件选择框确认两个操作互不影响、校验失败不落盘、重启后启用、恢复及损坏回退。不会运行保存的测试版、连接真实设备或发布文件。完整窗口回归另见 [开发与验收指南](DEVELOPMENT.md)。
+
+## 发布 GitHub 稳定版
+
+合并到 `main` 并按上一节完成交付打包后，在已登录且有仓库写权限的 GitHub CLI 环境运行：
+
+```powershell
+python -X utf8 -B tools/publish_github.py
+```
+
+脚本读取主仓库「完成」目录中保存序号最新的交付 ZIP，核对两份清单与 SHA-256 后，把程序清单和 EXE 上传到固定标签 `program-stable` 对应的 Release，把资源清单和 ZIP 上传到 `resources-stable`。标签不存在时创建，已存在时用 `--clobber` 覆盖该 Release 下的两个附件；不移动标签，不改写提交历史，也不修改仓库代码。实际版本以清单的 `version` 字段为准。可传入 ZIP 路径覆盖默认选择，或用 `--dry-run` 只校验并显示将发布的版本。发布需要单独授权；本地生成和打包不会自动上传。
 
 清单是 UTF-8 JSON，字段为 `kind`（program 或 resources）、`version`、`size`（字节）与 `sha256`。客户端只从本仓库 GitHub Releases 的固定标签 `program-stable` 和 `resources-stable` 读取对应清单和同名附件。清单不接受自定义下载地址。程序上限 128 MiB，资源上限 16 MiB。发布需要单独授权，本地生成不会创建标签或发布。
 

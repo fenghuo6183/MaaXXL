@@ -337,11 +337,15 @@ impl App {
         self.updates.worker.take();
         let status = match result {
             Err(message) => message,
-            Ok(ResultState::Checked(Check::Unpublished, _)) => "未找到已发布的更新清单。".into(),
-            Ok(ResultState::Checked(Check::Current, Some(_))) => {
+            Ok(ResultState::Checked(Check::Unpublished, _)) => {
+                "GitHub 上未找到已发布的更新清单。".into()
+            }
+            Ok(ResultState::Checked(Check::Current(_), Some(_))) => {
                 "本地包与当前版本相同或更早，无需更新。".into()
             }
-            Ok(ResultState::Checked(Check::Current, None)) => "当前已是最新版本。".into(),
+            Ok(ResultState::Checked(Check::Current(pkg), None)) => {
+                format!("GitHub 最新 v{}，当前已是最新版本。", pkg.version())
+            }
             Ok(ResultState::Checked(Check::Available(pkg), local)) => {
                 let source = if local.is_some() {
                     self.set(
@@ -354,7 +358,7 @@ impl App {
                     );
                     "本地包，仅限可信来源"
                 } else {
-                    "可更新"
+                    "GitHub 可更新"
                 };
                 let message = format!(
                     "{source}    v{}  ·  {:.1} MB",

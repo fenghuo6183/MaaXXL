@@ -10,7 +10,10 @@ use std::{
 };
 use zip::{write::SimpleFileOptions, CompressionMethod, ZipArchive, ZipWriter};
 
+/// Built-in templates are the fallback; an installed pack must be newer to activate.
 pub const BUILTIN_VERSION: &str = "1.0.0";
+/// Version of the resource pack included in deliveries and published on GitHub Releases.
+pub const RELEASE_VERSION: &str = "1.0.1";
 pub const MAX_BYTES: u64 = 16 * 1024 * 1024;
 pub const ACTIVE_FILE: &str = "resources.zip";
 const BAD_PACK: &str = "资源包不完整或格式错误，请重新获取。";
