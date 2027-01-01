@@ -2,8 +2,11 @@
 // Returning null delegates to the existing backend. [] is an empty protobuf.
 function guildRoute(ctx) {
   // The native lobby probes this URL on a fresh save. The suffix is opaque.
-  if (/^\/g\/guild\/save\/[0-9]+$/.test(ctx.path) && !ctx.state.guild &&
-      (!ctx.body || ctx.body.length === 0)) return [];
+  if (ctx.method === 'GET' && /^\/g\/guild\/save\/[0-9]+$/.test(ctx.path) &&
+      !ctx.state.guild && (!ctx.body || ctx.body.length === 0)) {
+    // Test an explicit protobuf default instead of a zero-byte response.
+    return [8, 0];
+  }
   switch (ctx.path) {
     case '/g/guild':
     case '/g/guild/info':
