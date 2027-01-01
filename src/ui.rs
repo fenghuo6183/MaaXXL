@@ -53,14 +53,16 @@ use windows_sys::{
                 GetOpenFileNameW, OFN_DONTADDTORECENT, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR,
                 OFN_PATHMUSTEXIST, OPENFILENAMEW,
             },
-            Controls::{GetComboBoxInfo, COMBOBOXINFO, DRAWITEMSTRUCT, MEASUREITEMSTRUCT},
+            Controls::{
+                GetComboBoxInfo, COMBOBOXINFO, DRAWITEMSTRUCT, MEASUREITEMSTRUCT, WM_MOUSELEAVE,
+            },
             HiDpi::{
                 GetDpiForSystem, GetDpiForWindow, SetProcessDpiAwareness,
                 SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
             },
             Input::KeyboardAndMouse::{
-                EnableWindow, GetFocus, GetKeyState, IsWindowEnabled, SetFocus, VK_RETURN,
-                VK_SHIFT, VK_TAB,
+                EnableWindow, GetFocus, GetKeyState, IsWindowEnabled, SetFocus, TrackMouseEvent,
+                TME_LEAVE, TRACKMOUSEEVENT, VK_RETURN, VK_SHIFT, VK_TAB,
             },
             WindowsAndMessaging::*,
         },
@@ -237,6 +239,7 @@ const EM_SETMARGINS_RAW: u32 = 0x00D3;
 const EC_LEFTMARGIN: u32 = 0x0001;
 const EC_RIGHTMARGIN: u32 = 0x0002;
 const ODT_LISTBOX_RAW: u32 = 2;
+const ODT_COMBOBOX_RAW: u32 = 3;
 const ODS_SELECTED_RAW: u32 = 0x0001;
 const ODS_DISABLED_RAW: u32 = 0x0004;
 const WM_DPICHANGED_RAW: u32 = 0x02E0;
@@ -253,17 +256,25 @@ const ACCENT: u32 = rgb(82, 96, 178);
 const ACCENT_DARK: u32 = rgb(68, 81, 161);
 const ACCENT_DEEP: u32 = rgb(60, 72, 155);
 const ACCENT_SOFT: u32 = rgb(234, 237, 252);
-const ACCENT_SOFT2: u32 = rgb(242, 245, 249);
 const ACCENT_LINE: u32 = rgb(195, 201, 238);
 const BORDER: u32 = rgb(220, 225, 232);
-const FIELD_BORDER: u32 = rgb(220, 225, 232);
 const PORT_BORDER: u32 = rgb(197, 206, 218);
-const LOG_BG: u32 = rgb(248, 250, 252);
 const PILL_BG: u32 = rgb(232, 236, 241);
 const DISABLED_TEXT: u32 = rgb(154, 168, 186);
 const WARN: u32 = rgb(138, 83, 0);
 const WARN_DOT: u32 = rgb(208, 138, 22);
 const WARN_SOFT: u32 = rgb(255, 244, 223);
+// MaaXXL Studio surface tokens: soft atmospheric background, crisp hairlines
+// and a single indigo accent shared by every interactive element.
+const BG_TOP: u32 = rgb(243, 245, 252);
+const BG_BOTTOM: u32 = rgb(232, 237, 247);
+const GLOW_A: u32 = rgb(116, 130, 228);
+const GLOW_B: u32 = rgb(118, 196, 226);
+const INNER_BG: u32 = rgb(247, 249, 253);
+const HAIRLINE: u32 = rgb(228, 233, 242);
+const SHADOW: u32 = rgb(28, 40, 74);
+const ACCENT_HOVER: u32 = rgb(90, 104, 190);
+const ACCENT_PRESSED: u32 = rgb(58, 70, 152);
 // Glass surface alphas for each UI transparency level (0, 25, 50, 75 percent).
 // The wallpaper is veiled first, then cards and option fills blend over it.
 #[derive(Clone, Copy)]
@@ -272,7 +283,9 @@ struct Glass {
     bar: u8,
     card: u8,
     border: u8,
+    #[allow(dead_code)]
     option: u8,
+    #[allow(dead_code)]
     soft: u8,
 }
 
@@ -400,6 +413,17 @@ fn pet_room_label(room: TargetRoom) -> &'static str {
 
 const fn rgb(r: u32, g: u32, b: u32) -> u32 {
     r | (g << 8) | (b << 16)
+}
+
+/// Linear blend between two BGR-packed colour tokens.
+fn lerp_rgb(a: u32, b: u32, t: f32) -> u32 {
+    let t = t.clamp(0.0, 1.0);
+    let mix = |shift: u32| -> u32 {
+        (((a >> shift) & 0xFF) as f32 * (1.0 - t) + ((b >> shift) & 0xFF) as f32 * t)
+            .round()
+            .clamp(0.0, 255.0) as u32
+    };
+    mix(0) | (mix(8) << 8) | (mix(16) << 16)
 }
 
 /// Darken faint labels as the glass gets more transparent so text stays readable over wallpapers.
@@ -641,6 +665,34 @@ std::thread_local! {
     static OLD_PROCS: RefCell<HashMap<isize, isize>> = RefCell::new(HashMap::new());
     static BRUSH_CACHE: RefCell<HashMap<u32, isize>> = RefCell::new(HashMap::new());
     static UI_SCALE: Cell<f32> = const { Cell::new(1.0) };
+    static HOVER: Cell<usize> = const { Cell::new(0) };
+}
+
+fn hover_id() -> usize {
+    HOVER.with(|h| h.get())
+}
+
+/// Track the control under the cursor so owner-drawn widgets can render a
+/// hover state. Returns true when the hovered control changed.
+unsafe fn track_hover(hwnd: HWND, msg: u32) -> bool {
+    let id = GetDlgCtrlID(hwnd) as usize;
+    if msg == WM_MOUSEMOVE {
+        if hover_id() != id {
+            HOVER.with(|h| h.set(id));
+            let mut tme = TRACKMOUSEEVENT {
+                cbSize: mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                dwFlags: TME_LEAVE,
+                hwndTrack: hwnd,
+                dwHoverTime: 0,
+            };
+            TrackMouseEvent(&mut tme);
+            return true;
+        }
+    } else if msg == WM_MOUSELEAVE && hover_id() == id {
+        HOVER.with(|h| h.set(0));
+        return true;
+    }
+    false
 }
 
 fn ui_scale() -> f32 {
@@ -1256,6 +1308,9 @@ struct SceneCache {
     ch: i32,
     scale: f32,
     key: (usize, u8, u8, u8, u8, u8, u32, bool, bool, u8),
+    base_dc: HDC,
+    base_bmp: HBITMAP,
+    base_key: (u32, u8),
 }
 
 struct App {
@@ -1641,6 +1696,11 @@ impl App {
             usize::MAX,
             sp(20) as isize,
         );
+        for id in [INSTANCE, APPLICATION, ROLE, DONE_LABEL] {
+            let combo = self.control(id);
+            SendMessageW(combo, CB_SETITEMHEIGHT, 0, sp(32) as isize);
+            SendMessageW(combo, CB_SETITEMHEIGHT, usize::MAX, sp(28) as isize);
+        }
         let list = self.control(DEVICES);
         if !list.is_null() {
             SendMessageW(list, LB_SETITEMHEIGHT, 0, sp(DEVICE_ROW) as isize);
@@ -1709,7 +1769,9 @@ impl App {
             | WS_VSCROLL
             | WS_CLIPCHILDREN
             | (CBS_DROPDOWN | CBS_AUTOHSCROLL | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS) as u32;
-        let dropdown = WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST as u32;
+        let dropdown = WS_TABSTOP
+            | WS_VSCROLL
+            | (CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS) as u32;
         let button = WS_TABSTOP | BS_OWNERDRAW_RAW;
         let list = WS_TABSTOP
             | WS_VSCROLL
@@ -1744,7 +1806,7 @@ impl App {
             (REFRESH, w!("BUTTON"), "刷新", button),
             (DIAGNOSE, w!("BUTTON"), "诊断", button),
             (CLEAR, w!("BUTTON"), "清空日志", button),
-            (INSTANCE, w!("COMBOBOX"), "", dropdown | (CBS_OWNERDRAWFIXED | CBS_HASSTRINGS) as u32),
+            (INSTANCE, w!("COMBOBOX"), "", dropdown),
             (APP_LABEL, w!("STATIC"), "应用", 0),
             (APPLICATION, w!("COMBOBOX"), "", dropdown),
             (ROLE_LABEL, w!("STATIC"), "账号", 0),
@@ -1792,7 +1854,7 @@ impl App {
             (OPT_GOLD_50, w!("BUTTON"), "50%OFF 金酒铃", button),
             (OPT_COIN_SILVER, w!("BUTTON"), "金币 银酒铃", button),
             (OPT_COIN_GOLD, w!("BUTTON"), "金币 金酒铃", button),
-            (ADD_TASK, w!("COMBOBOX"), "", dropdown | (CBS_OWNERDRAWFIXED | CBS_HASSTRINGS) as u32),
+            (ADD_TASK, w!("COMBOBOX"), "", dropdown),
             (TASK_SCROLL, w!("SCROLLBAR"), "任务列表滚动条", WS_TABSTOP | SBS_VERT as u32),
             (ALL, w!("BUTTON"), "全选", button),
             (NONE, w!("BUTTON"), "清空", button),
@@ -1859,7 +1921,12 @@ impl App {
             if child.is_null() {
                 return Err("无法创建窗口控件。".into());
             }
-            if class == w!("BUTTON") || matches!(id, PORT | ADD_TASK) {
+            if class == w!("BUTTON")
+                || matches!(
+                    id,
+                    PORT | ADD_TASK | INSTANCE | APPLICATION | ROLE | DONE_LABEL
+                )
+            {
                 self.attach_widget(child, id);
             }
         }
@@ -2785,7 +2852,10 @@ impl App {
     }
 
     unsafe fn attach_widget(&self, child: HWND, id: usize) {
-        let proc = if matches!(id, PORT | ADD_TASK) {
+        let proc = if matches!(
+            id,
+            PORT | ADD_TASK | INSTANCE | APPLICATION | ROLE | DONE_LABEL
+        ) {
             combo_proc
         } else {
             button_proc
@@ -2828,11 +2898,13 @@ impl App {
         }
         let (fg, bg, transparent) = if msg == WM_CTLCOLOREDIT {
             match id {
-                PATH | PORT | SORTIE_CHAPTER | SORTIE_STAGE => (INK, CARD, false),
-                LOG | DETAIL_BODY | BATTLE_DETAIL => (INK_2, LOG_BG, false),
-                WALLPAPER_PATH => (INK_2, CARD, false),
-                _ => (INK, CARD, false),
+                PATH | PORT | SORTIE_CHAPTER | SORTIE_STAGE => (INK, INNER_BG, false),
+                LOG | DETAIL_BODY | BATTLE_DETAIL => (INK_2, INNER_BG, false),
+                WALLPAPER_PATH => (INK_2, INNER_BG, false),
+                _ => (INK, INNER_BG, false),
             }
+        } else if msg == WM_CTLCOLORLISTBOX {
+            (INK, INNER_BG, false)
         } else {
             (INK, CARD, false)
         };
@@ -2856,6 +2928,13 @@ impl App {
         let item = &mut *item;
         if item.CtlType == ODT_LISTBOX_RAW && item.CtlID as usize == DEVICES {
             item.itemHeight = sp(DEVICE_ROW) as u32;
+        } else if item.CtlType == ODT_COMBOBOX_RAW
+            && matches!(
+                item.CtlID as usize,
+                INSTANCE | APPLICATION | ROLE | DONE_LABEL | PORT | ADD_TASK
+            )
+        {
+            item.itemHeight = sp(32) as u32;
         }
     }
 
@@ -2938,21 +3017,28 @@ impl App {
             let screen = GetDC(self.hwnd);
             let dc = CreateCompatibleDC(screen);
             let bmp = CreateCompatibleBitmap(screen, cw, ch);
+            let base_dc = CreateCompatibleDC(screen);
+            let base_bmp = CreateCompatibleBitmap(screen, cw, ch);
             ReleaseDC(self.hwnd, screen);
-            if dc.is_null() || bmp.is_null() {
-                if !dc.is_null() {
-                    DeleteDC(dc);
-                }
-                if !bmp.is_null() {
-                    DeleteObject(bmp);
+            if dc.is_null() || bmp.is_null() || base_dc.is_null() || base_bmp.is_null() {
+                for (d, b) in [(dc, bmp), (base_dc, base_bmp)] {
+                    if !d.is_null() {
+                        DeleteDC(d);
+                    }
+                    if !b.is_null() {
+                        DeleteObject(b);
+                    }
                 }
                 return false;
             }
             if let Some(old) = sc.take() {
                 DeleteObject(old.bmp);
                 DeleteDC(old.dc);
+                DeleteObject(old.base_bmp);
+                DeleteDC(old.base_dc);
             }
             let _ = SelectObject(dc, bmp);
+            let _ = SelectObject(base_dc, base_bmp);
             *sc = Some(SceneCache {
                 dc,
                 bmp,
@@ -2960,6 +3046,9 @@ impl App {
                 ch,
                 scale: s,
                 key,
+                base_dc,
+                base_bmp,
+                base_key: (u32::MAX, 255),
             });
         }
         let Some(c) = sc.as_mut() else {
@@ -2970,21 +3059,36 @@ impl App {
         set_ui_scale(s);
         let w = ((cw as f32 / s).round() as i32).max(1040);
         let h = ((ch as f32 / s).round() as i32).max(640);
+        let base_key = (self.wallpaper_version.get(), self.ui_transparency.get());
+        if c.base_key != base_key {
+            c.base_key = base_key;
+            self.paint_base(c.base_dc, w, h);
+        }
+        let _ = BitBlt(c.dc, 0, 0, c.cw, c.ch, c.base_dc, 0, 0, SRCCOPY);
         self.paint_scene(c.dc, w, h);
         true
     }
 
-    unsafe fn paint_scene(&self, hdc: HDC, w: i32, h: i32) {
-        fill_rect_r(
-            hdc,
-            RECT {
-                left: 0,
-                top: 0,
-                right: w,
-                bottom: h,
-            },
-            BG,
-        );
+    unsafe fn paint_base(&self, hdc: HDC, w: i32, h: i32) {
+        // Soft vertical wash. Painted as a handful of wide bands so it stays
+        // cheap in the cached scene bitmap and leans on no extra GDI+ bindings.
+        let bands = 64;
+        for i in 0..bands {
+            let t0 = i as f32 / bands as f32;
+            let t1 = (i + 1) as f32 / bands as f32;
+            let top = (h as f32 * t0).floor() as i32;
+            let bottom = (h as f32 * t1).ceil() as i32 + 1;
+            fill_rect_r(
+                hdc,
+                RECT {
+                    left: 0,
+                    top,
+                    right: w,
+                    bottom: bottom.min(h),
+                },
+                lerp_rgb(BG_TOP, BG_BOTTOM, t0),
+            );
+        }
         let wall = self.wallpaper.borrow();
         let glass = self.glass();
         let gp = gfx(hdc);
@@ -3012,6 +3116,36 @@ impl App {
                     Some((BG, glass.veil)),
                     None,
                 );
+            } else {
+                // Two cool ambient glows anchor the composition without
+                // competing with text or card content.
+                gp_glow(
+                    gp,
+                    w as f32 * 0.86,
+                    30.0,
+                    w as f32 * 0.42,
+                    260.0,
+                    GLOW_A,
+                    44,
+                );
+                gp_glow(
+                    gp,
+                    w as f32 * 0.04,
+                    h as f32 * 0.42,
+                    w as f32 * 0.34,
+                    320.0,
+                    GLOW_B,
+                    30,
+                );
+                gp_glow(
+                    gp,
+                    w as f32 * 0.62,
+                    h as f32 * 0.98,
+                    w as f32 * 0.30,
+                    220.0,
+                    GLOW_A,
+                    20,
+                );
             }
             gp_round_rect(
                 gp,
@@ -3025,7 +3159,7 @@ impl App {
                 Some((CARD, glass.bar)),
                 None,
             );
-            gp_line(gp, 0.0, 50.0, w as f32, 50.0, BORDER, 255, 1.0);
+            gp_line(gp, 0.0, 50.0, w as f32, 50.0, HAIRLINE, 255, 1.0);
             gp_round_rect(
                 gp,
                 RECT {
@@ -3044,12 +3178,15 @@ impl App {
                 (h - 58) as f32,
                 w as f32,
                 (h - 58) as f32,
-                BORDER,
+                HAIRLINE,
                 255,
                 1.0,
             );
             GdipDeleteGraphics(gp);
         }
+    }
+
+    unsafe fn paint_scene(&self, hdc: HDC, w: i32, h: i32) {
         let geo = Geometry::new(w, h);
         match self.tab.get() {
             PAGE_DAILY => {
@@ -3073,8 +3210,16 @@ impl App {
         let glass = self.glass();
         let gp = gfx(hdc);
         if !gp.is_null() {
+            gp_card(gp, rect_of(g.right), glass);
+            gp_round_rect(
+                gp,
+                rect_of(g.log_box),
+                12.0,
+                Some((INNER_BG, glass.card.max(235))),
+                Some((HAIRLINE, 255, 1.0)),
+            );
             let chip_bg = if busy { WARN_SOFT } else { ACCENT_SOFT };
-            gp_round_rect(gp, chip, 12.0, Some((chip_bg, glass.soft)), None);
+            gp_round_rect(gp, chip, 12.0, Some((chip_bg, 255)), None);
             let dot = if busy { WARN_DOT } else { ACCENT };
             gp_ellipse(
                 gp,
@@ -3086,17 +3231,6 @@ impl App {
                 },
                 Some((dot, 255)),
                 None,
-            );
-            let y = (g.log_box.y - 2) as f32;
-            gp_line(
-                gp,
-                g.log_box.x as f32,
-                y,
-                g.log_box.right() as f32,
-                y,
-                BORDER,
-                255,
-                1.0,
             );
             GdipDeleteGraphics(gp);
         }
@@ -3132,9 +3266,15 @@ impl App {
             let border = if self.port_focused() {
                 (ACCENT, 255, 1.6)
             } else {
-                (PORT_BORDER, 255, 1.0)
+                (HAIRLINE, 255, 1.0)
             };
-            gp_round_rect(gp, rect_of(field), 9.0, Some((CARD, 255)), Some(border));
+            gp_round_rect(
+                gp,
+                rect_of(field),
+                10.0,
+                Some((INNER_BG, 255)),
+                Some(border),
+            );
             GdipDeleteGraphics(gp);
         }
         draw_text(
@@ -3167,55 +3307,51 @@ impl App {
         let glass = self.glass();
         let gp = gfx(hdc);
         if !gp.is_null() {
-            for x in [g.left.right() + 8, g.right.x - 8] {
+            // Each column reads as its own surface, with the ambient gradient
+            // breathing through the 16px gutters between them.
+            gp_card(gp, rect_of(g.left), glass);
+            gp_card(gp, rect_of(g.middle), glass);
+            let divider = |y: i32| {
                 gp_line(
                     gp,
-                    x as f32,
-                    (g.left.y + 10) as f32,
-                    x as f32,
-                    (g.left.bottom() - 6) as f32,
-                    BORDER,
+                    (g.left.x + 16) as f32,
+                    y as f32,
+                    (g.left.right() - 16) as f32,
+                    y as f32,
+                    HAIRLINE,
                     255,
                     1.0,
                 );
-            }
-            let divider_y = (g.all.y - 7) as f32;
-            gp_line(
-                gp,
-                g.login.x as f32,
-                divider_y,
-                g.login.right() as f32,
-                divider_y,
-                BORDER,
-                255,
-                1.0,
-            );
+            };
+            divider(g.tasks_title_y + 36);
+            divider(g.all.y - 13);
+            divider(g.done_box.y - 12);
             if focus != NO_TASK {
                 let chip_bg = if supported { ACCENT_SOFT } else { PILL_BG };
-                gp_round_rect(gp, chip, 12.0, Some((chip_bg, glass.soft)), None);
+                gp_round_rect(gp, chip, 12.0, Some((chip_bg, 255)), None);
             }
             if focus == 0 {
                 gp_round_rect(
                     gp,
                     rect_of(content),
-                    10.0,
-                    Some((CARD, glass.card)),
-                    Some((BORDER, glass.border, 1.0)),
+                    12.0,
+                    Some((INNER_BG, 255)),
+                    Some((HAIRLINE, 255, 1.0)),
                 );
                 gp_round_rect(
                     gp,
                     rect_of(g.path_box),
-                    9.0,
-                    Some((CARD, 255)),
-                    Some((FIELD_BORDER, 255, 1.0)),
+                    10.0,
+                    Some((INNER_BG, 255)),
+                    Some((HAIRLINE, 255, 1.0)),
                 );
             } else if focus != NO_TASK {
                 gp_round_rect(
                     gp,
                     rect_of(content),
-                    10.0,
-                    Some((LOG_BG, glass.card)),
-                    Some((BORDER, glass.border, 1.0)),
+                    12.0,
+                    Some((INNER_BG, 255)),
+                    Some((HAIRLINE, 255, 1.0)),
                 );
             }
             GdipDeleteGraphics(gp);
@@ -3298,9 +3434,9 @@ impl App {
                 gp_round_rect(
                     gp,
                     rect_of(field),
-                    9.0,
-                    Some((CARD, 255)),
-                    Some((FIELD_BORDER, 255, 1.0)),
+                    10.0,
+                    Some((INNER_BG, 255)),
+                    Some((HAIRLINE, 255, 1.0)),
                 );
             }
             GdipDeleteGraphics(gp);
@@ -3344,9 +3480,9 @@ impl App {
             gp_round_rect(
                 gp,
                 rect_of(Self::battle_box(g)),
-                10.0,
-                Some((LOG_BG, glass.card)),
-                Some((BORDER, glass.border, 1.0)),
+                12.0,
+                Some((INNER_BG, 255)),
+                Some((HAIRLINE, 255, 1.0)),
             );
             GdipDeleteGraphics(gp);
         }
@@ -3361,9 +3497,9 @@ impl App {
                 gp_round_rect(
                     gp,
                     rect_of(field),
-                    9.0,
-                    Some((CARD, 255)),
-                    Some((FIELD_BORDER, 255, 1.0)),
+                    10.0,
+                    Some((INNER_BG, 255)),
+                    Some((HAIRLINE, 255, 1.0)),
                 );
             }
             GdipDeleteGraphics(gp);
@@ -3375,32 +3511,77 @@ impl App {
         let r = ds.rcItem;
         let active = self.settings_section.get() == id;
         let pressed = ds.itemState & ODS_SELECTED_RAW != 0;
-        let glass = self.glass();
+        let hovered = hover_id() == id;
+        let focused = ds.hwndItem == GetFocus();
         let gp = gfx(ds.hDC);
+        let pill = RECT {
+            left: r.left + 4,
+            top: r.top + 4,
+            right: r.right - 4,
+            bottom: r.bottom - 4,
+        };
         if !gp.is_null() {
-            if active || pressed {
-                gp_round_rect(
-                    gp,
-                    r,
-                    9.0,
-                    Some((if pressed { ACCENT_LINE } else { ACCENT_SOFT }, glass.soft)),
-                    None,
-                );
-            }
             if active {
                 gp_round_rect(
                     gp,
+                    pill,
+                    11.0,
+                    Some((ACCENT_SOFT, 255)),
+                    Some((ACCENT_LINE, 255, 1.0)),
+                );
+                gp_round_rect(
+                    gp,
                     RECT {
-                        left: r.left + 7,
+                        left: r.left + 8,
                         right: r.left + 11,
-                        top: r.top + 15,
-                        bottom: r.bottom - 15,
+                        top: r.top + 16,
+                        bottom: r.bottom - 16,
                     },
-                    2.0,
+                    1.5,
                     Some((ACCENT, 255)),
                     None,
                 );
+            } else if pressed {
+                gp_round_rect(gp, pill, 11.0, Some((ACCENT_SOFT, 255)), None);
+            } else if hovered {
+                gp_round_rect(gp, pill, 11.0, Some((INNER_BG, 255)), None);
             }
+            if focused {
+                gp_round_rect(
+                    gp,
+                    RECT {
+                        left: pill.left + 1,
+                        top: pill.top + 1,
+                        right: pill.right - 1,
+                        bottom: pill.bottom - 1,
+                    },
+                    10.0,
+                    None,
+                    Some((ACCENT, 180, 1.5)),
+                );
+            }
+            let kind = match id {
+                NAV_WALLPAPER => 5,
+                NAV_UPDATES => 6,
+                NAV_HELP => 7,
+                _ => 4,
+            };
+            let color = if active {
+                ACCENT
+            } else if hovered {
+                INK
+            } else {
+                INK_2
+            };
+            gp_icon(
+                gp,
+                kind,
+                r.left + 24,
+                (r.top + r.bottom) / 2 - 8,
+                16,
+                color,
+                1.6,
+            );
             GdipDeleteGraphics(gp);
         }
         let detail = match id {
@@ -3410,8 +3591,8 @@ impl App {
             _ => "ADB 路径、端口与设备",
         };
         let label = RECT {
-            left: r.left + 22,
-            right: r.right - 10,
+            left: r.left + 48,
+            right: r.right - 8,
             top: r.top + 9,
             bottom: r.top + 33,
         };
@@ -3452,8 +3633,11 @@ impl App {
         let id = ds.CtlID as usize;
         // List items share a DC. Restoring the entire control here would
         // erase every row drawn before the last WM_DRAWITEM.
-        if matches!(id, DEVICES | PORT | INSTANCE | ADD_TASK) {
-            FillRect(ds.hDC, &(*item).rcItem, cached_brush(CARD) as HBRUSH);
+        if matches!(
+            id,
+            DEVICES | PORT | INSTANCE | APPLICATION | ROLE | DONE_LABEL | ADD_TASK
+        ) {
+            FillRect(ds.hDC, &(*item).rcItem, cached_brush(INNER_BG) as HBRUSH);
             if ds.itemID == u32::MAX {
                 return;
             }
@@ -3461,7 +3645,7 @@ impl App {
                 self.draw_instance(ds);
                 return;
             }
-            if matches!(id, PORT | ADD_TASK) {
+            if matches!(id, PORT | ADD_TASK | APPLICATION | ROLE | DONE_LABEL) {
                 self.draw_combo_option(ds);
                 return;
             }
@@ -3499,23 +3683,38 @@ impl App {
             self.draw_button_item(ds, id);
         }
         // Keep keyboard focus distinct from both the viewed row and its check mark.
-        if ds.hwndItem == GetFocus() && (id != DEVICES || ds.itemState & 0x0010 != 0) {
+        // Focus uses a soft accent ring instead of the old system-blue box.
+        let focusable = !(id == DEVICES
+            || id == CHECK_LOGIN
+            || CHECK_TASKS.contains(&id)
+            || (REMOVE_TASK..CONTROL_LIMIT).contains(&id));
+        if focusable && ds.hwndItem == GetFocus() {
             let gp = gfx(ds.hDC);
             if !gp.is_null() {
                 let r = ds.rcItem;
-                let color = if id == LOGIN { CARD } else { rgb(31, 69, 135) };
-                gp_round_rect(
-                    gp,
-                    RECT {
-                        left: r.left + 2,
-                        top: r.top + 2,
-                        right: r.right - 2,
-                        bottom: r.bottom - 2,
-                    },
-                    7.0,
-                    None,
-                    Some((color, 255, 2.0)),
-                );
+                let (inset, radius, color, width) = if TABS.contains(&id) {
+                    (6, 11.0, ACCENT, 1.5)
+                } else if id == LOGIN {
+                    (3, 10.0, CARD, 1.8)
+                } else if SETTINGS_NAV.contains(&id) {
+                    (0, 0.0, ACCENT, 0.0)
+                } else {
+                    (2, 9.0, ACCENT, 1.5)
+                };
+                if width > 0.0 {
+                    gp_round_rect(
+                        gp,
+                        RECT {
+                            left: r.left + inset,
+                            top: r.top + inset,
+                            right: r.right - inset,
+                            bottom: r.bottom - inset,
+                        },
+                        radius,
+                        None,
+                        Some((color, 200, width)),
+                    );
+                }
                 GdipDeleteGraphics(gp);
             }
         }
@@ -3524,42 +3723,75 @@ impl App {
     unsafe fn draw_tab_item(&self, ds: &DRAWITEMSTRUCT, id: usize) {
         let hdc = ds.hDC;
         let rect = ds.rcItem;
+        if ds.itemID == u32::MAX {
+            return;
+        }
         let selected = match id {
             TAB_DAILY => self.tab.get() == PAGE_DAILY,
             TAB_BATTLE => self.tab.get() == PAGE_BATTLE,
             TAB_TOOLS => self.tab.get() == PAGE_TOOLS,
             _ => self.tab.get() == PAGE_SETTINGS,
         };
+        let pressed = ds.itemState & ODS_SELECTED_RAW != 0;
+        let hovered = hover_id() == id;
         let label = self.text(id);
-        let color = if selected || ds.itemState & ODS_SELECTED_RAW != 0 {
-            ACCENT_DEEP
+        let kind = match id {
+            TAB_DAILY => 0,
+            TAB_BATTLE => 1,
+            TAB_TOOLS => 2,
+            _ => 3,
+        };
+        let face = self.fonts().semibold;
+        let tw = text_width(hdc, &label, face);
+        let icon_w = 16;
+        let gap = 8;
+        let total = icon_w + gap + tw;
+        let pill = RECT {
+            left: rect.left + 5,
+            top: rect.top + 3,
+            right: rect.right - 5,
+            bottom: rect.bottom - 5,
+        };
+        let color = if selected {
+            ACCENT
+        } else if hovered {
+            INK
         } else {
             INK_2
         };
-        if selected {
-            let gp = gfx(hdc);
-            if !gp.is_null() {
-                let mid = (rect.left + rect.right) / 2;
-                let bar = RECT {
-                    left: mid - 36,
-                    top: rect.bottom - 3,
-                    right: mid + 36,
-                    bottom: rect.bottom,
-                };
-                gp_round_rect(gp, bar, 1.5, Some((ACCENT, 255)), None);
-                GdipDeleteGraphics(gp);
+        let gp = gfx(hdc);
+        if !gp.is_null() {
+            if selected {
+                gp_shadow(gp, pill, 11.0, 14);
+                gp_round_rect(
+                    gp,
+                    pill,
+                    11.0,
+                    Some((ACCENT_SOFT, 255)),
+                    Some((ACCENT_LINE, 255, 1.0)),
+                );
+            } else if pressed {
+                gp_round_rect(gp, pill, 11.0, Some((ACCENT_SOFT, 255)), None);
+            } else if hovered {
+                gp_round_rect(gp, pill, 11.0, Some((INNER_BG, 255)), None);
             }
+            let sx = (rect.left + rect.right - total) / 2;
+            let iy = (rect.top + rect.bottom) / 2 - 1 - icon_w / 2;
+            gp_icon(gp, kind, sx, iy, icon_w, color, 1.7);
+            GdipDeleteGraphics(gp);
         }
         draw_text(
             hdc,
             &label,
             RECT {
-                bottom: rect.bottom - 3,
-                ..rect
+                left: (rect.left + rect.right - total) / 2 + icon_w + gap,
+                top: rect.top + 2,
+                right: rect.right,
+                bottom: rect.bottom - 4,
             },
-            color,
-            self.fonts().section,
-            DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+            if selected { ACCENT_DEEP } else { color },
+            face,
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE,
         );
     }
 
@@ -3588,37 +3820,67 @@ impl App {
             || pet_selected
             || opacity_selected;
         let ghost = matches!(id, CLEAR);
-        let glass = self.glass();
-        let (bg, fill, border, fg) = if primary && self.shutdown.active() {
-            (if pressed { INK } else { WARN }, 255, None, CARD)
-        } else if primary && !enabled {
-            (PILL_BG, 255, Some(BORDER), MUTED)
-        } else if !enabled {
-            (PILL_BG, glass.option, None, DISABLED_TEXT)
-        } else if matches!(id, ALL | NONE) {
-            (
-                if pressed { ACCENT_SOFT } else { CARD },
-                if pressed { glass.soft } else { glass.option },
-                Some(BORDER),
-                INK,
-            )
-        } else if primary {
-            (if pressed { ACCENT_DARK } else { ACCENT }, 255, None, CARD)
-        } else if soft {
-            (
-                if pressed { ACCENT_LINE } else { ACCENT_SOFT },
-                glass.soft,
-                None,
-                ACCENT_DEEP,
-            )
-        } else {
-            (
-                if pressed { LOG_BG } else { CARD },
-                glass.option,
-                Some(BORDER),
-                INK_2,
-            )
-        };
+        let hovered = hover_id() == id;
+        let (bg, border, fg): (u32, Option<(u32, u8, f32)>, u32) =
+            if primary && self.shutdown.active() {
+                (if pressed { INK } else { WARN }, None, CARD)
+            } else if primary && !enabled {
+                (rgb(226, 231, 244), None, rgb(140, 152, 176))
+            } else if !enabled {
+                (
+                    rgb(241, 244, 249),
+                    Some((HAIRLINE, 255, 1.0)),
+                    DISABLED_TEXT,
+                )
+            } else if primary {
+                (
+                    if pressed {
+                        ACCENT_PRESSED
+                    } else if hovered {
+                        ACCENT_HOVER
+                    } else {
+                        ACCENT
+                    },
+                    None,
+                    CARD,
+                )
+            } else if ghost {
+                (
+                    if pressed {
+                        ACCENT_SOFT
+                    } else if hovered {
+                        INNER_BG
+                    } else {
+                        CARD
+                    },
+                    None,
+                    if hovered || pressed { INK } else { INK_2 },
+                )
+            } else if soft {
+                (
+                    if pressed {
+                        ACCENT_LINE
+                    } else if hovered {
+                        rgb(221, 226, 250)
+                    } else {
+                        ACCENT_SOFT
+                    },
+                    Some((ACCENT_LINE, 255, 1.0)),
+                    ACCENT_DEEP,
+                )
+            } else {
+                (
+                    if pressed {
+                        ACCENT_SOFT
+                    } else if hovered {
+                        INNER_BG
+                    } else {
+                        CARD
+                    },
+                    Some((if hovered { PORT_BORDER } else { HAIRLINE }, 255, 1.0)),
+                    INK_2,
+                )
+            };
         let cy = (rect.top + rect.bottom) / 2;
         let face = if primary {
             self.fonts().semibold
@@ -3632,32 +3894,16 @@ impl App {
             bottom: rect.bottom,
         };
         let mut flags = DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS;
-        if (primary && !self.shutdown.active()) || ghost {
+        let mut icon_x = 0;
+        let with_icon = (primary && !self.shutdown.active()) || ghost;
+        if with_icon {
             let tw = text_width(hdc, &label, face);
             let icon_w = if primary { 8 } else { 12 };
             let gap = if primary { 8 } else { 6 };
             let total = icon_w + gap + tw;
-            let sx = rect.left + (((rect.right - rect.left) - total) / 2).max(6);
-            let gp = gfx(hdc);
-            if !gp.is_null() {
-                if primary {
-                    gp_polygon(
-                        gp,
-                        &[
-                            (sx as f32, (cy - 5) as f32),
-                            (sx as f32, (cy + 5) as f32),
-                            ((sx + 8) as f32, cy as f32),
-                        ],
-                        fg,
-                        255,
-                    );
-                } else {
-                    gp_trash(gp, sx, cy - 7, fg);
-                }
-                GdipDeleteGraphics(gp);
-            }
+            icon_x = rect.left + (((rect.right - rect.left) - total) / 2).max(6);
             text_rect = RECT {
-                left: sx + icon_w + gap,
+                left: icon_x + icon_w + gap,
                 top: rect.top,
                 right: rect.right - 2,
                 bottom: rect.bottom,
@@ -3666,13 +3912,28 @@ impl App {
         }
         let gp = gfx(hdc);
         if !gp.is_null() {
-            gp_round_rect(
-                gp,
-                rect,
-                7.0,
-                Some((bg, fill)),
-                border.map(|c| (c, glass.border, 1.0)),
-            );
+            let radius = if primary { 12.0 } else { 10.0 };
+            if primary {
+                gp_shadow(gp, rect, radius, if pressed { 10 } else { 30 });
+            }
+            gp_round_rect(gp, rect, radius, Some((bg, 255)), border);
+            // Icons sit above the surface fill so they are never occluded.
+            if with_icon {
+                if primary {
+                    gp_polygon(
+                        gp,
+                        &[
+                            (icon_x as f32, (cy - 5) as f32),
+                            (icon_x as f32, (cy + 5) as f32),
+                            ((icon_x + 8) as f32, cy as f32),
+                        ],
+                        fg,
+                        255,
+                    );
+                } else {
+                    gp_trash(gp, icon_x, cy - 7, fg);
+                }
+            }
             GdipDeleteGraphics(gp);
         }
         draw_text(hdc, &label, text_rect, fg, face, flags);
@@ -3703,16 +3964,41 @@ impl App {
             INK_2
         };
         let cy = (rect.top + rect.bottom) / 2;
-        let glass = self.glass();
+        let hovered = hover_id() == id;
+        let keyboard = ds.hwndItem == GetFocus();
         let gp = gfx(hdc);
         if !gp.is_null() {
-            let (row_bg, row_alpha) = if focused {
-                (ACCENT_SOFT, glass.soft)
-            } else {
-                (CARD, glass.option)
+            let row = RECT {
+                left: rect.left + 2,
+                top: rect.top + 2,
+                right: rect.right - 2,
+                bottom: rect.bottom - 2,
             };
-            gp_round_rect(gp, rect, 6.0, Some((row_bg, row_alpha)), None);
-            let sx = rect.left + 12;
+            if focused {
+                gp_shadow(gp, row, 10.0, 12);
+                gp_round_rect(
+                    gp,
+                    row,
+                    10.0,
+                    Some((ACCENT_SOFT, 255)),
+                    Some((ACCENT_LINE, 255, 1.0)),
+                );
+                gp_round_rect(
+                    gp,
+                    RECT {
+                        left: row.left + 1,
+                        right: row.left + 4,
+                        top: row.top + 9,
+                        bottom: row.bottom - 9,
+                    },
+                    1.5,
+                    Some((ACCENT, 255)),
+                    None,
+                );
+            } else if hovered && enabled {
+                gp_round_rect(gp, row, 10.0, Some((INNER_BG, 255)), None);
+            }
+            let sx = rect.left + 14;
             let sy = cy - 9;
             let cb = RECT {
                 left: sx,
@@ -3721,24 +4007,27 @@ impl App {
                 bottom: sy + 18,
             };
             if checked {
-                gp_round_rect(gp, cb, 4.0, Some((ACCENT, 255)), None);
+                gp_round_rect(gp, cb, 5.0, Some((ACCENT, 255)), None);
                 gp_check(gp, (sx + 4) as f32, (sy + 4) as f32, 9.5, CARD, 1.9);
             } else {
-                let edge = if focused { ACCENT } else { FAINT };
-                gp_round_rect(
-                    gp,
-                    cb,
-                    4.0,
-                    Some((CARD, glass.option.saturating_add(70))),
-                    Some((edge, 255, 1.3)),
-                );
+                let edge = if focused {
+                    ACCENT
+                } else if hovered && enabled {
+                    INK_2
+                } else {
+                    rgb(176, 187, 203)
+                };
+                gp_round_rect(gp, cb, 5.0, Some((CARD, 255)), Some((edge, 255, 1.4)));
+            }
+            if keyboard {
+                gp_round_rect(gp, row, 10.0, None, Some((ACCENT, 190, 1.5)));
             }
             GdipDeleteGraphics(gp);
         }
-        let face = if focused || checked {
+        let face = if focused {
             self.fonts().semibold
         } else {
-            self.fonts().medium
+            self.fonts().regular
         };
         draw_text(
             hdc,
@@ -3754,17 +4043,27 @@ impl App {
             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
         );
         if !supported {
+            let tw = text_width(hdc, badge, self.fonts().small);
+            let sw = (tw + 16).clamp(40, 56);
+            let bx = rect.right - 10 - sw;
+            let pill = RECT {
+                left: bx,
+                top: cy - 10,
+                right: bx + sw,
+                bottom: cy + 10,
+            };
+            let gp = gfx(hdc);
+            if !gp.is_null() {
+                gp_round_rect(gp, pill, 10.0, Some((PILL_BG, 255)), None);
+                GdipDeleteGraphics(gp);
+            }
             draw_text(
                 hdc,
                 badge,
-                RECT {
-                    left: text_right,
-                    right: rect.right - 4,
-                    ..rect
-                },
+                pill,
                 MUTED,
                 self.fonts().small,
-                DT_RIGHT | DT_VCENTER | DT_SINGLELINE,
+                DT_CENTER | DT_VCENTER | DT_SINGLELINE,
             );
         }
     }
@@ -3783,7 +4082,7 @@ impl App {
             INK_2
         };
         let cy = (rect.top + rect.bottom) / 2;
-        let glass = self.glass();
+        let hovered = hover_id() == id;
         let gp = gfx(hdc);
         if !gp.is_null() {
             let sx = rect.left + 4;
@@ -3795,15 +4094,23 @@ impl App {
                 bottom: sy + 18,
             };
             if checked {
-                gp_round_rect(gp, cb, 4.0, Some((ACCENT, 255)), None);
+                gp_round_rect(gp, cb, 5.0, Some((ACCENT, 255)), None);
                 gp_check(gp, (sx + 4) as f32, (sy + 4) as f32, 9.5, CARD, 1.9);
             } else {
                 gp_round_rect(
                     gp,
                     cb,
-                    4.0,
-                    Some((CARD, glass.option.saturating_add(70))),
-                    Some((FAINT, 255, 1.3)),
+                    5.0,
+                    Some((CARD, 255)),
+                    Some((
+                        if hovered && enabled {
+                            INK_2
+                        } else {
+                            rgb(176, 187, 203)
+                        },
+                        255,
+                        1.4,
+                    )),
                 );
             }
             GdipDeleteGraphics(gp);
@@ -3835,8 +4142,14 @@ impl App {
             let gp = gfx(ds.hDC);
             if !gp.is_null() {
                 let mut mark = r;
-                InflateRect(&mut mark, -3, -2);
-                gp_round_rect(gp, mark, 5.0, Some((ACCENT_SOFT, 255)), None);
+                InflateRect(&mut mark, -5, -2);
+                gp_round_rect(
+                    gp,
+                    mark,
+                    7.0,
+                    Some((ACCENT_SOFT, 255)),
+                    Some((ACCENT_LINE, 255, 1.0)),
+                );
                 gp_check(
                     gp,
                     (r.right - 23) as f32,
@@ -3848,14 +4161,19 @@ impl App {
                 GdipDeleteGraphics(gp);
             }
         }
-        r.left += 11;
+        r.left += 12;
+        r.right -= if selected { 30 } else { 4 };
         draw_text(
             ds.hDC,
             &list_item_text(ds),
             r,
             if selected { ACCENT_DEEP } else { INK },
-            self.fonts().regular,
-            DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+            if selected {
+                self.fonts().medium
+            } else {
+                self.fonts().regular
+            },
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
         );
     }
 
@@ -3875,26 +4193,53 @@ impl App {
         let gp = gfx(hdc);
         if !gp.is_null() {
             if selected {
+                let card = RECT {
+                    left: rect.left + 4,
+                    top: rect.top + 3,
+                    right: rect.right - 6,
+                    bottom: rect.bottom - 3,
+                };
+                gp_shadow(gp, card, 10.0, 16);
+                gp_round_rect(
+                    gp,
+                    card,
+                    10.0,
+                    Some((CARD, 255)),
+                    Some((ACCENT_LINE, 255, 1.0)),
+                );
                 gp_round_rect(
                     gp,
                     RECT {
-                        left: rect.left + 4,
-                        top: rect.top + 3,
-                        right: rect.right - 4,
-                        bottom: rect.bottom - 3,
+                        left: card.left + 1,
+                        right: card.left + 4,
+                        top: card.top + 10,
+                        bottom: card.bottom - 10,
                     },
-                    8.0,
-                    Some((ACCENT_SOFT2, 235)),
-                    Some((ACCENT_LINE, 235, 1.0)),
+                    1.5,
+                    Some((ACCENT, 255)),
+                    None,
                 );
             }
             let dot = if state == "device" { ACCENT } else { WARN_DOT };
+            if state == "device" {
+                gp_ellipse(
+                    gp,
+                    RECT {
+                        left: rect.left + 14,
+                        top: cy - 7,
+                        right: rect.left + 28,
+                        bottom: cy + 7,
+                    },
+                    Some((ACCENT_SOFT, 255)),
+                    None,
+                );
+            }
             gp_ellipse(
                 gp,
                 RECT {
-                    left: rect.left + 16,
+                    left: rect.left + 17,
                     top: cy - 4,
-                    right: rect.left + 24,
+                    right: rect.left + 25,
                     bottom: cy + 4,
                 },
                 Some((dot, 255)),
@@ -3912,7 +4257,9 @@ impl App {
                 right: bx + sw,
                 bottom: rect.top + 30,
             };
-            let (sb, sf) = if state == "device" {
+            let (sb, sf) = if state == "device" && selected {
+                (ACCENT, CARD)
+            } else if state == "device" {
                 (ACCENT_SOFT, ACCENT_DARK)
             } else {
                 (WARN_SOFT, WARN)
@@ -3936,9 +4283,9 @@ impl App {
             hdc,
             serial,
             RECT {
-                left: rect.left + 30,
+                left: rect.left + 36,
                 top: rect.top + 5,
-                right: serial_right.max(rect.left + 40),
+                right: serial_right.max(rect.left + 46),
                 bottom: rect.top + 23,
             },
             INK,
@@ -3949,9 +4296,9 @@ impl App {
             hdc,
             model,
             RECT {
-                left: rect.left + 30,
+                left: rect.left + 36,
                 top: rect.top + 21,
-                right: rect.right - 10,
+                right: rect.right - 12,
                 bottom: rect.bottom - 3,
             },
             MUTED,
@@ -4127,6 +4474,8 @@ impl App {
         if let Some(sc) = self.scene.borrow_mut().take() {
             DeleteDC(sc.dc);
             DeleteObject(sc.bmp);
+            DeleteDC(sc.base_dc);
+            DeleteObject(sc.base_bmp);
         }
     }
 
@@ -5676,6 +6025,346 @@ unsafe fn gp_trash(
     gp_line(g, xf + 7.0, yf + 5.8, xf + 7.0, yf + 10.4, color, 255, 1.2);
 }
 
+unsafe fn gp_arc(
+    g: *mut windows_sys::Win32::Graphics::GdiPlus::GpGraphics,
+    bounds: (f32, f32, f32, f32),
+    start: f32,
+    sweep: f32,
+    color: u32,
+    alpha: u8,
+    width: f32,
+) {
+    let (x, y, w, h) = bounds;
+    if g.is_null() || w <= 0.0 || h <= 0.0 {
+        return;
+    }
+    let mut pen: *mut windows_sys::Win32::Graphics::GdiPlus::GpPen = ptr::null_mut();
+    if GdipCreatePen1(gp_argb(color, alpha), width.max(1.0), UnitPixel, &mut pen) != 0 {
+        return;
+    }
+    let _ = GdipSetPenStartCap(pen, LineCapRound);
+    let _ = GdipSetPenEndCap(pen, LineCapRound);
+    let _ = GdipDrawArc(g, pen, x, y, w, h, start, sweep);
+    GdipDeletePen(pen);
+}
+
+/// Small downward/upward chevron used by every drop-down face.
+unsafe fn gp_chevron(
+    g: *mut windows_sys::Win32::Graphics::GdiPlus::GpGraphics,
+    x: f32,
+    y: f32,
+    color: u32,
+    alpha: u8,
+    open: bool,
+    width: f32,
+) {
+    let dy = if open { -2.2 } else { 2.6 };
+    gp_polyline(
+        g,
+        &[(x - 4.5, y - dy), (x, y + dy), (x + 4.5, y - dy)],
+        color,
+        alpha,
+        width,
+    );
+}
+
+/// Line icons drawn from primitives: no bitmap assets or external icon fonts
+/// are required, and every glyph stays crisp at any DPI.
+/// Kinds: 0 checklist, 1 bolt, 2 sliders, 3 gear, 4 plug, 5 image, 6 refresh, 7 info.
+unsafe fn gp_icon(
+    g: *mut windows_sys::Win32::Graphics::GdiPlus::GpGraphics,
+    kind: usize,
+    x: i32,
+    y: i32,
+    size: i32,
+    color: u32,
+    width: f32,
+) {
+    if g.is_null() {
+        return;
+    }
+    let alpha = 255u8;
+    let s = size as f32;
+    let xf = x as f32;
+    let yf = y as f32;
+    let cx = xf + s / 2.0;
+    let cy = yf + s / 2.0;
+    match kind {
+        0 => {
+            gp_round_rect(
+                g,
+                RECT {
+                    left: x + 1,
+                    top: y + 1,
+                    right: x + size - 1,
+                    bottom: y + size - 1,
+                },
+                3.5,
+                None,
+                Some((color, alpha, width)),
+            );
+            gp_check(g, xf + s * 0.27, yf + s * 0.32, s * 0.46, color, width);
+        }
+        1 => {
+            gp_polygon(
+                g,
+                &[
+                    (xf + s * 0.60, yf + 0.5),
+                    (xf + s * 0.22, yf + s * 0.56),
+                    (xf + s * 0.48, yf + s * 0.56),
+                    (xf + s * 0.38, yf + s - 0.5),
+                    (xf + s * 0.80, yf + s * 0.42),
+                    (xf + s * 0.53, yf + s * 0.42),
+                ],
+                color,
+                alpha,
+            );
+        }
+        2 => {
+            for (i, t) in [0.22f32, 0.5, 0.78].into_iter().enumerate() {
+                let ly = yf + s * t;
+                gp_line(g, xf + 1.5, ly, xf + s - 1.5, ly, color, alpha, width);
+                let kx = xf + s * [0.38f32, 0.64, 0.42][i];
+                let mut brush: *mut windows_sys::Win32::Graphics::GdiPlus::GpSolidFill =
+                    ptr::null_mut();
+                if GdipCreateSolidFill(gp_argb(color, alpha), &mut brush) == 0 {
+                    let r = s * 0.115;
+                    let _ = GdipFillEllipse(g, brush.cast(), kx - r, ly - r, r * 2.0, r * 2.0);
+                    GdipDeleteBrush(brush.cast());
+                }
+            }
+        }
+        3 => {
+            let r = s * 0.30;
+            gp_ellipse(
+                g,
+                RECT {
+                    left: (cx - r) as i32,
+                    top: (cy - r) as i32,
+                    right: (cx + r) as i32,
+                    bottom: (cy + r) as i32,
+                },
+                None,
+                Some((color, alpha, width)),
+            );
+            let mut brush: *mut windows_sys::Win32::Graphics::GdiPlus::GpSolidFill =
+                ptr::null_mut();
+            if GdipCreateSolidFill(gp_argb(color, alpha), &mut brush) == 0 {
+                let r2 = s * 0.085;
+                let _ = GdipFillEllipse(g, brush.cast(), cx - r2, cy - r2, r2 * 2.0, r2 * 2.0);
+                GdipDeleteBrush(brush.cast());
+            }
+            for i in 0..8 {
+                let ang = i as f32 * std::f32::consts::FRAC_PI_4;
+                let (sin, cos) = ang.sin_cos();
+                gp_line(
+                    g,
+                    cx + cos * s * 0.36,
+                    cy + sin * s * 0.36,
+                    cx + cos * s * 0.47,
+                    cy + sin * s * 0.47,
+                    color,
+                    alpha,
+                    width,
+                );
+            }
+        }
+        4 => {
+            gp_round_rect(
+                g,
+                RECT {
+                    left: x + (s * 0.26) as i32,
+                    top: y + (s * 0.40) as i32,
+                    right: x + (s * 0.74) as i32,
+                    bottom: y + (s * 0.76) as i32,
+                },
+                2.5,
+                None,
+                Some((color, alpha, width)),
+            );
+            gp_line(
+                g,
+                xf + s * 0.38,
+                yf + s * 0.12,
+                xf + s * 0.38,
+                yf + s * 0.40,
+                color,
+                alpha,
+                width,
+            );
+            gp_line(
+                g,
+                xf + s * 0.62,
+                yf + s * 0.12,
+                xf + s * 0.62,
+                yf + s * 0.40,
+                color,
+                alpha,
+                width,
+            );
+            gp_line(g, cx, yf + s * 0.76, cx, yf + s * 0.92, color, alpha, width);
+        }
+        5 => {
+            gp_round_rect(
+                g,
+                RECT {
+                    left: x + 1,
+                    top: y + 2,
+                    right: x + size - 1,
+                    bottom: y + size - 2,
+                },
+                3.0,
+                None,
+                Some((color, alpha, width)),
+            );
+            let mut brush: *mut windows_sys::Win32::Graphics::GdiPlus::GpSolidFill =
+                ptr::null_mut();
+            if GdipCreateSolidFill(gp_argb(color, alpha), &mut brush) == 0 {
+                let r = s * 0.085;
+                let _ = GdipFillEllipse(
+                    g,
+                    brush.cast(),
+                    xf + s * 0.28 - r,
+                    yf + s * 0.28 - r,
+                    r * 2.0,
+                    r * 2.0,
+                );
+                GdipDeleteBrush(brush.cast());
+            }
+            gp_polyline(
+                g,
+                &[
+                    (xf + s * 0.10, yf + s * 0.78),
+                    (xf + s * 0.42, yf + s * 0.46),
+                    (xf + s * 0.60, yf + s * 0.64),
+                    (xf + s * 0.78, yf + s * 0.44),
+                    (xf + s * 0.92, yf + s * 0.62),
+                ],
+                color,
+                alpha,
+                width,
+            );
+        }
+        6 => {
+            let r = s * 0.36;
+            gp_arc(
+                g,
+                (cx - r, cy - r, r * 2.0, r * 2.0),
+                35.0,
+                290.0,
+                color,
+                alpha,
+                width,
+            );
+            // Arrow head at the open end of the arc (lower right when sweeping clockwise).
+            let ang = 35.0f32.to_radians();
+            let (sin, cos) = ang.sin_cos();
+            let ax = cx + cos * r;
+            let ay = cy + sin * r;
+            gp_polyline(
+                g,
+                &[
+                    (ax - s * 0.26, ay - s * 0.08),
+                    (ax, ay),
+                    (ax - s * 0.10, ay - s * 0.26),
+                ],
+                color,
+                alpha,
+                width,
+            );
+        }
+        _ => {
+            gp_ellipse(
+                g,
+                RECT {
+                    left: x + 1,
+                    top: y + 1,
+                    right: x + size - 1,
+                    bottom: y + size - 1,
+                },
+                None,
+                Some((color, alpha, width)),
+            );
+            let mut brush: *mut windows_sys::Win32::Graphics::GdiPlus::GpSolidFill =
+                ptr::null_mut();
+            if GdipCreateSolidFill(gp_argb(color, alpha), &mut brush) == 0 {
+                let r = s * 0.075;
+                let _ =
+                    GdipFillEllipse(g, brush.cast(), cx - r, yf + s * 0.24 - r, r * 2.0, r * 2.0);
+                GdipDeleteBrush(brush.cast());
+            }
+            gp_line(g, cx, yf + s * 0.44, cx, yf + s * 0.74, color, alpha, width);
+        }
+    }
+}
+
+/// Layered drop shadow beneath rounded surfaces. Large, faint layers first so
+/// the falloff reads as a soft penumbra rather than a hard outline.
+unsafe fn gp_shadow(
+    g: *mut windows_sys::Win32::Graphics::GdiPlus::GpGraphics,
+    rect: RECT,
+    radius: f32,
+    strength: u8,
+) {
+    if g.is_null() {
+        return;
+    }
+    for (expand, dy, a) in [(5, 5, 4u8), (4, 4, 6), (3, 3, 8), (2, 2, 10), (1, 1, 12)] {
+        let alpha = ((a as u32 * strength as u32) / 24).min(255) as u8;
+        let layer = RECT {
+            left: rect.left - expand,
+            top: rect.top - expand + dy,
+            right: rect.right + expand,
+            bottom: rect.bottom + expand + dy,
+        };
+        // Stroke only the penumbra fringe; filling whole card-sized layers is
+        // hidden by the opaque card anyway and costs a large alpha blend.
+        gp_round_rect(
+            g,
+            layer,
+            radius + expand as f32,
+            None,
+            Some((SHADOW, alpha, 2.4)),
+        );
+    }
+}
+
+/// Soft atmospheric glow: stacked, very low alpha ellipses approximate a
+/// radial gradient without an extra bitmap.
+unsafe fn gp_glow(
+    g: *mut windows_sys::Win32::Graphics::GdiPlus::GpGraphics,
+    cx: f32,
+    cy: f32,
+    rx: f32,
+    ry: f32,
+    color: u32,
+    strength: u8,
+) {
+    if g.is_null() {
+        return;
+    }
+    let steps = 12;
+    for i in (0..steps).rev() {
+        let t = (i as f32 + 1.0) / steps as f32;
+        let w = rx * (0.25 + 0.75 * t);
+        let h = ry * (0.25 + 0.75 * t);
+        let falloff = 1.0 - t * 0.72;
+        let alpha = ((strength as f32 * falloff) / steps as f32 * 3.4).clamp(1.0, 255.0) as u8;
+        gp_round_rect(
+            g,
+            RECT {
+                left: (cx - w) as i32,
+                top: (cy - h) as i32,
+                right: (cx + w) as i32,
+                bottom: (cy + h) as i32,
+            },
+            h.min(w),
+            Some((color, alpha.max(1))),
+            None,
+        );
+    }
+}
+
 unsafe fn gp_card(
     g: *mut windows_sys::Win32::Graphics::GdiPlus::GpGraphics,
     rect: RECT,
@@ -5684,12 +6373,13 @@ unsafe fn gp_card(
     if g.is_null() {
         return;
     }
+    gp_shadow(g, rect, 16.0, 22);
     gp_round_rect(
         g,
         rect,
-        10.0,
+        16.0,
         Some((CARD, glass.card)),
-        Some((BORDER, glass.border, 1.0)),
+        Some((HAIRLINE, glass.border, 1.0)),
     );
 }
 
@@ -5750,7 +6440,10 @@ unsafe fn text_width(hdc: HDC, text: &str, font: HFONT) -> i32 {
 }
 
 unsafe fn list_item_text(ds: &DRAWITEMSTRUCT) -> String {
-    let (length, text) = if matches!(ds.CtlID as usize, PORT | INSTANCE | ADD_TASK) {
+    let (length, text) = if matches!(
+        ds.CtlID as usize,
+        PORT | INSTANCE | ADD_TASK | APPLICATION | ROLE | DONE_LABEL
+    ) {
         (CB_GETLBTEXTLEN, CB_GETLBTEXT)
     } else {
         (LB_GETTEXTLEN, LB_GETTEXT)
@@ -5778,7 +6471,7 @@ unsafe fn paint_port_button(hwnd: HWND, dc: HDC, info: &COMBOBOXINFO) {
     let saved = SaveDC(dc);
     let edit = info.rcItem;
     ExcludeClipRect(dc, edit.left, edit.top, edit.right, edit.bottom);
-    FillRect(dc, &rc, cached_brush(CARD) as HBRUSH);
+    FillRect(dc, &rc, cached_brush(INNER_BG) as HBRUSH);
     let gp = gfx(dc);
     if !gp.is_null() {
         let open = SendMessageW(hwnd, CB_GETDROPPEDSTATE, 0, 0) != 0;
@@ -5786,34 +6479,120 @@ unsafe fn paint_port_button(hwnd: HWND, dc: HDC, info: &COMBOBOXINFO) {
             DISABLED_TEXT
         } else if open || GetFocus() == info.hwndItem {
             ACCENT
+        } else if hover_id() == PORT {
+            ACCENT_DEEP
         } else {
             INK_2
         };
         let btn = info.rcButton;
         let x = (btn.left + btn.right) as f32 / (2.0 * ui_scale());
         let y = rc.bottom as f32 / (2.0 * ui_scale());
-        let dy = if open { -2.5 } else { 2.5 };
-        gp_polyline(
-            gp,
-            &[(x - 5.0, y - dy), (x, y + dy), (x + 5.0, y - dy)],
-            color,
-            255,
-            1.8,
-        );
+        gp_chevron(gp, x, y, color, 255, open, 1.9);
         GdipDeleteGraphics(gp);
     }
     RestoreDC(dc, saved);
 }
 
+// The closed face of a drop-down list is drawn as one rounded field with the
+// current selection and a chevron. The native popup list and its keyboard and
+// accessibility behaviour stay untouched.
+unsafe fn paint_combo_face(hwnd: HWND, dc: HDC, _: &COMBOBOXINFO) {
+    let Some(app) = (GetWindowLongPtrW(GetParent(hwnd), GWLP_USERDATA) as *const App).as_ref()
+    else {
+        return;
+    };
+    app.paint_child_scene(dc, hwnd);
+    let mut rc = mem::zeroed::<RECT>();
+    GetClientRect(hwnd, &mut rc);
+    let rect = rect_logical(rc);
+    let id = GetDlgCtrlID(hwnd) as usize;
+    let enabled = IsWindowEnabled(hwnd) != 0;
+    let open = SendMessageW(hwnd, CB_GETDROPPEDSTATE, 0, 0) != 0;
+    let focused = GetFocus() == hwnd;
+    let hovered = hover_id() == id;
+    let border = if !enabled {
+        (HAIRLINE, 255, 1.0)
+    } else if open || focused {
+        (ACCENT, 255, 1.5)
+    } else if hovered {
+        (PORT_BORDER, 255, 1.2)
+    } else {
+        (HAIRLINE, 255, 1.0)
+    };
+    let fill = INNER_BG;
+    let gp = gfx(dc);
+    if !gp.is_null() {
+        gp_round_rect(gp, rect, 10.0, Some((fill, 255)), Some(border));
+        let chevron = if !enabled {
+            DISABLED_TEXT
+        } else if open || focused {
+            ACCENT
+        } else if hovered {
+            ACCENT_DEEP
+        } else {
+            INK_2
+        };
+        gp_chevron(
+            gp,
+            (rect.right - 16) as f32,
+            (rect.top + rect.bottom) as f32 / 2.0,
+            chevron,
+            255,
+            open,
+            1.9,
+        );
+        GdipDeleteGraphics(gp);
+    }
+    let mut buf = [0u16; 256];
+    let len = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+    let text = String::from_utf16_lossy(&buf[..len.max(0) as usize]);
+    let selected = SendMessageW(hwnd, CB_GETCURSEL, 0, 0);
+    let placeholder = matches!(id, INSTANCE | APPLICATION) && selected <= 0;
+    let color = if !enabled {
+        DISABLED_TEXT
+    } else if placeholder {
+        MUTED
+    } else if matches!(id, ROLE | DONE_LABEL) {
+        INK_2
+    } else {
+        INK
+    };
+    draw_text(
+        dc,
+        &text,
+        RECT {
+            left: rect.left + 12,
+            top: rect.top,
+            right: rect.right - 28,
+            bottom: rect.bottom,
+        },
+        color,
+        app.fonts().regular,
+        DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+    );
+}
+
 unsafe extern "system" fn combo_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if matches!(msg, WM_MOUSEMOVE | WM_MOUSELEAVE) && track_hover(hwnd, msg) {
+        let _ = InvalidateRect(hwnd, ptr::null(), 0);
+    }
+    if msg == WM_ERASEBKGND {
+        return 1;
+    }
+    if matches!(msg, WM_SETFOCUS | WM_KILLFOCUS) {
+        let _ = InvalidateRect(hwnd, ptr::null(), 0);
+    }
     if matches!(msg, WM_PAINT | WM_PRINTCLIENT) {
         let mut info = mem::zeroed::<COMBOBOXINFO>();
         info.cbSize = mem::size_of::<COMBOBOXINFO>() as u32;
         if GetComboBoxInfo(hwnd, &mut info) != 0 {
-            let paint = if GetDlgCtrlID(hwnd) as usize == ADD_TASK {
+            let id = GetDlgCtrlID(hwnd) as usize;
+            let paint: unsafe fn(HWND, HDC, &COMBOBOXINFO) = if id == ADD_TASK {
                 daily_list::paint_add_task
-            } else {
+            } else if id == PORT {
                 paint_port_button
+            } else {
+                paint_combo_face
             };
             if msg == WM_PAINT && wp == 0 {
                 let mut ps = mem::zeroed::<PAINTSTRUCT>();
@@ -5830,6 +6609,9 @@ unsafe extern "system" fn combo_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
 }
 
 unsafe extern "system" fn button_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if matches!(msg, WM_MOUSEMOVE | WM_MOUSELEAVE) && track_hover(hwnd, msg) {
+        InvalidateRect(hwnd, ptr::null(), 0);
+    }
     if matches!(msg, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_KEYDOWN) {
         let id = GetDlgCtrlID(hwnd) as usize;
         let view = if msg == WM_KEYDOWN {
