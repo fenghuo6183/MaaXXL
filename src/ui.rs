@@ -9,6 +9,7 @@ use maa_xxl::login::{self, LoginOutcome};
 use maa_xxl::market::{self, MarketOptions, MarketOutcome};
 use maa_xxl::pet::{PetOptions, TargetRoom};
 use maa_xxl::ports::{self, Discovery};
+use maa_xxl::profiles::{self, AppTransport, GameApp};
 use maa_xxl::quest::{self, QuestOutcome};
 use maa_xxl::sausage::{self, SausageOutcome};
 use maa_xxl::sortie::{
@@ -173,7 +174,13 @@ const CONNECTION_STATUS: usize = 318;
 const WALLPAPER_TITLE: usize = 319;
 const SETTINGS_NAV: [usize; 3] = [NAV_CONNECTION, NAV_WALLPAPER, NAV_HELP];
 const AUTO_DETECT: usize = 320;
-const CONTROL_LIMIT: usize = 325;
+const INSTANCE: usize = 325;
+const APPLICATION: usize = 326;
+const ROLE: usize = 327;
+const APP_LABEL: usize = 328;
+const ROLE_LABEL: usize = 329;
+const CONTROL_LIMIT: usize = 330;
+mod targets;
 const TASK_CONTROLS: [usize; 9] = [
     CHECK_LOGIN,
     CHECK_GUILD,
@@ -657,7 +664,6 @@ struct Geometry {
     panel_title_y: i32,
     panel_desc_y: i32,
     detail_box: B4,
-    dev_label_y: i32,
     dev_box: B4,
     path_label_y: i32,
     path_box: B4,
@@ -791,12 +797,10 @@ impl Geometry {
             w: 84,
             h: 36,
         };
-        let dev_box_y = (top + 120).min(path_label_y - 10 - 46);
-        let dev_label_y = dev_box_y - 22;
-        // The device chooser only needs a couple of rows. Letting it consume
-        // all remaining space made the connection fields look detached from
-        // the rest of the card, especially on the default 1200×800 window.
-        let dev_box_h = (path_label_y - 10 - dev_box_y).clamp(72, 2 * DEVICE_ROW + 2 * DEVICE_PAD);
+        // Leave two compact rows for the instance, app and role selectors.
+        let dev_box_y = top + 158;
+        let dev_box_h = (path_label_y - 8 - dev_box_y)
+            .clamp(DEVICE_ROW + 2 * DEVICE_PAD, 2 * DEVICE_ROW + 2 * DEVICE_PAD);
         let dev_box = B4 {
             x: middle.x + 22,
             y: dev_box_y,
@@ -908,7 +912,6 @@ impl Geometry {
             panel_title_y,
             panel_desc_y,
             detail_box,
-            dev_label_y,
             dev_box,
             path_label_y,
             path_box,
@@ -990,6 +993,7 @@ enum Request {
     Refresh,
     Connect(String),
     Diagnose(Device),
+    Apps(Device),
     Login(Device),
     Market(Device, MarketOptions),
     Sortie(Device, SortieSettings),
@@ -1000,6 +1004,7 @@ enum Request {
     Sausage(Device),
 }
 struct ActiveRun {
+    app: GameApp,
     device: Device,
     path: String,
     tasks: Vec<&'static str>,
@@ -1032,6 +1037,7 @@ enum Response {
     TargetLost(String),
     Devices(Discovery, bool),
     Version(Device, Version),
+    Apps(Device, Result<Vec<GameApp>, String>),
     Login(Device, LoginOutcome),
     Market(Device, MarketOutcome),
     Sortie(Device, Result<SortieOutcome, String>),
@@ -1072,9 +1078,9 @@ impl Request {
         }
     }
 
-    fn run(self, adb: Adb<Program>, auto_detect: bool) -> Outcome {
+    fn run(self, adb: Adb<Program>, auto_detect: bool, selected: Option<GameApp>) -> Outcome {
         let Some(device) = self.task_device().cloned() else {
-            return self.execute(&adb, auto_detect);
+            return self.connection(&adb, auto_detect);
         };
         // Check both boundaries on the worker. A stale success must never advance the queue.
         let verify = || -> Result<(), String> {
@@ -1088,14 +1094,24 @@ impl Request {
         if let Err(reason) = verify() {
             return Ok(Response::TargetLost(reason));
         }
-        let result = self.execute(&adb, auto_detect);
+        let app = selected.ok_or("请先选择目标应用。")?;
+        if !profiles::apps(&adb, &device)?.contains(&app) {
+            return Ok(Response::TargetLost(
+                "所选应用或 Android 用户已变化。".into(),
+            ));
+        }
+        let guarded = Adb(AppTransport { adb: &adb, app });
+        if !matches!(self, Self::Login(_)) {
+            guarded.0.check_foreground(&device.serial)?;
+        }
+        let result = self.execute(&guarded, app);
         match verify() {
             Ok(()) => result,
             Err(reason) => Ok(Response::TargetLost(reason)),
         }
     }
 
-    fn execute(self, adb: &Adb<Program>, auto_detect: bool) -> Outcome {
+    fn connection(self, adb: &Adb<Program>, auto_detect: bool) -> Outcome {
         match self {
             Self::Refresh => {
                 let result = if auto_detect {
@@ -1117,8 +1133,18 @@ impl Request {
                 let version = adb.diagnose(&device)?;
                 Ok(Response::Version(device, version))
             }
+            Self::Apps(device) => {
+                let apps = profiles::apps(adb, &device);
+                Ok(Response::Apps(device, apps))
+            }
+            _ => Err("无效的连接请求。".into()),
+        }
+    }
+
+    fn execute<T: maa_xxl::adb::Transport>(self, adb: &Adb<T>, app: GameApp) -> Outcome {
+        match self {
             Self::Login(device) => {
-                let outcome = login::login(adb, &device)?;
+                let outcome = login::login_package(adb, &device, app.package)?;
                 Ok(Response::Login(device, outcome))
             }
             Self::Market(device, options) => {
@@ -1153,6 +1179,7 @@ impl Request {
                 let outcome = sausage::run(adb, &device);
                 Ok(Response::Sausage(device, outcome))
             }
+            _ => Err("无效的任务请求。".into()),
         }
     }
 }
@@ -1182,6 +1209,7 @@ struct App {
     sortie_mode: Cell<SortieMode>,
     sortie_difficulty: Cell<StoryDifficulty>,
     devices: RefCell<Vec<Device>>,
+    picker: targets::Picker,
     manual_path: Cell<bool>,
     pending: RefCell<Option<Receiver<Outcome>>>,
     queue: RefCell<VecDeque<(Request, PathBuf)>>,
@@ -1266,6 +1294,7 @@ pub fn run() -> Result<(), String> {
             sortie_mode: Cell::new(SortieMode::Activity),
             sortie_difficulty: Cell::new(StoryDifficulty::Normal),
             devices: RefCell::default(),
+            picker: targets::Picker::default(),
             manual_path: Cell::new(false),
             pending: RefCell::default(),
             queue: RefCell::default(),
@@ -1477,7 +1506,9 @@ impl App {
                 LOG => f.log,
                 DEV_EMPTY | BATTLE_HINT | TOOLS_HINT => f.small,
                 DONE_LABEL => f.label_bold,
-                PATH_LABEL | PORT_LABEL | DEV_LABEL | WALLPAPER_LABEL => f.label_bold,
+                PATH_LABEL | PORT_LABEL | DEV_LABEL | APP_LABEL | ROLE_LABEL | WALLPAPER_LABEL => {
+                    f.label_bold
+                }
                 _ => f.regular,
             };
             SendMessageW(child, WM_SETFONT, handle as usize, 1);
@@ -1503,6 +1534,13 @@ impl App {
         SelectObject(dc, old);
         ReleaseDC(port, dc);
         SendMessageW(port, CB_SETITEMHEIGHT, 0, sp(PORT_ROW) as isize);
+        SendMessageW(self.control(INSTANCE), CB_SETITEMHEIGHT, 0, sp(30) as isize);
+        SendMessageW(
+            self.control(INSTANCE),
+            CB_SETITEMHEIGHT,
+            usize::MAX,
+            sp(20) as isize,
+        );
         let list = self.control(DEVICES);
         if !list.is_null() {
             SendMessageW(list, LB_SETITEMHEIGHT, 0, sp(DEVICE_ROW) as isize);
@@ -1569,6 +1607,7 @@ impl App {
             | WS_VSCROLL
             | WS_CLIPCHILDREN
             | (CBS_DROPDOWN | CBS_AUTOHSCROLL | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS) as u32;
+        let dropdown = WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST as u32;
         let button = WS_TABSTOP | BS_OWNERDRAW_RAW;
         let list = WS_TABSTOP
             | WS_VSCROLL
@@ -1588,6 +1627,11 @@ impl App {
             (REFRESH, w!("BUTTON"), "刷新", button),
             (DIAGNOSE, w!("BUTTON"), "诊断", button),
             (CLEAR, w!("BUTTON"), "清空日志", button),
+            (INSTANCE, w!("COMBOBOX"), "", dropdown | (CBS_OWNERDRAWFIXED | CBS_HASSTRINGS) as u32),
+            (APP_LABEL, w!("STATIC"), "应用", 0),
+            (APPLICATION, w!("COMBOBOX"), "", dropdown),
+            (ROLE_LABEL, w!("STATIC"), "账号", 0),
+            (ROLE, w!("COMBOBOX"), "", dropdown),
             (DEVICES, w!("LISTBOX"), "", list),
             (LOG, w!("EDIT"), "", memo),
             (BROWSE, w!("BUTTON"), "选择", button),
@@ -1643,7 +1687,7 @@ impl App {
             (
                 SETTINGS_HELP,
                 w!("EDIT"),
-                "1. 在 MuMu 中开启本机 ADB 调试。\r\n2. 在“连接设置”中开启自动检测，或手动选择 adb.exe。\r\n3. 自动检测只查找已启动的本机 MuMu。关闭后可手动刷新或填写端口连接，再从列表选择设备。\r\n4. 在“日常”页点“登录”核对设备。点任务名查看详情，点左侧方框勾选。键盘可用回车查看、空格勾选。确认后点击右下角“运行所选任务”，顺序为 登录 → 公会 → 任务 → 打工 → 香肠伯 → 召唤 → 市集 → 出击，任一失败即停；市集付费项按需勾选，召唤与香肠伯仅用每日免费次数；公会已加入时只确认每日免费签到收据并领取一次达标档位奖励，未加入或入口无响应时跳过公会并继续后续任务（不自动加入/申请/创建），不许愿、不捐献、不参与公会战。\r\n5. “仅运行出击”只执行当前出击。请先选择模式与关卡（主线普通刷升级材料、困难刷角色碎片，留空自动选已解锁关卡；支线刷果冻工坊 LV1；活动速通「出包-4」）。\r\n6. 登录遇平台会员登录表单、滑块验证或已登入提示会报错暂停，请先在模拟器中手动登录后重试。\r\n7. 运行时锁定设备和任务设置。清空日常页右侧的日志不影响执行，底栏仍显示本轮进度。",
+                "1. 在 MuMu 中开启本机 ADB 调试。\r\n2. 在“连接设置”中开启自动检测，或手动选择 adb.exe。\r\n3. 选择已启动的 MuMu 或列表中的设备。若装有多个 XXL 应用，请选定一个，再标记大号或小号。标记仅存本机，不会切换账号。关闭自动检测后可手动刷新或填写端口连接。\r\n4. 在“日常”页点“登录”核对设备。点任务名查看详情，点左侧方框勾选。键盘可用回车查看、空格勾选。确认后点击右下角“运行所选任务”，顺序为 登录 → 公会 → 任务 → 打工 → 香肠伯 → 召唤 → 市集 → 出击，任一失败即停；市集付费项按需勾选，召唤与香肠伯仅用每日免费次数；公会已加入时只确认每日免费签到收据并领取一次达标档位奖励，未加入或入口无响应时跳过公会并继续后续任务（不自动加入/申请/创建），不许愿、不捐献、不参与公会战。\r\n5. “仅运行出击”只执行当前出击。请先选择模式与关卡（主线普通刷升级材料、困难刷角色碎片，留空自动选已解锁关卡；支线刷果冻工坊 LV1；活动速通「出包-4」）。\r\n6. 登录遇平台会员登录表单、滑块验证或已登入提示会报错暂停，请先在模拟器中手动登录后重试。\r\n7. 运行时锁定设备和任务设置。清空日常页右侧的日志不影响执行，底栏仍显示本轮进度。",
                 memo,
             ),
             (DETAIL_BODY, w!("EDIT"), "", memo),
@@ -1696,6 +1740,7 @@ impl App {
         }
         self.apply_fonts();
         self.apply_metrics();
+        self.init_picker();
         SendMessageW(self.control(CHECK_LOGIN), BM_SETCHECK, BST_CHECKED, 0);
         let auto = load_auto_detect();
         set_check_state(AUTO_DETECT, auto);
@@ -1845,6 +1890,9 @@ impl App {
                 visible[id] = true;
             }
             visible[DEV_EMPTY] = visible[DEVICES] && self.devices.borrow().is_empty();
+        }
+        for id in [INSTANCE, APP_LABEL, APPLICATION, ROLE_LABEL, ROLE] {
+            visible[id] = visible[DEVICES];
         }
         for (id, &is_visible) in visible.iter().enumerate().skip(100) {
             self.show(id, is_visible);
@@ -2257,15 +2305,7 @@ impl App {
                 h: 44,
             },
         );
-        self.place(
-            DEV_LABEL,
-            B4 {
-                x: card.x + 24,
-                y: card.y + 276,
-                w: card.w - 48,
-                h: 22,
-            },
-        );
+        self.place_picker(g.set_devices, false);
         self.place_devices(g.set_devices);
     }
 
@@ -2314,15 +2354,7 @@ impl App {
             },
         );
         if self.focus_task.get() == 0 {
-            self.place(
-                DEV_LABEL,
-                B4 {
-                    x: g.middle.x + 22,
-                    y: g.dev_label_y,
-                    w: 200,
-                    h: 20,
-                },
-            );
+            self.place_picker(g.dev_box, true);
             self.place_devices(g.dev_box);
             self.place(
                 PATH_LABEL,
@@ -2608,15 +2640,7 @@ impl App {
                 h: 44,
             },
         );
-        self.place(
-            DEV_LABEL,
-            B4 {
-                x: card.x + 24,
-                y: card.y + 276,
-                w: card.w - 48,
-                h: 22,
-            },
-        );
+        self.place_picker(g.set_devices, false);
         self.place_devices(g.set_devices);
     }
 
@@ -2641,6 +2665,8 @@ impl App {
                 PATH_LABEL
                 | PORT_LABEL
                 | DEV_LABEL
+                | APP_LABEL
+                | ROLE_LABEL
                 | WALLPAPER_LABEL
                 | PANEL_DESC
                 | SETTINGS_HELP
@@ -3085,19 +3111,6 @@ impl App {
             self.paint_port(hdc, g.port_box);
             draw_text(
                 hdc,
-                "客户端类型：官服",
-                RECT {
-                    left: g.middle.right() - 22 - 150,
-                    top: g.dev_label_y,
-                    right: g.middle.right() - 22,
-                    bottom: g.dev_label_y + 20,
-                },
-                MUTED,
-                self.fonts().small,
-                DT_RIGHT | DT_VCENTER | DT_SINGLELINE,
-            );
-            draw_text(
-                hdc,
                 "完成后",
                 RECT {
                     left: g.done_box.x,
@@ -3145,7 +3158,7 @@ impl App {
             NAV_WALLPAPER => "选择本地图片后立即预览。恢复默认只清除壁纸设置，保留原图。",
             NAV_HELP => "从连接模拟器到运行任务",
             _ if check_state(AUTO_DETECT) => {
-                "启动和刷新时查找已运行的 MuMu。多开时，请从列表中选择设备。"
+                "选择运行中的 MuMu，再选择 XXL 应用。大号和小号由你标记。"
             }
             _ => "请手动选择 adb.exe，刷新已连接的设备，或填写本机端口并连接。",
         };
@@ -3279,9 +3292,13 @@ impl App {
         let id = ds.CtlID as usize;
         // List items share a DC. Restoring the entire control here would
         // erase every row drawn before the last WM_DRAWITEM.
-        if matches!(id, DEVICES | PORT) {
+        if matches!(id, DEVICES | PORT | INSTANCE) {
             FillRect(ds.hDC, &(*item).rcItem, cached_brush(CARD) as HBRUSH);
             if ds.itemID == u32::MAX {
+                return;
+            }
+            if id == INSTANCE {
+                self.draw_instance(ds);
                 return;
             }
             if id == PORT {
@@ -3912,12 +3929,12 @@ impl App {
             };
             format!(
                 "{}    正在执行 {current}/{total}  {}    购买设置 {} 项    本轮已锁定\r\n待执行  {waiting}",
-                device_label(&run.device), run.tasks[current - 1], run.purchases
+                self.target_label(&run.device), run.tasks[current - 1], run.purchases
             )
         } else if self.tab.get() == PAGE_BATTLE {
             let target = selected
                 .filter(|d| d.state == "device")
-                .map(device_label)
+                .map(|d| self.target_label(d))
                 .unwrap_or_else(|| "请先选择就绪设备".into());
             let mode = self.sortie_mode.get();
             let order = if mode.available() {
@@ -3929,7 +3946,7 @@ impl App {
         } else if self.tab.get() == PAGE_TOOLS {
             let target = selected
                 .filter(|d| d.state == "device")
-                .map(device_label)
+                .map(|d| self.target_label(d))
                 .unwrap_or_else(|| "请先选择就绪设备".into());
             format!("{target}    设备工具\r\n刷新、连接并诊断本机 MuMu 实例")
         } else {
@@ -3940,7 +3957,7 @@ impl App {
                 .collect::<Vec<_>>();
             let target = selected
                 .filter(|d| d.state == "device")
-                .map(device_label)
+                .map(|d| self.target_label(d))
                 .unwrap_or_else(|| "请先选择就绪设备".into());
             let count = if check_state(CHECK_MARKET) {
                 purchase_labels(&market_options_from_state()).len()
@@ -3984,7 +4001,9 @@ impl App {
         let selected = self.selected();
         self.update_status(selected.as_ref());
         EnableWindow(self.control(DIAGNOSE), (idle && selected.is_some()) as i32);
-        let ready = selected.is_some_and(|d| d.state == "device");
+        self.enable_picker(idle);
+        let ready =
+            selected.is_some_and(|d| d.state == "device") && self.picker.app.get().is_some();
         let focus = self.focus_task.get();
         let sortie_mode = self.sortie_mode.get();
         let on_daily = self.tab.get() == PAGE_DAILY;
@@ -4061,6 +4080,7 @@ impl App {
     unsafe fn reset_devices(&self) {
         self.discard.set(true);
         self.devices.borrow_mut().clear();
+        self.clear_picker();
         SendMessageW(self.control(DEVICES), LB_RESETCONTENT, 0, 0);
         if (self.tab.get() == PAGE_DAILY && self.focus_task.get() == 0)
             || self.tab.get() == PAGE_TOOLS
@@ -4126,6 +4146,9 @@ impl App {
         }
         // Disabled controls can still receive queued notifications and programmatic edits.
         if self.pending.borrow().is_some() && !TABS.contains(&id) && id != CLEAR {
+            if matches!(id, INSTANCE | APPLICATION | ROLE) && event == CBN_SELCHANGE {
+                self.sync_picker();
+            }
             if let Some(run) = self.active.borrow().as_ref() {
                 if id == PATH && event == EN_CHANGE && self.text(PATH) != run.path {
                     self.set(PATH, &run.path);
@@ -4321,8 +4344,15 @@ impl App {
                 InvalidateRect(self.control(PORT), ptr::null(), 0);
                 InvalidateRect(self.hwnd, ptr::null(), 0);
             }
-            (PORT, CBN_SELCHANGE) => {
-                self.enable_actions();
+            (INSTANCE | APPLICATION | ROLE, CBN_SELCHANGE | CBN_SELENDOK) => {
+                if event == CBN_SELENDOK
+                    || SendMessageW(self.control(id), CB_GETDROPPEDSTATE, 0, 0) == 0
+                {
+                    self.change_picker(id);
+                }
+            }
+            (PORT, CBN_SELCHANGE | CBN_EDITCHANGE) => {
+                self.clear_device_selection();
             }
             (AUTO_DETECT, 0) => {
                 let enabled = !check_state(AUTO_DETECT);
@@ -4368,36 +4398,7 @@ impl App {
                 }
             }
             (WALLPAPER_CLEAR, 0) => self.set_wallpaper(None),
-            (DEVICES, LBN_SELCHANGE) => {
-                InvalidateRect(self.control(DEVICES), ptr::null(), 1);
-                if let Some(d) = self.selected() {
-                    self.set(
-                        PORT,
-                        &ports::local_port(&d.serial)
-                            .map(|p| p.to_string())
-                            .unwrap_or_default(),
-                    );
-                    let hint = match d.state.as_str() {
-                        "device" => "可以诊断或运行任务。",
-                        "unauthorized" => "设备未授权，请在模拟器里确认调试授权后刷新。",
-                        _ => "设备离线或未就绪，请检查后刷新。",
-                    };
-                    self.set(
-                        CONNECTION_STATUS,
-                        &format!(
-                            "已选择 {}。{}",
-                            d.serial,
-                            if d.state == "device" {
-                                "设备已就绪。"
-                            } else {
-                                hint
-                            }
-                        ),
-                    );
-                    self.append_log(&format!("已选择 {}。{hint}", d.serial));
-                }
-                self.enable_actions();
-            }
+            (DEVICES, LBN_SELCHANGE) => self.select_device(),
             (REFRESH, 0) => self.start(Request::Refresh),
             (CONNECT, 0) => self.start(Request::Connect(self.text(PORT))),
             (DIAGNOSE, 0) => {
@@ -4470,6 +4471,13 @@ impl App {
         if requests.is_empty() || self.pending.borrow().is_some() {
             return;
         }
+        let Some(device) = requests.first().and_then(Request::task_device) else {
+            return;
+        };
+        let Some(app) = self.picker.app.get() else {
+            self.connection_feedback("请明确选择目标应用后再运行。");
+            return;
+        };
         if requests.len() > 1 {
             let names = requests
                 .iter()
@@ -4481,10 +4489,13 @@ impl App {
                 names.join(" → ")
             ));
         }
-        let Some(device) = requests.first().and_then(Request::task_device) else {
-            return;
-        };
+        self.append_log(&format!(
+            "本轮目标：{}（{}）。",
+            self.target_label(device),
+            app.package
+        ));
         self.active.replace(Some(ActiveRun {
+            app,
             device: device.clone(),
             path: self.text(PATH),
             tasks: requests.iter().filter_map(Request::task_name).collect(),
@@ -4562,6 +4573,7 @@ impl App {
             Request::Connect(port) => {
                 format!("正在连接端口 {}…", port.trim())
             }
+            Request::Apps(d) => format!("已选择 {}，正在读取 XXL 应用…", d.serial),
             Request::Diagnose(d) => format!("正在诊断 {}…", d.serial),
             Request::Login(d) => {
                 format!("运行任务“登录”：{}（最长等待 120 秒）", d.serial)
@@ -4627,12 +4639,13 @@ impl App {
         }
         if matches!(
             request,
-            Request::Refresh | Request::Connect(_) | Request::Diagnose(_)
+            Request::Refresh | Request::Connect(_) | Request::Diagnose(_) | Request::Apps(_)
         ) {
             self.set(CONNECTION_STATUS, &start_msg);
         }
         self.append_log(&start_msg);
         let adb = Adb(Program(program));
+        let target = self.active.borrow().as_ref().map(|run| run.app);
         let (send, receive) = mpsc::channel();
         if SetTimer(self.hwnd, TIMER, 40, None) == 0 {
             self.queue.borrow_mut().clear();
@@ -4654,7 +4667,7 @@ impl App {
         // A dropped receiver discards the result. No HWND or pointer crosses threads.
         if thread::Builder::new()
             .spawn(move || {
-                let _ = send.send(request.run(adb, auto_detect));
+                let _ = send.send(request.run(adb, auto_detect, target));
             })
             .is_err()
         {
@@ -4701,6 +4714,15 @@ impl App {
                 }
                 Err(error) => self.append_log(&format!("失败：{error}")),
                 Ok(Response::Devices(list, connected)) => self.populate(list, connected),
+                Ok(Response::Apps(device, apps)) if self.selected().as_ref() == Some(&device) => {
+                    match apps {
+                        Ok(apps) => self.populate_apps(&device, apps),
+                        Err(error) => {
+                            self.app_unavailable();
+                            self.connection_feedback(&format!("失败：{error}"));
+                        }
+                    }
+                }
                 Ok(Response::Version(d, v)) if self.selected().as_ref() == Some(&d) => {
                     let hint = if v.api < MIN_API {
                         "系统版本过低，登录需要 Android 10（API 29）或以上。"
@@ -4719,10 +4741,10 @@ impl App {
                     ));
                     self.append_log(&format!(
                         "本次启动：{}（{}）。",
-                        if outcome.package == login::OFFLINE_PACKAGE {
-                            "XXL 离线版"
-                        } else {
-                            "XXL 正式版"
+                        match outcome.package {
+                            login::OFFLINE_PACKAGE => "XXL 离线版",
+                            profiles::OFFPLUS_PACKAGE => "XXL offplus",
+                            _ => "XXL 正式版",
                         },
                         outcome.package
                     ));
@@ -4983,11 +5005,11 @@ impl App {
         let suggestion = result.suggestion();
         let Discovery {
             devices: list,
-            names,
+            instances,
             failed,
         } = result;
         let mut port_options = BTreeSet::new();
-        port_options.extend(names.keys().copied());
+        port_options.extend(instances.iter().filter_map(|i| i.port));
         port_options.extend(list.iter().filter_map(|d| ports::local_port(&d.serial)));
         self.reset_port_options();
         for port in port_options {
@@ -5000,28 +5022,11 @@ impl App {
             // An explicit connection or manual refresh must preserve the user's address.
             self.set(PORT, &previous_port);
         }
-        for device in &list {
-            let name = ports::local_port(&device.serial)
-                .and_then(|p| names.get(&p))
-                .unwrap_or(&device.model);
-            let label = wide(&format!(
-                "{}   [{}]   {}",
-                device.serial, device.state, name
-            ));
-            if SendMessageW(
-                self.control(DEVICES),
-                LB_ADDSTRING,
-                0,
-                label.as_ptr() as isize,
-            ) < 0
-            {
-                self.reset_devices();
-                self.connection_feedback("无法显示设备列表，请重新刷新。");
-                return;
-            }
-        }
         let count = list.len();
         self.devices.replace(list);
+        if !self.populate_instances(instances) {
+            return;
+        }
         if count > 0 {
             ShowWindow(self.control(DEV_EMPTY), SW_HIDE);
         }
@@ -5485,7 +5490,7 @@ unsafe fn text_width(hdc: HDC, text: &str, font: HFONT) -> i32 {
 }
 
 unsafe fn list_item_text(ds: &DRAWITEMSTRUCT) -> String {
-    let (length, text) = if ds.CtlID as usize == PORT {
+    let (length, text) = if matches!(ds.CtlID as usize, PORT | INSTANCE) {
         (CB_GETLBTEXTLEN, CB_GETLBTEXT)
     } else {
         (LB_GETTEXTLEN, LB_GETTEXT)

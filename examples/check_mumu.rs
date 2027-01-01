@@ -21,9 +21,11 @@ fn main() -> Result<(), String> {
     let [device] = list.devices.as_slice() else {
         return Err("只在单实例环境核验。".into());
     };
-    let name = ports::local_port(&device.serial).and_then(|port| list.names.get(&port));
-    if list.names.len() != 1
-        || !name.is_some_and(|n| n == &expected || n.starts_with(&format!("{expected} ")))
+    let mut running = list.instances.iter().filter(|i| i.running);
+    if !running
+        .next()
+        .is_some_and(|i| i.index == u64::from(index) && i.device_index(&list.devices) == Some(0))
+        || running.next().is_some()
     {
         return Err("所选实例与管理器不一致。".into());
     }

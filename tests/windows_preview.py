@@ -98,6 +98,7 @@ SETTINGS_NAV = [NAV_CONNECTION, NAV_WALLPAPER, NAV_HELP]
 CONNECTION_STATUS = 318
 WALLPAPER_TITLE = 319
 AUTO_DETECT = 320
+INSTANCE, APPLICATION, ROLE, APP_LABEL, ROLE_LABEL = range(325, 330)
 
 OWNER_BUTTONS = [TAB_DAILY, TAB_BATTLE, TAB_TOOLS, TAB_SETTINGS, CONNECT, REFRESH, DIAGNOSE, CLEAR,
                  BROWSE, LOGIN, ALL, NONE, PET_DAILY_ROUND] + TASKS + MARKET_OPTIONS + PET_ROOMS + SORTIE_MODES + [SORTIE_ACTION] + SORTIE_DIFFS
@@ -229,7 +230,9 @@ def all_child_ids():
 
 def check_visible_layout(label):
     cw, ch = client_size()
-    ids = [i for i in all_child_ids() if visible(i)]
+    child_ids = all_child_ids()
+    assert len(child_ids) == len(set(child_ids)), ("duplicate control IDs", label)
+    ids = [i for i in child_ids if visible(i)]
     wallpaper_ids = set(range(300, 304))
     daily = TASKS_TITLE in ids
     assert set(ids) & wallpaper_ids == (wallpaper_ids if WALLPAPER_TITLE in ids else set()), label
@@ -273,9 +276,17 @@ def screenshot(name):
     assert len(colors) > 20, (name, len(colors))
     return image
 
+def choose_option(control, index):
+    assert enabled(control)
+    assert send(control, 0x14E, index) == index
+    U.SendMessageW(window, 0x111, control | (1 << 16), handle(control))
+
 def select_device(index):
+    idle = enabled(REFRESH)
     assert send(DEVICES, LB_SETCURSEL, index) == index
     U.SendMessageW(window, 0x111, DEVICES | (1 << 16), handle(DEVICES))
+    if idle:
+        wait(lambda: enabled(REFRESH), "app discovery idle")
 
 def check_port_alignment():
     # The native combo decides its closed height after WM_SETFONT.
@@ -903,7 +914,7 @@ def check_queue_guard(adb, capture=screenshot):
     """Use a bounded barrier in the mock, never a real ADB endpoint."""
     folder = adb.parent
     assert Path(read(PATH)) == adb
-    locked = TASKS + MARKET_OPTIONS + PET_PANEL + [ALL, NONE, PATH, BROWSE, DEVICES, PORT, CONNECT,
+    locked = TASKS + MARKET_OPTIONS + PET_PANEL + [INSTANCE, APPLICATION, ROLE, ALL, NONE, PATH, BROWSE, DEVICES, PORT, CONNECT,
                                        REFRESH, DIAGNOSE, SORTIE_ACTION]
     click(NONE)
     click(CHECK_QUEST)
@@ -1399,6 +1410,54 @@ def test(adb, appdata):
     assert visible(DEVICES) and not visible(DEV_EMPTY)
     passed("refresh lists four local devices without implicit selection")
     check_port_choices()
+
+    # A shared ADB serial is insufficient to identify a game app or a role.
+    assert not enabled(INSTANCE) and not enabled(ROLE)
+    two_apps = adb.with_name("two_apps")
+    two_apps.touch()
+    select_device(1)
+    assert enabled(APPLICATION) and not enabled(ROLE) and not enabled(LOGIN)
+    assert read(APPLICATION) == "请选择应用"
+    choose_option(APPLICATION, 1)
+    assert enabled(LOGIN) and read(ROLE) == "未标记"
+    choose_option(ROLE, 1)
+    assert "正式版 · 大号" in read(RUN_STATUS)
+    choose_option(APPLICATION, 2)
+    assert read(ROLE) == "未标记"
+    choose_option(ROLE, 2)
+    assert "离线版 · 小号" in read(RUN_STATUS)
+    assert "大号 / 小号" in list_text(1) and "小号" not in list_text(3)
+    click(LOGIN)
+    log_has("无法启动 XXL")
+    wait(lambda: enabled(REFRESH) and enabled(ROLE), "explicit app launch error")
+    assert adb.with_name("selected_launches").read_text() == "offline"
+    passed("explicit offline package failure stops without switching to the official app")
+    prefs = appdata / "MaaXXL" / "device-profiles.json"
+    saved = prefs.read_bytes()
+    assert set(json.loads(saved).values()) == {"large", "small"}
+    select_device(1)
+    assert not enabled(LOGIN) and not enabled(ROLE)
+    choose_option(APPLICATION, 1)
+    assert read(ROLE) == "大号"
+    choose_option(ROLE, 0)
+    assert read(ROLE) == "未标记" and len(json.loads(prefs.read_bytes())) == 1
+    assert "大号" not in list_text(1) and "小号" in list_text(1)
+    choose_option(APPLICATION, 2)
+    assert read(ROLE) == "小号"
+    prefs.write_text("{", encoding="utf-8")
+    choose_option(ROLE, 1)
+    assert read(ROLE) == "小号" and prefs.read_bytes() == b"{"
+    log_has("无法保存账号标记")
+    prefs.unlink()
+    two_apps.unlink()
+    missing = adb.with_name("no_supported_app")
+    missing.touch()
+    select_device(1)
+    assert not any(enabled(i) for i in (LOGIN, APPLICATION, ROLE))
+    assert enabled(DIAGNOSE) and read(APPLICATION) == "应用不可用"
+    log_has("未找到受支持的 XXL 应用")
+    missing.unlink()
+    passed("same-device package choice, independent role persistence, clear and write failure")
 
     # Offline / unauthorized / old Android diagnostics, selected port update.
     select_device(0)
