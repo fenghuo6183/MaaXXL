@@ -1,4 +1,4 @@
-//! The list decides membership only. The existing run order and checkbox state stay separate.
+//! The list decides membership and display order. Execution follows that order.
 use super::*;
 use windows_sys::Win32::UI::{
     Controls::{
@@ -8,21 +8,40 @@ use windows_sys::Win32::UI::{
     Input::KeyboardAndMouse::{ReleaseCapture, SetCapture},
 };
 
+pub(super) const TASK_DRAG_TIMER: usize = 4;
+const DEFAULT_ORDER: [usize; TASK_CONTROLS.len()] = [0, 1, 2, 6, 4, 8, 5, 7, 3];
+
 #[derive(Clone, Copy)]
 struct Drag {
     task: usize,
     start_y: i32,
-    start_top: usize,
+    pointer_y: i32,
     moved: bool,
+    slot: usize,
 }
 
-#[derive(Default)]
 pub(super) struct DailyList {
     removed: Cell<[bool; TASK_CONTROLS.len()]>,
+    order: Cell<[usize; TASK_CONTROLS.len()]>,
     top: Cell<usize>,
     page: Cell<usize>,
     wheel: Cell<i32>,
     drag: Cell<Option<Drag>>,
+    drag_scroll: Cell<i32>,
+}
+
+impl Default for DailyList {
+    fn default() -> Self {
+        Self {
+            removed: Cell::new([false; TASK_CONTROLS.len()]),
+            order: Cell::new(DEFAULT_ORDER),
+            top: Cell::new(0),
+            page: Cell::new(0),
+            wheel: Cell::new(0),
+            drag: Cell::new(None),
+            drag_scroll: Cell::new(0),
+        }
+    }
 }
 
 impl DailyList {
@@ -31,7 +50,7 @@ impl DailyList {
     }
 
     pub(super) fn indices(&self) -> impl DoubleEndedIterator<Item = usize> + '_ {
-        (0..TASK_CONTROLS.len()).filter(|&i| self.includes(i))
+        self.order.get().into_iter().filter(|&i| self.includes(i))
     }
 
     pub(super) fn visible_rows(&self) -> impl Iterator<Item = usize> + '_ {
@@ -65,12 +84,20 @@ impl DailyList {
         self.drag.get().is_some()
     }
 
+    pub(super) fn moving(&self, index: usize) -> bool {
+        self.drag.get().is_some_and(|d| d.moved && d.task == index)
+    }
+
+    pub(super) fn drop_slot(&self) -> Option<usize> {
+        self.drag.get().filter(|d| d.moved).map(|d| d.slot)
+    }
+
     pub(super) fn cancel_drag(&self) {
         self.drag.set(None);
     }
 
     pub(super) fn runnable(&self) -> impl Iterator<Item = usize> + '_ {
-        RUN_ORDER.into_iter().filter(|&i| self.includes(i))
+        self.indices().filter(|&i| RUNNABLE_TASKS.contains(&i))
     }
 
     // Off-screen rows still participate. Removed and preview-only rows never do.
@@ -88,7 +115,60 @@ impl DailyList {
         let mut items = self.removed.get();
         items[index] = removed;
         self.removed.set(items);
+        if !removed {
+            let mut order = self.order.get();
+            if let Some(position) = order.iter().position(|&i| i == index) {
+                order.copy_within(position + 1.., position);
+                order[TASK_CONTROLS.len() - 1] = index;
+                self.order.set(order);
+            }
+        }
         set_check_state(TASK_CONTROLS[index], false);
+    }
+
+    // Reorder within the displayed page; rows outside the page keep their relative order.
+    pub(super) fn reorder(&self, task: usize, slot: usize) -> bool {
+        let visible: Vec<usize> = self.visible_rows().collect();
+        let from = visible.iter().position(|&i| i == task);
+        let rest: Vec<usize> = visible.into_iter().filter(|&i| i != task).collect();
+        let insert = if from.is_some_and(|f| slot > f) {
+            slot - 1
+        } else {
+            slot
+        };
+        let insert = insert.min(rest.len());
+        if from == Some(insert) {
+            return false;
+        }
+        let current = self.order.get();
+        let Some(old) = current.iter().position(|&i| i == task) else {
+            return false;
+        };
+        let mut items = current.to_vec();
+        items.remove(old);
+        let at = if insert < rest.len() {
+            items
+                .iter()
+                .position(|&i| i == rest[insert])
+                .unwrap_or(items.len())
+        } else if let Some(&last) = rest.last() {
+            items
+                .iter()
+                .position(|&i| i == last)
+                .map_or(items.len(), |p| p + 1)
+        } else {
+            items.len()
+        };
+        items.insert(at, task);
+        let next: [usize; TASK_CONTROLS.len()] = match items.try_into() {
+            Ok(next) => next,
+            Err(_) => return false,
+        };
+        if next == current {
+            return false;
+        }
+        self.order.set(next);
+        true
     }
 }
 
@@ -133,7 +213,16 @@ impl App {
     pub(super) unsafe fn refresh_add_task(&self) {
         let combo = self.control(ADD_TASK);
         SendMessageW(combo, CB_RESETCONTENT, 0, 0);
-        SendMessageW(combo, CB_ADDSTRING, 0, wide("添加任务").as_ptr() as isize);
+        let missing = TASKS
+            .iter()
+            .enumerate()
+            .any(|(i, _)| !self.daily.includes(i));
+        let placeholder = if missing {
+            "添加任务"
+        } else {
+            "全部任务已在列表"
+        };
+        SendMessageW(combo, CB_ADDSTRING, 0, wide(placeholder).as_ptr() as isize);
         for (i, task) in TASKS.iter().enumerate() {
             if !self.daily.includes(i) {
                 let row = SendMessageW(combo, CB_ADDSTRING, 0, wide(task.name).as_ptr() as isize);
@@ -149,10 +238,7 @@ impl App {
             EnableWindow(self.control(id), enabled.into());
             EnableWindow(self.control(REMOVE_TASK + index), enabled.into());
         }
-        EnableWindow(
-            self.control(ADD_TASK),
-            (idle && self.daily.removed.get().contains(&true)).into(),
-        );
+        EnableWindow(self.control(ADD_TASK), idle.into());
         let selectable = idle && self.daily.runnable().next().is_some();
         for id in [ALL, NONE] {
             EnableWindow(self.control(id), selectable.into());
@@ -180,6 +266,7 @@ impl App {
         if !self.daily.includes(index) {
             return;
         }
+        let previous = self.daily.indices().position(|i| i == index);
         self.daily.set_removed(index, true);
         if TASK_CONTROLS[index] == CHECK_MARKET {
             for id in MARKET_OPTION_IDS {
@@ -187,11 +274,10 @@ impl App {
             }
         }
         self.refresh_add_task();
+        let remaining: Vec<usize> = self.daily.indices().collect();
         let focus = if self.focus_task.get() == index {
-            self.daily
-                .indices()
-                .find(|&i| i > index)
-                .or_else(|| self.daily.indices().next_back())
+            previous
+                .and_then(|p| remaining.get(p).or_else(|| remaining.last()).copied())
                 .unwrap_or(NO_TASK)
         } else {
             self.focus_task.get()
@@ -253,12 +339,88 @@ impl App {
         true
     }
 
+    unsafe fn task_drop_slot(&self, y: i32) -> usize {
+        let (w, h) = self.client_size();
+        let g = Geometry::new(w, h);
+        let rows_y = sp(g.rows_y);
+        let step = sp(g.row_step);
+        let row_h = sp(g.row_h);
+        let mut slot = 0;
+        for row in 0..self.daily.visible_rows().count() as i32 {
+            if y >= rows_y + row * step + row_h / 2 {
+                slot = row as usize + 1;
+            } else {
+                break;
+            }
+        }
+        slot
+    }
+
+    unsafe fn task_drag_scroll(&self, y: i32) {
+        let direction = if self.daily.overflow() > 0 {
+            let (w, h) = self.client_size();
+            let g = Geometry::new(w, h);
+            let top = sp(g.rows_y);
+            let bottom = sp(g.rows_y + g.row_step * self.daily.page.get() as i32 - 6);
+            if y < top + sp(14) {
+                -1
+            } else if y > bottom - sp(14) {
+                1
+            } else {
+                0
+            }
+        } else {
+            0
+        };
+        if direction != self.daily.drag_scroll.replace(direction) {
+            if direction == 0 {
+                KillTimer(self.hwnd, TASK_DRAG_TIMER);
+            } else if SetTimer(self.hwnd, TASK_DRAG_TIMER, 70, None) == 0 {
+                self.daily.drag_scroll.set(0);
+            }
+        }
+    }
+
+    pub(super) unsafe fn task_drag_tick(&self) {
+        let Some(mut drag) = self.daily.drag.get() else {
+            return;
+        };
+        let direction = self.daily.drag_scroll.get();
+        if !drag.moved || direction == 0 {
+            return;
+        }
+        let before = self.daily.top.get();
+        self.scroll_to(before as i32 + direction);
+        if self.daily.top.get() == before {
+            self.daily.drag_scroll.set(0);
+            KillTimer(self.hwnd, TASK_DRAG_TIMER);
+            return;
+        }
+        drag.slot = self.task_drop_slot(drag.pointer_y);
+        self.daily.drag.set(Some(drag));
+        InvalidateRect(self.hwnd, ptr::null(), 0);
+    }
+
+    pub(super) unsafe fn cancel_task_drag(&self) {
+        self.daily.cancel_drag();
+        if self.daily.drag_scroll.replace(0) != 0 {
+            KillTimer(self.hwnd, TASK_DRAG_TIMER);
+        }
+        InvalidateRect(self.hwnd, ptr::null(), 0);
+        RedrawWindow(
+            self.hwnd,
+            ptr::null(),
+            ptr::null_mut(),
+            RDW_INVALIDATE | RDW_ALLCHILDREN,
+        );
+    }
+
     pub(super) unsafe fn press_task_name(&self, index: usize, y: i32) {
         if !self.daily.visible_rows().any(|i| i == index) {
             return;
         }
-        // Enter and lists without overflow need no disambiguation between tap and pan.
-        if y == 0 || self.daily.overflow() == 0 {
+        // Enter and disabled rows only browse; no drag can start while a run is pending.
+        if y == 0 || IsWindowEnabled(self.control(TASK_CONTROLS[index])) == 0 {
             self.set_focus_task(index);
             return;
         }
@@ -266,8 +428,9 @@ impl App {
         self.daily.drag.set(Some(Drag {
             task: index,
             start_y: y,
-            start_top: self.daily.top.get(),
+            pointer_y: y,
             moved: false,
+            slot: 0,
         }));
     }
 
@@ -275,22 +438,44 @@ impl App {
         let Some(mut drag) = self.daily.drag.get() else {
             return;
         };
-        let delta = drag.start_y - y;
-        if delta.abs() > sp(6) {
+        let was_moved = drag.moved;
+        let old_slot = drag.slot;
+        drag.pointer_y = y;
+        if (y - drag.start_y).abs() > sp(6) {
             drag.moved = true;
-            self.daily.drag.set(Some(drag));
         }
         if drag.moved {
-            let (w, h) = self.client_size();
-            let step = sp(Geometry::new(w, h).row_step);
-            self.scroll_to(drag.start_top as i32 + (delta as f32 / step as f32).round() as i32);
+            drag.slot = self.task_drop_slot(y);
+            self.daily.drag.set(Some(drag));
+            if !released {
+                self.task_drag_scroll(y);
+                if !was_moved || old_slot != drag.slot {
+                    RedrawWindow(
+                        self.hwnd,
+                        ptr::null(),
+                        ptr::null_mut(),
+                        RDW_INVALIDATE | RDW_ALLCHILDREN,
+                    );
+                }
+            }
         }
         if released {
-            self.daily.cancel_drag();
+            let changed = drag.moved && self.daily.reorder(drag.task, drag.slot);
+            self.cancel_task_drag();
             ReleaseCapture();
-            if !drag.moved {
-                self.set_focus_task(drag.task);
+            if changed {
+                let position = self
+                    .daily
+                    .indices()
+                    .position(|i| i == drag.task)
+                    .unwrap_or(0)
+                    + 1;
+                self.append_log(&format!(
+                    "已调整任务顺序：“{}”现在排在第 {position} 项。",
+                    TASKS[drag.task].name
+                ));
             }
+            self.set_focus_task(drag.task);
         }
     }
 

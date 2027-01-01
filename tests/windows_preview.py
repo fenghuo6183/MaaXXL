@@ -56,6 +56,26 @@ U.RedrawWindow.argtypes = [W.HWND, C.c_void_p, C.c_void_p, W.UINT]
 U.RedrawWindow.restype = W.BOOL
 U.UpdateWindow.argtypes = [W.HWND]
 U.UpdateWindow.restype = W.BOOL
+U.GetCapture.argtypes = []
+U.GetCapture.restype = W.HWND
+U.ReleaseCapture.argtypes = []
+U.ReleaseCapture.restype = W.BOOL
+class GUITHREADINFO(C.Structure):
+    _fields_ = [("cbSize", W.DWORD), ("flags", W.DWORD), ("hwndActive", W.HWND),
+                ("hwndFocus", W.HWND), ("hwndCapture", W.HWND), ("hwndMenuOwner", W.HWND),
+                ("hwndMoveSize", W.HWND), ("hwndCaret", W.HWND), ("rcCaret", W.RECT)]
+U.GetWindowThreadProcessId.argtypes = [W.HWND, C.POINTER(W.DWORD)]
+U.GetWindowThreadProcessId.restype = W.DWORD
+U.GetGUIThreadInfo.argtypes = [W.DWORD, C.POINTER(GUITHREADINFO)]
+U.GetGUIThreadInfo.restype = W.BOOL
+def captured():
+    pid = W.DWORD()
+    tid = U.GetWindowThreadProcessId(window, C.byref(pid))
+    info = GUITHREADINFO()
+    info.cbSize = C.sizeof(GUITHREADINFO)
+    if not U.GetGUIThreadInfo(tid, C.byref(info)):
+        return None
+    return info.hwndCapture
 U.GetDpiForWindow.argtypes = [W.HWND]
 U.GetDpiForWindow.restype = W.UINT
 callback = C.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
@@ -815,8 +835,8 @@ def task_pointer(i, checkbox=False):
         x, y = x + x1, y + y1
     point = (y << 16) | x
     U.SendMessageW(target, 0x201, 1, point)
-    if not checkbox and visible(TASK_SCROLL) and target != window:
-        # A scrollable row captures pointer movement on its parent.
+    if not checkbox and target != window:
+        # The row captures the pointer on the main window; release lands there.
         target, point = window, ((y + y1) << 16) | (x + x1)
     U.SendMessageW(target, 0x202, 0, point)
 
@@ -834,18 +854,50 @@ def add_task(name):
     U.SendMessageW(window, 0x111, ADD_TASK | (9 << 16), handle(ADD_TASK))  # CBN_SELENDOK
 
 
+def visible_task_order():
+    rows = [(client_rect(TASKS[i])[1], i) for i in range(len(TASKS)) if visible(TASKS[i])]
+    return [i for _, i in sorted(rows)]
+
+
+def task_drag_start(i):
+    cid = TASKS[i]
+    assert visible(cid) and enabled(cid)
+    x1, y1, x2, y2 = client_rect(cid)
+    w, h = x2 - x1, y2 - y1
+    send(cid, 0x201, 1, ((h // 2) << 16) | (w // 2))
+    assert captured() == window
+    return x1 + w // 2, y1 + h // 2
+
+
+def task_drag_move(x, y):
+    U.SendMessageW(window, 0x200, 1, ((y & 0xffff) << 16) | (x & 0xffff))
+
+
+def task_drag_drop(x, y):
+    U.SendMessageW(window, 0x202, 0, ((y & 0xffff) << 16) | (x & 0xffff))
+
+
+def drag_task_to_top(i):
+    x, _ = task_drag_start(i)
+    first = min((client_rect(cid)[1], cid) for cid in TASKS if visible(cid))[1]
+    dest = client_rect(first)[1] + 3
+    task_drag_move(x, dest)
+    task_drag_drop(x, dest)
+    wait(lambda: captured() != window, "drag drop releases capture")
+
+
 def check_daily_membership():
-    assert visible(ADD_TASK) and not enabled(ADD_TASK)
+    assert visible(ADD_TASK) and enabled(ADD_TASK)
     add, select, clear = map(client_rect, (ADD_TASK, ALL, NONE))
     assert add[2] < select[0] and select[2] < clear[0]
-    assert add[2] - add[0] <= round(40 * dpi_scale()) and read(ADD_TASK) == "添加任务"
+    assert add[2] - add[0] <= round(40 * dpi_scale()) and read(ADD_TASK) == "全部任务已在列表"
     assert max(abs(add[edge] - select[edge]) for edge in (1, 3)) <= 1, (add, select)
     assert all(visible(i) and enabled(i) for i in REMOVE_TASK)
     click(REMOVE_TASK[0])
     assert not visible(CHECK_LOGIN) and not visible(REMOVE_TASK[0])
     assert read(PANEL_TITLE) == "任务设置 · 公会"
     assert not send(CHECK_LOGIN, BM_GETCHECK) and "（0）" in read(LOGIN)
-    assert send(ADD_TASK, 0x146) == 2  # placeholder plus one absent task
+    assert send(ADD_TASK, 0x146) == 2 and read(ADD_TASK) == "添加任务"  # placeholder plus one absent task
     click(ALL)
     assert not send(CHECK_LOGIN, BM_GETCHECK) and "（7）" in read(LOGIN)
     assert "登录" not in read(RUN_STATUS).split("执行顺序")[-1]
@@ -859,14 +911,16 @@ def check_daily_membership():
         send(ADD_TASK, 0x101, key)
     assert not send(ADD_TASK, 0x157)
     assert visible(CHECK_LOGIN) and not send(CHECK_LOGIN, BM_GETCHECK)
-    assert not enabled(ADD_TASK) and read(PANEL_TITLE) == "任务设置 · 登录"
-    assert send(ADD_TASK, 0x147) == 0  # CB_GETCURSEL, back to the prompt
-    assert client_rect(CHECK_LOGIN)[1] < client_rect(CHECK_GUILD)[1]
+    assert enabled(ADD_TASK) and read(ADD_TASK) == "全部任务已在列表"
+    assert send(ADD_TASK, 0x146) == 1 and send(ADD_TASK, 0x147) == 0
+    assert read(PANEL_TITLE) == "任务设置 · 登录"
+    log_has("已添加“登录”，尚未勾选。")
+    assert client_rect(CHECK_LOGIN)[1] > client_rect(CHECK_MARKET)[1]
     task_pointer(0, checkbox=True)
     passed("daily list: removing unchecks and excludes from select-all, adding restores one unchecked row")
 
 
-def check_daily_empty():
+def check_daily_empty(restart):
     task_pointer(7)
     click(OPT_SILVER_20)
     for i in reversed(range(len(TASKS))):
@@ -874,6 +928,7 @@ def check_daily_empty():
     assert not any(visible(i) for i in TASKS + REMOVE_TASK + [DEVICES, DETAIL_BODY])
     assert "为空" in read(PANEL_TITLE) and "添加任务" in read(PANEL_DESC)
     assert visible(ADD_TASK) and enabled(ADD_TASK) and send(ADD_TASK, 0x146) == 10
+    assert read(ADD_TASK) == "添加任务"
     assert not any(enabled(i) for i in (ALL, NONE, LOGIN))
     assert not any(send(i, BM_GETCHECK) for i in TASKS + MARKET_OPTIONS)
     check_visible_layout("daily-empty")
@@ -887,9 +942,14 @@ def check_daily_empty():
         if i != 2:
             add_task(TASK_NAMES[i])
     assert not any(send(i, BM_GETCHECK) for i in TASKS + MARKET_OPTIONS)
-    assert not enabled(ADD_TASK) and send(ADD_TASK, 0x146) == 1
+    assert enabled(ADD_TASK) and read(ADD_TASK) == "全部任务已在列表"
+    assert send(ADD_TASK, 0x146) == 1 and send(ADD_TASK, 0x147) == 0
+    assert visible_task_order() == [2, 8, 7, 6, 5, 4, 3, 1, 0]
     task_pointer(0, checkbox=True)
-    passed("empty list recovers via add, preview stays non-runnable and paid options stay off")
+    passed("empty list recovers via add, appends in add order, preview stays non-runnable and paid options stay off")
+    restart()
+    assert visible_task_order() == [0, 1, 2, 6, 4, 8, 5, 7, 3]
+    assert all(visible(i) for i in TASKS) and not visible(TASK_SCROLL)
 
 
 def check_daily_scroll():
@@ -899,14 +959,13 @@ def check_daily_scroll():
     def resize(w, h):
         assert U.SetWindowPos(window, 0, 0, 0, w, h, 0x16)
     resize(round(1080 * scale), round(700 * scale))
-    assert visible(TASK_SCROLL) and visible(CHECK_LOGIN) and not visible(CHECK_SAUSAGE)
+    assert visible(TASK_SCROLL) and visible(CHECK_LOGIN) and not visible(CHECK_SORTIE)
     task_pointer(1)
     assert "公会" in read(PANEL_TITLE)
     task_pointer(0)
     assert "登录" in read(PANEL_TITLE)
     screenshot("daily-scroll-top.png")
     check_visible_layout("daily-scroll-top")
-    before = [send(i, BM_GETCHECK) for i in TASKS]
     def wheel(cid, delta):
         rect = W.RECT()
         assert U.GetWindowRect(handle(cid), C.byref(rect))
@@ -919,24 +978,12 @@ def check_daily_scroll():
     wheel(CHECK_GUILD, -60)
     assert not visible(CHECK_LOGIN)
     wheel(CHECK_WORK, -360)
-    assert visible(CHECK_SAUSAGE) and visible(REMOVE_TASK[-1])
+    assert visible(CHECK_SORTIE) and visible(REMOVE_TASK[3])
     assert "登录" in read(RUN_STATUS) and read(LOGIN).endswith("（1）")
     check_visible_layout("daily-scroll-bottom")
     screenshot("daily-scroll-bottom.png")
     wheel(CHECK_WORK, 360)
     assert visible(CHECK_LOGIN)
-    # Drag a name. After mouse-down the main window has capture.
-    def drag(cid, dy):
-        x1, y1, x2, y2 = client_rect(cid)
-        x, y = (x2 - x1) // 2, (y2 - y1) // 2
-        send(cid, 0x201, 1, (y << 16) | x)
-        dest = ((y1 + y + round(dy * scale)) << 16) | (x1 + x)
-        U.SendMessageW(window, 0x200, 1, dest)
-        U.SendMessageW(window, 0x202, 0, dest)
-    drag(CHECK_WORK, -130)
-    assert visible(CHECK_SAUSAGE) and "登录" in read(PANEL_TITLE)
-    drag(CHECK_WORK, 130)
-    assert visible(CHECK_LOGIN) and [send(i, BM_GETCHECK) for i in TASKS] == before
     send(TASK_SCROLL, 0x100, 0x28)  # arrow down on the native scrollbar
     send(TASK_SCROLL, 0x101, 0x28)
     assert not visible(CHECK_LOGIN)
@@ -951,7 +998,104 @@ def check_daily_scroll():
     resize(bounds.right - bounds.left, bounds.bottom - bounds.top)
     assert all(visible(i) for i in TASKS + REMOVE_TASK) and not visible(TASK_SCROLL)
     task_pointer(0)
-    passed("daily list scroll: wheel routing, partial deltas, name drag, scrollbar, bounds and resize")
+    passed("daily list scroll: wheel routing, partial deltas, scrollbar, bounds and resize")
+
+
+def check_task_drag_add(restart):
+    scale = dpi_scale()
+    restart()
+    default_order = [0, 1, 2, 6, 4, 8, 5, 7, 3]
+    assert visible_task_order() == default_order
+    assert all(visible(i) and enabled(i) for i in TASKS + REMOVE_TASK)
+    assert visible(ADD_TASK) and enabled(ADD_TASK)
+    assert read(ADD_TASK) == "全部任务已在列表"
+    assert send(ADD_TASK, 0x146) == 1 and send(ADD_TASK, 0x147) == 0
+    send(ADD_TASK, 0x14F, 1)  # real drop-down still opens with one placeholder row
+    assert send(ADD_TASK, 0x157)
+    screenshot("task-add-all-present.png")
+    for key in (0x28, 0x0D):
+        send(ADD_TASK, 0x100, key)
+        send(ADD_TASK, 0x101, key)
+    wait(lambda: not send(ADD_TASK, 0x157), "empty add menu closes after Enter")
+    assert visible_task_order() == default_order and read(ADD_TASK) == "全部任务已在列表"
+    passed("add task stays enabled with all tasks present and explains why the menu has no entry")
+
+    click(REMOVE_TASK[4])
+    assert not visible(CHECK_WORK) and read(ADD_TASK) == "添加任务"
+    assert send(ADD_TASK, 0x146) == 2 and send(ADD_TASK, 0x147) == 0
+    send(ADD_TASK, 0x14F, 1)
+    assert send(ADD_TASK, 0x157)
+    for key in (0x28, 0x0D):
+        send(ADD_TASK, 0x100, key)
+        send(ADD_TASK, 0x101, key)
+    wait(lambda: visible(CHECK_WORK) and not send(ADD_TASK, 0x157), "add back via real drop-down")
+    assert visible_task_order() == [0, 1, 2, 6, 8, 5, 7, 3, 4]
+    assert not send(CHECK_WORK, BM_GETCHECK)
+    assert read(PANEL_TITLE) == "任务设置 · 打工"
+    log_has("已添加“打工”，尚未勾选。")
+    assert enabled(ADD_TASK) and read(ADD_TASK) == "全部任务已在列表"
+    assert send(ADD_TASK, 0x146) == 1 and send(ADD_TASK, 0x147) == 0
+    passed("add task appends unchecked at the end and returns to the all-present placeholder")
+
+    x, y = task_drag_start(4)
+    dest = client_rect(CHECK_LOGIN)[1] + 3
+    task_drag_move(x, dest)
+    time.sleep(0.05)
+    screenshot("task-drag-insertion.png")
+    assert visible_task_order() == [0, 1, 2, 6, 8, 5, 7, 3, 4]  # 松手前尚未落位
+    task_drag_drop(x, dest)
+    wait(lambda: captured() != window, "drag drop releases capture")
+    assert visible_task_order() == [4, 0, 1, 2, 6, 8, 5, 7, 3]
+    assert not send(CHECK_WORK, BM_GETCHECK)
+    assert read(PANEL_TITLE) == "任务设置 · 打工"
+    log_has("已调整任务顺序：“打工”现在排在第 1 项。")
+    task_pointer(4, checkbox=True)
+    assert send(CHECK_WORK, BM_GETCHECK) == 1
+    assert "打工 → 登录" in read(RUN_STATUS)
+    task_pointer(4, checkbox=True)
+    assert not send(CHECK_WORK, BM_GETCHECK) and "登录" in read(RUN_STATUS)
+    passed("drag reorder moves rows, redraws insertion line and updates execution order")
+
+    before = visible_task_order()
+    x, _ = task_drag_start(0)
+    last = max((client_rect(TASKS[i])[3] for i in range(len(TASKS)) if visible(TASKS[i])))
+    dest = last + 4
+    task_drag_move(x, dest)
+    assert captured() == window
+    U.PostMessageW(window, 0x100, 0x1B, 0)  # Esc cancels an active drag
+    wait(lambda: captured() != window, "Escape cancels task drag", 3)
+    time.sleep(0.05)
+    assert visible_task_order() == before
+    assert read(PANEL_TITLE) == "任务设置 · 打工"
+    click(TAB_SETTINGS)
+    click(TAB_DAILY)
+    assert visible_task_order() == before
+    passed("Escape cancels drag without reordering; tab switches keep session order")
+
+    bounds = W.RECT()
+    assert U.GetWindowRect(window, C.byref(bounds))
+    assert U.SetWindowPos(window, 0, 0, 0, round(1080 * scale), round(700 * scale), 0x16)
+    wait(lambda: visible(TASK_SCROLL) and visible(CHECK_WORK) and not visible(CHECK_SORTIE), "drag auto-scroll viewport")
+    x, _ = task_drag_start(4)
+    last_visible = max(client_rect(TASKS[i]) for i in range(len(TASKS)) if visible(TASKS[i]))
+    dest = last_visible[3] - 3
+    task_drag_move(x, dest)
+    wait(lambda: not visible(CHECK_WORK), "drag auto-scroll advances the list", 3)
+    assert visible_task_order() == [0, 1, 2, 6, 8, 5, 7, 3]
+    task_drag_drop(x, dest)
+    wait(lambda: captured() != window, "auto-scroll drop releases capture")
+    assert visible(CHECK_WORK) and visible_task_order() == [1, 2, 6, 8, 5, 7, 3, 4]
+    assert read(PANEL_TITLE) == "任务设置 · 打工"
+    log_has("已调整任务顺序：“打工”现在排在第 9 项。")
+    assert U.SetWindowPos(window, 0, 0, 0, bounds.right - bounds.left, bounds.bottom - bounds.top, 0x16)
+    wait(lambda: not visible(TASK_SCROLL) and all(visible(i) for i in TASKS), "restore full list after drag")
+    assert visible_task_order() == [0, 1, 2, 6, 8, 5, 7, 3, 4]
+    passed("dragging near the list bottom auto-scrolls and commits at the dropped position")
+    restart()
+    assert visible_task_order() == default_order
+    assert all(visible(i) and enabled(i) for i in TASKS + REMOVE_TASK)
+    assert visible(ADD_TASK) and enabled(ADD_TASK) and read(ADD_TASK) == "全部任务已在列表"
+    passed("task order is per-session and restores the default sequence after restart")
 
 
 def check_task_text():
@@ -1609,7 +1753,7 @@ def test(adb, appdata):
     assert rects[PORT][3] <= rects[CONNECT][1], "port row sits above connection buttons"
     scale = dpi_scale()
     assert rects[LOG][0] < rects[TAB_SETTINGS][2] and rects[LOG][3] > ch - round(110 * scale)
-    ys = [rects[i][1] for i in TASKS]
+    ys = [rects[TASKS[i]][1] for i in [0, 1, 2, 6, 4, 8, 5, 7, 3]]
     gaps = [b - a for a, b in zip(ys, ys[1:])]
     assert ys == sorted(ys) and len(set(ys)) == len(TASKS) and max(gaps) - min(gaps) <= 1, (ys, gaps, cw, ch)
     assert not visible(HEADER) and rects[TAB_DAILY][1] <= round(8 * scale), "one navigation row below the native title"
@@ -1687,7 +1831,8 @@ def test(adb, appdata):
     settings_help = ctrl_text(SETTINGS_HELP)
     assert "点击左下角“运行所选任务”" in settings_help and "仅运行出击" in settings_help
     assert class_name(SETTINGS_HELP) == "Edit" and style(SETTINGS_HELP) & 0x800
-    assert "顺序为 登录 → 公会 → 任务 → 打工 → 香肠伯 → 召唤 → 市集 → 出击" in settings_help
+    assert "按住任务名上下拖动可调整列表顺序（运行顺序与列表一致）" in settings_help
+    assert "按列表从上到下执行" in settings_help
     assert "公会已加入时只确认每日免费签到收据并领取一次达标档位奖励，未加入或入口无响应时跳过公会并继续后续任务（不自动加入/申请/创建），不许愿、不捐献、不参与公会战。" in settings_help
     for i in TASKS + MARKET_OPTIONS + SORTIE_PANEL + [ALL, NONE, TASKS_TITLE, PANEL_TITLE, PANEL_DESC, DETAIL_BODY]:
         assert not visible(i), (i, "should be hidden on settings tab")
@@ -2374,6 +2519,9 @@ def test(adb, appdata):
     assert "任务队列已停止" not in queue_log and "取消队列" not in queue_log
     screenshot("ui-queue-order.png")
     add_task("登录")
+    assert visible_task_order()[-1] == 0
+    drag_task_to_top(0)
+    assert visible_task_order() == [0, 1, 2, 6, 4, 8, 5, 7, 3]
     passed("multi-task queue excludes removed login and runs checked guild, quest, market in order")
 
     # 队列失败即停：登录失败后不再执行后续市集。
@@ -2616,8 +2764,9 @@ def main():
             check_task_text()
             check_daily_rows()
             check_daily_membership()
-            check_daily_empty()
+            check_daily_empty(restart)
             check_daily_scroll()
+            check_task_drag_add(restart)
             check_settings_navigation()
             check_wallpaper_recovery(sdk, appdata, restart)
             check_ui_opacity(sdk, appdata, restart)
