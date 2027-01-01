@@ -4,6 +4,7 @@ mod help;
 pub mod inspect;
 pub mod login;
 pub mod market;
+pub mod pet;
 pub mod ports;
 pub mod quest;
 pub mod sausage;
