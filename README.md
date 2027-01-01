@@ -98,7 +98,7 @@ Copy-Item -LiteralPath "$env:CARGO_TARGET_DIR\release\maa-xxl.exe" -Destination 
 
 ## 说明
 
-- 登录凭据只在你主动填写并点击保存后，才会以 Windows DPAPI 加密保存在当前用户的 `%LOCALAPPDATA%\MaaXXL\credentials.dat`；不填就不会自动登录。自动登录需要模拟器开启 root（通过 `sendevent` 完成滑块拖动）。
+- 登录流程不做账号密码或滑块自动登录：遇到平台会员登录表单、滑块验证或「已登入」提示会直接报错并暂停，请先在模拟器中手动登录后重试。
 - 界面壁纸选择后只记录图片路径到当前用户的 `%LOCALAPPDATA%\MaaXXL\wallpaper.txt`，不复制或上传图片；图片失效或点「恢复默认」后自动回到纯色背景。
 - 本项目不修改游戏存档、不绕过游戏校验；识别失败或还没接入的模式都会停下或禁用，不会偷偷退回固定坐标点击。
 - 本仓库原创代码与文档采用 [GNU Affero General Public License v3.0 only](LICENSE)（AGPL-3.0-only）开源，允许包括商业使用在内的使用与修改；分发、修改后再分发或通过网络向用户提供服务时，须遵守许可证要求提供对应源码，并保留 [LICENSE](LICENSE) 与 [NOTICE](NOTICE) 中的版权、许可和出处声明（MaaXXL，https://github.com/fenghuo6183/MaaXXL）。

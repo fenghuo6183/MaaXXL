@@ -67,7 +67,6 @@ callback = C.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
  OPT_GOLD_50, OPT_COIN_SILVER, OPT_COIN_GOLD, ALL, NONE, DONE_LABEL,
  TASKS_TITLE, TASK_NOTE, PANEL_TITLE, PANEL_DESC, DEV_LABEL, SETTINGS_TITLE,
  SETTINGS_BODY, SETTINGS_HELP_TITLE, SETTINGS_HELP, DETAIL_BODY, DEV_EMPTY,
- ACCOUNT, PASSWORD, SAVE, ACCOUNT_LABEL, PASSWORD_LABEL,
  SORTIE_MODE_STORY, SORTIE_MODE_SIDE, SORTIE_MODE_ACTIVITY,
  SORTIE_MODE_CHALLENGE, SORTIE_ACTION,
  SORTIE_DIFF_NORMAL, SORTIE_DIFF_HARD, SORTIE_TARGET_CAPTION,
@@ -75,7 +74,7 @@ callback = C.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
  100, 101, 102, 103, 104, 106, 108, 109, 111, 112, 113, 114, 115, 127, 128,
  129, 131, 132, 133, 134, 135, 136, 137, 138, 139, 116, 117, 118, 119, 120,
  121, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153,
-  154, 155, 156, 157, 158, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170)
+  160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170)
 TASKS = [CHECK_LOGIN, CHECK_GUILD, CHECK_PET, CHECK_SORTIE, CHECK_WORK,
          CHECK_SUMMON, CHECK_QUEST, CHECK_MARKET, CHECK_SAUSAGE]
 TASK_NAMES = ["登录", "公会", "培欲", "出击", "打工", "召唤", "任务", "市集", "香肠伯"]
@@ -90,7 +89,7 @@ SORTIE_PANEL = SORTIE_MODES + [SORTIE_ACTION] + SORTIE_DIFFS + SORTIE_TARGETS
 MARKET_LABELS = ["20%OFF 银酒铃", "50%OFF 银酒铃", "20%OFF 金酒铃",
                  "50%OFF 金酒铃", "金币 银酒铃", "金币 金酒铃"]
 OWNER_BUTTONS = [TAB_DAILY, TAB_SETTINGS, CONNECT, REFRESH, DIAGNOSE, CLEAR,
-                 BROWSE, LOGIN, ALL, NONE, SAVE] + TASKS + MARKET_OPTIONS + SORTIE_MODES + [SORTIE_ACTION] + SORTIE_DIFFS
+                 BROWSE, LOGIN, ALL, NONE] + TASKS + MARKET_OPTIONS + SORTIE_MODES + [SORTIE_ACTION] + SORTIE_DIFFS
 REMOVED = [105, 107, 110, 113, 122, 123, 124, 125, 126, 144, 149]
 LB_GETCURSEL, LB_GETTEXT, LB_GETTEXTLEN, LB_GETCOUNT = range(0x188, 0x18c)
 BM_GETCHECK, BM_CLICK = 0xF0, 0xF5
@@ -709,12 +708,6 @@ def test(adb, appdata):
     assert Path(read(PATH)) == adb, read(PATH)
     wait(lambda: enabled(REFRESH), "startup idle")
     assert visible(LOGIN) and not enabled(LOGIN)
-    assert visible(ACCOUNT) and visible(PASSWORD) and visible(SAVE)
-    assert visible(ACCOUNT_LABEL) and visible(PASSWORD_LABEL)
-    assert read(ACCOUNT) == "" and read(PASSWORD) == ""
-    assert "已载入保存的登录账号。" not in read(LOG), "isolated LOCALAPPDATA must start without saved credentials"
-    assert ctrl_text(ACCOUNT_LABEL) == "账号" and ctrl_text(PASSWORD_LABEL) == "密码"
-    assert ctrl_text(SAVE) == "保存" and enabled(SAVE)
     assert ctrl_text(HEADER) == "MaaXXL"
     assert ctrl_text(TAB_DAILY) == "日常" and ctrl_text(TAB_SETTINGS) == "设置"
     assert ctrl_text(LOGIN) == "运行任务"
@@ -749,9 +742,6 @@ def test(adb, appdata):
     dev_style = style(DEVICES)
     assert dev_style & 0x1 and dev_style & 0x10 and dev_style & 0x40 and dev_style & 0x10000
     assert class_name(PATH) == "Edit" and class_name(PORT) == "Edit"
-    assert class_name(ACCOUNT) == "Edit" and class_name(PASSWORD) == "Edit"
-    assert style(PASSWORD) & 0x20, "password field must use ES_PASSWORD"
-    assert not (style(ACCOUNT) & 0x20), "account field must stay visible"
     for i, expected in [(SETTINGS_TITLE, "连接设置"), (SETTINGS_HELP_TITLE, "使用说明")]:
         assert ctrl_text(i) == expected
     passed("native control classes, owner-draw styles, tab stops and log memo semantics")
@@ -762,9 +752,8 @@ def test(adb, appdata):
         assert rects[a][2] <= rects[b][0], (rects[a], rects[b])
     assert rects[TASKS_TITLE][1] < rects[CHECK_LOGIN][1] and rects[TASKS_TITLE][2] <= rects[CHECK_LOGIN][2]
     assert max(rects[i][2] for i in [CHECK_LOGIN, ALL, NONE]) < min(rects[i][0] for i in [PANEL_TITLE, PANEL_DESC, PATH_LABEL, PORT_LABEL, DONE_LABEL])
-    assert max(rects[i][2] for i in [PANEL_TITLE, PANEL_DESC, DEVICES, PATH_LABEL, PATH, BROWSE, PORT_LABEL, PORT, ACCOUNT_LABEL, ACCOUNT, PASSWORD_LABEL, PASSWORD, SAVE, CONNECT, REFRESH, DIAGNOSE, DONE_LABEL]) < rects[LOG][0]
-    assert rects[SAVE][3] <= rects[CONNECT][1], "credentials row sits above connection buttons"
-    assert rects[ACCOUNT_LABEL][1] >= rects[PORT][3] and rects[PASSWORD_LABEL][1] >= rects[PORT][3]
+    assert max(rects[i][2] for i in [PANEL_TITLE, PANEL_DESC, DEVICES, PATH_LABEL, PATH, BROWSE, PORT_LABEL, PORT, CONNECT, REFRESH, DIAGNOSE, DONE_LABEL]) < rects[LOG][0]
+    assert rects[PORT][3] <= rects[CONNECT][1], "port row sits above connection buttons"
     scale = dpi_scale()
     assert rects[LOG][0] > rects[TAB_SETTINGS][0] and rects[LOG][3] > ch - round(110 * scale)
     ys = [rects[i][1] for i in TASKS]
@@ -796,8 +785,6 @@ def test(adb, appdata):
     for needle in ["【待开发】", "尚未接入真实流程", "不会向模拟器发送任何操作"]:
         assert needle not in detail, needle
     assert visible(LOGIN) and not enabled(LOGIN) and not visible(DEVICES) and not visible(PATH) and not visible(DEV_LABEL)
-    for i in [ACCOUNT_LABEL, ACCOUNT, PASSWORD_LABEL, PASSWORD, SAVE]:
-        assert not visible(i), (i, "credentials row hides for non-login tasks")
     assert send(CHECK_GUILD, BM_GETCHECK) == 1 and send(CHECK_LOGIN, BM_GETCHECK) == 1
     check_visible_layout("daily-guild")
     screenshot("ui-daily-guild.png")
@@ -844,8 +831,7 @@ def test(adb, appdata):
     assert "在“日常”页勾选任务（可多选）后点击“运行任务”" in settings_help
     assert "顺序为 登录 → 公会 → 任务 → 打工 → 香肠伯 → 召唤 → 市集 → 出击" in settings_help
     assert "公会只确认每日免费签到收据并领取一次达标档位奖励，不许愿、不捐献、不参与公会战。" in settings_help
-    for i in TASKS + MARKET_OPTIONS + SORTIE_PANEL + [ALL, NONE, TASKS_TITLE, PANEL_TITLE, PANEL_DESC, DETAIL_BODY, DEV_LABEL, DEVICES,
-                      ACCOUNT_LABEL, ACCOUNT, PASSWORD_LABEL, PASSWORD, SAVE]:
+    for i in TASKS + MARKET_OPTIONS + SORTIE_PANEL + [ALL, NONE, TASKS_TITLE, PANEL_TITLE, PANEL_DESC, DETAIL_BODY, DEV_LABEL, DEVICES]:
         assert not visible(i), (i, "should be hidden on settings tab")
     assert visible(LOGIN) and not enabled(LOGIN), "run task stays visible but disabled on settings"
     for i in [PATH_LABEL, PATH, BROWSE, PORT_LABEL, PORT, CONNECT, REFRESH, DIAGNOSE]:
@@ -925,12 +911,11 @@ def test(adb, appdata):
     (clear / "slow").touch()
     click(LOGIN)
     wait(lambda: not enabled(REFRESH), "login running", 4)
-    assert "自动账号密码登录未配置" in read(LOG)
     assert not enabled(ALL) and not enabled(NONE) and not enabled(CONNECT) and not enabled(LOGIN)
     assert enabled(CHECK_GUILD) and enabled(CLEAR), "tasks and clear remain responsive while waiting"
     log_has("登录流程完成：已进入 XXL 游戏大厅（1080×1920）。", 15)
     log_has("本次启动：XXL 正式版（com.nightfun.xxlwoofia）。")
-    log_has("更新确认点击 0 次，点击 TAP TO START 1 次，弹窗点击 0 次，弹窗返回 0 次，账号密码自动登录 0 次。")
+    log_has("更新确认点击 0 次，点击 TAP TO START 1 次，弹窗点击 0 次，弹窗返回 0 次。")
     assert (clear / "title_tapped").read_text() == "540 1765"
     assert not (clear / "tapped").exists() and not (clear / "unknown_tap").exists()
     (clear / "slow").unlink(missing_ok=True)
@@ -945,7 +930,7 @@ def test(adb, appdata):
     for name in ["tapped", "title_tapped", "slow", "unknown_tap"]:
         (clear / name).unlink(missing_ok=True)
     click(LOGIN)
-    log_has("更新确认点击 1 次，点击 TAP TO START 1 次，弹窗点击 0 次，弹窗返回 0 次，账号密码自动登录 0 次。", 15)
+    log_has("更新确认点击 1 次，点击 TAP TO START 1 次，弹窗点击 0 次，弹窗返回 0 次。", 15)
     assert (clear / "tapped").read_text() == "540 1000", (clear / "tapped").read_text()
     assert (clear / "title_tapped").read_text() == "540 1765"
     assert "登录流程完成：已进入 XXL 游戏大厅（1080×1920）。" in read(LOG)
@@ -960,7 +945,7 @@ def test(adb, appdata):
     (clear / "popup").touch()
     click(LOGIN)
     log_has("登录流程完成：已进入 XXL 游戏大厅（1080×1920）。", 15)
-    log_has("弹窗点击 2 次，弹窗返回 0 次，账号密码自动登录 0 次。", 15)
+    log_has("弹窗点击 2 次，弹窗返回 0 次。", 15)
     assert (clear / "title_tapped").read_text() == "540 1765"
     assert (clear / "popup_ticked").read_text() == "450 1820"
     assert (clear / "popup_closed").read_text() == "63 1811"
@@ -977,7 +962,7 @@ def test(adb, appdata):
     (clear / "popup_prechecked").touch()
     click(LOGIN)
     log_has("登录流程完成：已进入 XXL 游戏大厅（1080×1920）。", 15)
-    log_has("弹窗点击 1 次，弹窗返回 0 次，账号密码自动登录 0 次。", 15)
+    log_has("弹窗点击 1 次，弹窗返回 0 次。", 15)
     assert not (clear / "popup_ticked").exists(), "checked checkbox must not be tapped"
     assert (clear / "popup_closed").read_text() == "63 1811"
     assert not (clear / "unknown_tap").exists()
@@ -1000,34 +985,6 @@ def test(adb, appdata):
         (clear / name).unlink(missing_ok=True)
     wait(lambda: enabled(REFRESH) and enabled(LOGIN), "platform form login idle")
     passed("platform member login form errors and pauses without clicking login or verification")
-
-    # Credentials UI: validation messages, masked password and DPAPI save under isolated LOCALAPPDATA.
-    click(CLEAR)
-    wait(lambda: read(LOG) == "", "log cleared for credentials flow")
-    saved_file = appdata / "MaaXXL" / "credentials.dat"
-    click(SAVE)
-    log_has("失败：账号不能为空，且仅支持不含空格的半角字母、数字和符号。")
-    edit(ACCOUNT, "player@example.com")
-    edit(PASSWORD, "short")
-    click(SAVE)
-    log_has("失败：密码需为 8~20 位英数混合，可含符号，不含空格。")
-    assert not saved_file.exists(), "invalid credentials must not be written"
-    edit(PASSWORD, "Abcd1234!")
-    click(SAVE)
-    log_has("账号密码已保存（Windows DPAPI 保护，仅当前用户可解密）。")
-    wait(lambda: saved_file.exists(), "credentials file saved")
-    raw = saved_file.read_bytes()
-    assert len(raw) > 0 and b"player@example.com" not in raw and b"Abcd1234!" not in raw, "saved credentials must be encrypted"
-    assert read(ACCOUNT) == "player@example.com"
-    edit(PASSWORD, "short")
-    assert enabled(LOGIN)
-    click(LOGIN)
-    log_has("失败：密码需为 8~20 位英数混合，可含符号，不含空格。")
-    assert enabled(LOGIN), "invalid credentials are rejected before starting a task"
-    assert not (clear / "unknown_tap").exists(), "invalid credentials must not touch the device"
-    edit(ACCOUNT, "")
-    edit(PASSWORD, "")
-    passed("credentials row validates, masks password and saves DPAPI-encrypted file; invalid login stops early")
 
     # 市集 task: market option checkboxes only appear on its daily panel and default to off.
     click(CLEAR)
@@ -1323,8 +1280,6 @@ def test(adb, appdata):
     detail = read(DETAIL_BODY)
     for needle in ["只领取进度 20 宝箱（20 体力）与“一键领取”", "不会重复点击", "随后运行出击即可使用领取到的体力"]:
         assert needle in detail, needle
-    for i in [ACCOUNT_LABEL, ACCOUNT, PASSWORD_LABEL, PASSWORD, SAVE]:
-        assert not visible(i), (i, "credentials row hides for quest panel")
     check_visible_layout("daily-quest")
     screenshot("ui-daily-quest.png")
     passed("quest panel: description, no options, layout, check toggle and run enablement")
