@@ -49,28 +49,42 @@ def package_number(path):
     return 0
 
 
-def save_package(project, executable, revision):
+def save_package(project, executable, revision, channels):
     binary = executable.read_bytes()
     if not binary.startswith(b"MZ"):
         raise ValueError("缺少有效的 Windows 程序，保留旧包")
     if not re.fullmatch("[0-9a-f]{40}", revision):
         raise ValueError("无效的源码提交号")
     digest = hashlib.sha256(binary).hexdigest()
+    files = {"MaaXXL.exe": binary, "MaaXXL-resources.zip": (channels / "MaaXXL-resources.zip").read_bytes()}
+    for kind, name in (("program", "MaaXXL.exe"), ("resources", "MaaXXL-resources.zip")):
+        index = f"{kind}.json"
+        files[index] = (channels / index).read_bytes()
+        manifest = json.loads(files[index])
+        if (manifest["kind"] != kind or manifest["size"] != len(files[name])
+                or manifest["sha256"] != hashlib.sha256(files[name]).hexdigest()):
+            raise ValueError(f"{name} 与更新清单不匹配，保留旧包")
+    with ZipFile(channels / "MaaXXL-resources.zip") as resources:
+        version = resources.read("VERSION").decode("utf-8")
+        if (version != json.loads(files["resources.json"])["version"]
+                or len(resources.namelist()) < 2 or resources.testzip() is not None):
+            raise BadZipFile("资源包校验失败")
     notes = f"""# MaaXXL · Windows x64
 
-解压到独立文件夹，双击 MaaXXL.exe。首次运行前请查看项目说明。
+完整解压外层 ZIP，双击 MaaXXL.exe。程序内置识别模板，无需安装同版本资源。
+MaaXXL-resources.zip 是配套资源包（v{version}），请与 resources.json 放在一起并保留原样。
+program.json 对应 MaaXXL.exe。仅在有更高版本时通过「设置 → 更新」选择对应本地包。
 如需回退，请退出程序，再解压并运行保留的上一版。各版本共用本机用户设置。
 
 - 源码提交 `{revision}`
 - MaaXXL.exe SHA-256 `{digest}`
 - 项目来源及许可见 NOTICE 和 LICENSE。游戏素材版权归原权利方所有。
 """
-    files = {
-        "MaaXXL.exe": binary,
+    files.update({
         "README.md": notes.encode("utf-8"),
         "LICENSE": (ROOT / "LICENSE").read_bytes(),
         "NOTICE": (ROOT / "NOTICE").read_bytes(),
-    }
+    })
     with delivery_lock(project):
         return publish(project / "完成", revision, files)
 
@@ -122,15 +136,16 @@ def build():
     # Use the actual Cargo artifact even if CARGO_BUILD_TARGET is configured.
     result = subprocess.run(
         ["cargo", "build", "--release", "--locked", "--offline", "--bin", "maa-xxl",
+         "--example", "update_package",
          "--target-dir", str(ROOT / "target"), "--message-format=json-render-diagnostics"],
         cwd=ROOT, check=True, stdout=subprocess.PIPE,
     )
+    artifacts = {}
     for line in result.stdout.splitlines():
         message = json.loads(line)
-        if (message["reason"] == "compiler-artifact" and message["target"]["name"] == "maa-xxl"
-                and message.get("executable")):
-            return Path(message["executable"])
-    raise RuntimeError("Cargo 没有返回 MaaXXL 可执行文件")
+        if message["reason"] == "compiler-artifact" and message.get("executable"):
+            artifacts[message["target"]["name"]] = Path(message["executable"])
+    return artifacts["maa-xxl"], artifacts["update_package"]
 
 
 def main():
@@ -138,10 +153,14 @@ def main():
     if common.name != ".git" or not common.is_dir():
         raise RuntimeError("无法确认项目根目录")
     revision = clean_revision()
-    executable = build()
-    if clean_revision() != revision:
-        raise RuntimeError("构建期间版本已更换，保留旧包")
-    final = save_package(common.parent, executable, revision)
+    executable, generator = build()
+    with tempfile.TemporaryDirectory(dir=ROOT / "target") as folder:
+        channels = Path(folder)
+        subprocess.run([generator, "program", channels, executable], check=True)
+        subprocess.run([generator, "resources", channels], check=True)
+        if clean_revision() != revision:
+            raise RuntimeError("构建期间版本已更换，保留旧包")
+        final = save_package(common.parent, channels / "MaaXXL.exe", revision, channels)
     print(final)
     print("ZIP SHA-256", hashlib.sha256(final.read_bytes()).hexdigest())
 

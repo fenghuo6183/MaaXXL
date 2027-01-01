@@ -1,4 +1,5 @@
 import hashlib
+import json
 from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
@@ -19,9 +20,20 @@ class PackageTests(unittest.TestCase):
         self.output = self.project / "完成"
         self.exe = self.project / "maa-xxl.exe"
         self.exe.write_bytes(b"MZ-test-fixture")
+        self.channels = self.project / "channels"
+        self.channels.mkdir()
+        self.resource = self.channels / "MaaXXL-resources.zip"
+        with ZipFile(self.resource, "w") as archive:
+            archive.writestr("VERSION", "1.0.0")
+            archive.writestr("guild/title.png", b"test-template")
+        for kind, path in (("resources", self.resource), ("program", self.exe)):
+            data = path.read_bytes()
+            manifest = dict(kind=kind, version="1.0.0", size=len(data),
+                            sha256=hashlib.sha256(data).hexdigest())
+            (self.channels / f"{kind}.json").write_text(json.dumps(manifest), encoding="utf-8")
 
     def save(self, number):
-        return save_package(self.project, self.exe, str(number) * 40)
+        return save_package(self.project, self.exe, str(number) * 40, self.channels)
 
     def test_fourth_save_replaces_only_the_first_package(self):
         first, second, third = [self.save(i) for i in range(1, 4)]
@@ -30,11 +42,27 @@ class PackageTests(unittest.TestCase):
         self.assertEqual(set(self.output.iterdir()), {second, third, fourth})
         with ZipFile(fourth) as archive:
             self.assertIsNone(archive.testzip())
-            self.assertEqual(set(archive.namelist()), {"MaaXXL.exe", "README.md", "LICENSE", "NOTICE"})
+            self.assertEqual(set(archive.namelist()), {
+                "MaaXXL.exe", "README.md", "LICENSE", "NOTICE",
+                "MaaXXL-resources.zip", "program.json", "resources.json",
+            })
+            self.assertEqual(archive.read("MaaXXL-resources.zip"), self.resource.read_bytes())
+            for name in ("program.json", "resources.json"):
+                self.assertEqual(archive.read(name), (self.channels / name).read_bytes())
             self.assertEqual(archive.read("MaaXXL.exe"), self.exe.read_bytes())
             notes = archive.read("README.md").decode("utf-8")
             self.assertIn("4" * 40, notes)
             self.assertIn(hashlib.sha256(self.exe.read_bytes()).hexdigest(), notes)
+
+    def test_missing_or_corrupt_resources_never_replace_a_good_delivery(self):
+        versions = {self.save(i) for i in range(1, 4)}
+        self.resource.write_bytes(b"broken")
+        with self.assertRaises(ValueError):
+            self.save(4)
+        self.resource.unlink()
+        with self.assertRaises(FileNotFoundError):
+            self.save(4)
+        self.assertEqual(set(self.output.iterdir()), versions)
 
     def test_excludes_user_files_and_sorts_by_save_order_not_modification_time(self):
         first, second, third = [self.save(i) for i in range(1, 4)]
