@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>伙伴图鉴 · MaaXXL</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f5fa;color:#1f2839;font:15px/1.5 "Microsoft YaHei UI",sans-serif}main,header>div{max-width:1530px;margin:auto;padding:0 4%}header{background:#fff;border-bottom:1px solid #d8deea}header>div{display:flex;align-items:center;gap:24px;padding-block:20px}h1{font-size:22px;letter-spacing:.02em;margin:0}header b{font-size:14px;color:#4656ab;letter-spacing:.08em}span,small,p{color:#586581}small{font:13px/1.6 Consolas,monospace}h2{font-size:18px;margin:0 0 13px;display:flex;justify-content:space-between;align-items:center}input,button,select{font:inherit;background:#fff;color:inherit;border:1px solid #c8cee0;border-radius:8px;padding:9px 15px}button,select{cursor:pointer}button:hover{border-color:#5260b2}button[aria-pressed=true]{background:#4655a4;border-color:#4655a4;color:white}nav{display:flex;position:sticky;top:0;background:#f4f5fafc;flex-wrap:wrap;gap:9px;padding:20px 0;z-index:1;align-items:center}input{flex:1;min-width:180px}#grid{display:grid;gap:20px;grid-template-columns:repeat(auto-fill,minmax(min(100%,278px),1fr));padding-bottom:45px}article{padding:17px;border-radius:14px;border:1px solid #e0e4ee;background:white}section{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:11px}a{color:#334367;text-decoration:none;text-align:center;font-size:14px}img{display:block;width:100%;aspect-ratio:256/568;background:#e8ebf4;object-fit:contain;border-radius:7px;margin-bottom:6px}a:hover img{outline:3px solid #7083d2}#count{margin:0 0 15px}#info{margin-left:auto;text-align:right}p{margin:20px 0 0}a em{display:block;color:#65718b;font:11px Consolas,monospace}a:focus-visible,button:focus-visible,input:focus-visible{outline:3px solid #5567be;outline-offset:2px}
+</style>
+<header><div><b>MaaXXL</b><h1>伙伴图鉴</h1><span id="info"></span></div></header>
+<main><p>本机素材库 · 点卡面查看原图。造型收录与账号持有、解锁和当前着装分别判断。</p>
+<nav><input type="search" placeholder="搜索伙伴名称或编号" aria-label="搜索伙伴名称或编号" id="search"><button aria-pressed="true">初始</button><button aria-pressed="false">初始与脱衣</button><button aria-pressed="false">全部造型</button><select id="group" aria-label="编号范围"><option value="">全部编号</option></select></nav>
+<div id="count" role="status"></div><div id="grid"></div></main>
+<script>
+const cards=__DATA__, $=id=>document.getElementById(id), buttons=[...document.querySelectorAll('button')];
+let mode=0;
+const ids=[...new Set(cards.map(c=>c.id))];
+$('info').textContent=ids.length+' 位伙伴  ·  '+cards.length+' 张卡面';
+for (const block of new Set(ids.map(i=>String(i).slice(0,3)))) $('group').add(new Option(block+'xx',block));
+function el(tag,txt){let e=document.createElement(tag);if(txt)e.textContent=txt;return e}
+function render(){
+ let q=$('search').value.trim().toLowerCase(),group=$('group').value,people=0,total=0;
+ let frag=document.createDocumentFragment();
+ for (const id of ids){
+  const rows=cards.filter(c=>c.id===id && (!mode ? c.slot===0 : mode===2 || ['初始','脱衣'].includes(c.kind)));
+  if(!String(id).startsWith(group)||!(rows[0].name+' '+id).toLowerCase().includes(q))continue;
+  const box=el('article'),title=el('h2',rows[0].name),parts=el('section');
+  title.append(el('small','#'+id));box.append(title,parts);frag.append(box);people++;
+  for(const r of rows){
+    const a=el('a'),im=el('img');im.alt=r.name+' · '+r.label;im.loading='lazy';im.src=r.url;a.href=r.url;a.target='_blank';a.rel='noopener';a.append(im,el('div',r.label),el('em','cs'+id+'_'+r.slot));parts.append(a);total++;
+  }
+  if(mode===1&&rows.length===1)parts.append(el('span','未核实脱衣造型'));
+ }
+ $('grid').replaceChildren(frag);$('count').textContent=people?people+' 位伙伴 · 当前显示 '+total+' 张卡面':'没有找到匹配的伙伴，请检查名称或编号';
+}
+buttons.forEach((b,i)=>b.onclick=()=>{mode=i;buttons.forEach(x=>x.setAttribute('aria-pressed',x===b));render()});
+$('search').oninput=$('group').onchange=render;render();
+</script></html>
