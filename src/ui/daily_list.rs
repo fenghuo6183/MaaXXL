@@ -1,7 +1,10 @@
 //! The list decides membership only. The existing run order and checkbox state stay separate.
 use super::*;
 use windows_sys::Win32::UI::{
-    Controls::SetScrollInfo,
+    Controls::{
+        SetScrollInfo, TOOLTIPS_CLASSW, TTF_IDISHWND, TTF_SUBCLASS, TTM_ADDTOOLW, TTS_ALWAYSTIP,
+        TTS_NOPREFIX, TTTOOLINFOW,
+    },
     Input::KeyboardAndMouse::{ReleaseCapture, SetCapture},
 };
 
@@ -90,6 +93,43 @@ impl DailyList {
 }
 
 impl App {
+    pub(super) unsafe fn task_tooltips(&self) {
+        // Windows owns the popup for the lifetime of the main window.
+        let tip = CreateWindowExW(
+            WS_EX_TOPMOST | WS_EX_NOACTIVATE,
+            TOOLTIPS_CLASSW,
+            ptr::null(),
+            WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX,
+            0,
+            0,
+            0,
+            0,
+            self.hwnd,
+            ptr::null_mut(),
+            GetModuleHandleW(ptr::null()),
+            ptr::null(),
+        );
+        if tip.is_null() {
+            return;
+        }
+        for id in std::iter::once(ADD_TASK).chain(REMOVE_TASK..CONTROL_LIMIT) {
+            let tool = TTTOOLINFOW {
+                cbSize: mem::size_of::<TTTOOLINFOW>() as u32,
+                uFlags: TTF_IDISHWND | TTF_SUBCLASS,
+                hwnd: self.hwnd,
+                uId: self.control(id) as usize,
+                lpszText: if id == ADD_TASK {
+                    w!("添加任务")
+                } else {
+                    w!("从列表移除")
+                }
+                .cast_mut(),
+                ..mem::zeroed()
+            };
+            SendMessageW(tip, TTM_ADDTOOLW, 0, &tool as *const _ as isize);
+        }
+    }
+
     pub(super) unsafe fn refresh_add_task(&self) {
         let combo = self.control(ADD_TASK);
         SendMessageW(combo, CB_RESETCONTENT, 0, 0);
@@ -264,13 +304,23 @@ impl App {
                 h: 26,
             },
         );
+        // A ComboBox includes the popup in its requested height. Account for
+        // the native frame so the closed face matches the adjacent buttons.
+        let combo = self.control(ADD_TASK);
+        let mut rc = mem::zeroed::<RECT>();
+        GetWindowRect(combo, &mut rc);
+        let field = SendMessageW(combo, CB_GETITEMHEIGHT, usize::MAX, 0);
+        let height = field + (sp(g.add_task.h) - (rc.bottom - rc.top)) as isize;
+        if height != field {
+            SendMessageW(combo, CB_SETITEMHEIGHT, usize::MAX, height);
+        }
+        SendMessageW(combo, CB_SETITEMHEIGHT, 0, sp(30) as isize);
+        SendMessageW(combo, CB_SETDROPPEDWIDTH, sp(144) as usize, 0);
         self.place(
             ADD_TASK,
             B4 {
-                x: g.left.right() - 102,
-                y: g.tasks_title_y - 1,
-                w: 90,
-                h: 280,
+                h: 320,
+                ..g.add_task
             },
         );
         let scroll_width = if self.daily.overflow() > 0 {
@@ -305,19 +355,66 @@ impl App {
                 B4 {
                     x: g.left.x + 10,
                     y,
-                    w: g.left.w - 68 - scroll_width,
+                    w: g.left.w - 56 - scroll_width,
                     h: g.row_h,
                 },
             );
             self.place(
                 REMOVE_TASK + index,
                 B4 {
-                    x: g.left.right() - 54 - scroll_width,
+                    x: g.left.right() - 42 - scroll_width,
                     y,
-                    w: 44,
+                    w: 32,
                     h: g.row_h,
                 },
             );
         }
+    }
+}
+
+// Keep native list navigation, cancellation and accessibility on the combo.
+// The closed face is a task action, independent of the highlighted menu item.
+pub(super) unsafe fn paint_add_task(hwnd: HWND, dc: HDC, _: &COMBOBOXINFO) {
+    let mut rc = mem::zeroed::<RECT>();
+    GetClientRect(hwnd, &mut rc);
+    let Some(app) = (GetWindowLongPtrW(GetParent(hwnd), GWLP_USERDATA) as *const App).as_ref()
+    else {
+        return;
+    };
+    app.paint_child_scene(dc, hwnd);
+    let rect = rect_logical(rc);
+    let enabled = IsWindowEnabled(hwnd) != 0;
+    let active = GetFocus() == hwnd || SendMessageW(hwnd, CB_GETDROPPEDSTATE, 0, 0) != 0;
+    let color = if !enabled {
+        FAINT
+    } else if active {
+        ACCENT_DEEP
+    } else {
+        INK
+    };
+    let gp = gfx(dc);
+    if !gp.is_null() {
+        if active && enabled {
+            gp_round_rect(
+                gp,
+                rect,
+                6.0,
+                Some((ACCENT_SOFT, 255)),
+                Some((ACCENT, 255, 1.0)),
+            );
+        }
+        let x = rect.right / 2;
+        let y = rect.bottom / 2;
+        let ring = RECT {
+            left: x - 10,
+            top: y - 10,
+            right: x + 10,
+            bottom: y + 10,
+        };
+        gp_ellipse(gp, ring, None, Some((color, 255, 1.6)));
+        let (x, y) = (x as f32, y as f32);
+        gp_line(gp, x - 5.0, y, x + 5.0, y, color, 255, 1.6);
+        gp_line(gp, x, y - 5.0, x, y + 5.0, color, 255, 1.6);
+        GdipDeleteGraphics(gp);
     }
 }

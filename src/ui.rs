@@ -228,18 +228,18 @@ const WM_DPICHANGED_RAW: u32 = 0x02E0;
 
 // Quiet MAA v2 palette (RGB tokens from docs/design/quiet-maa/tokens.json).
 // Content surfaces stay solid so wallpaper never competes with controls.
-const BG: u32 = rgb(243, 245, 248);
+const BG: u32 = rgb(246, 247, 251);
 const CARD: u32 = rgb(255, 255, 255);
 const INK: u32 = rgb(27, 36, 51);
-const INK_2: u32 = rgb(89, 102, 120);
+const INK_2: u32 = rgb(73, 81, 103);
 const MUTED: u32 = rgb(89, 102, 120);
 const FAINT: u32 = rgb(130, 144, 164);
-const ACCENT: u32 = rgb(37, 99, 199);
-const ACCENT_DARK: u32 = rgb(31, 87, 178);
-const ACCENT_DEEP: u32 = rgb(24, 78, 170);
-const ACCENT_SOFT: u32 = rgb(234, 242, 255);
+const ACCENT: u32 = rgb(82, 96, 178);
+const ACCENT_DARK: u32 = rgb(68, 81, 161);
+const ACCENT_DEEP: u32 = rgb(60, 72, 155);
+const ACCENT_SOFT: u32 = rgb(234, 237, 252);
 const ACCENT_SOFT2: u32 = rgb(242, 245, 249);
-const ACCENT_LINE: u32 = rgb(191, 213, 244);
+const ACCENT_LINE: u32 = rgb(195, 201, 238);
 const BORDER: u32 = rgb(220, 225, 232);
 const FIELD_BORDER: u32 = rgb(220, 225, 232);
 const PORT_BORDER: u32 = rgb(197, 206, 218);
@@ -249,8 +249,8 @@ const DISABLED_TEXT: u32 = rgb(154, 168, 186);
 const WARN: u32 = rgb(138, 83, 0);
 const WARN_DOT: u32 = rgb(208, 138, 22);
 const WARN_SOFT: u32 = rgb(255, 244, 223);
-// Keep the wallpaper feature, while making the content surfaces opaque.
-const GLASS_VEIL: u8 = 224;
+// Soften the wallpaper behind the open daily columns. Keep form fields opaque.
+const GLASS_VEIL: u8 = 208;
 const GLASS_BAR: u8 = 250;
 const GLASS_CARD: u8 = 255;
 const GLASS_BORDER: u8 = 255;
@@ -644,16 +644,12 @@ struct Geometry {
     rows_y: i32,
     row_step: i32,
     row_h: i32,
+    add_task: B4,
     all: B4,
     none: B4,
     panel_title_y: i32,
-    panel_desc_y: i32,
-    detail_box: B4,
-    dev_box: B4,
-    path_label_y: i32,
     path_box: B4,
     browse: B4,
-    port_label_y: i32,
     port_box: B4,
     connect: B4,
     refresh: B4,
@@ -676,21 +672,20 @@ struct Geometry {
     help_body: B4,
     footer_y: i32,
     login: B4,
-    done_caption_y: i32,
 }
 
 impl Geometry {
     fn new(w: i32, h: i32) -> Self {
-        let top = 92;
+        let top = 60;
         let footer_y = h - 58;
         let bottom = footer_y - 12;
+        let left_w = (((w as f32) * 0.225) as i32).clamp(244, 288);
         let login = B4 {
-            x: w - 24 - 192,
-            y: footer_y + 10,
-            w: 192,
-            h: 40,
+            x: 36,
+            y: footer_y + 8,
+            w: left_w - 24,
+            h: 42,
         };
-        let left_w = (((w as f32) * 0.21) as i32).clamp(244, 288);
         let right_w = (((w as f32) * 0.30) as i32).clamp(320, 404);
         let left = B4 {
             x: 24,
@@ -712,35 +707,35 @@ impl Geometry {
         };
         let tasks_title_y = top + 14;
         let rows_y = top + 54;
-        let all_y = bottom - 12 - 34;
+        let all_y = bottom - 56 - 34;
         let rows = TASK_CONTROLS.len() as i32;
         let avail = all_y - 10 - rows_y;
-        let row_step = (avail / rows).clamp(46, 60);
+        let row_step = (avail / rows).clamp(44, 50);
         let row_h = (row_step - 6).max(34);
-        let bw = (left.w - 24 - 8) / 2;
-        let all = B4 {
+        let add_task = B4 {
             x: left.x + 12,
             y: all_y,
-            w: bw,
+            w: 38,
             h: 34,
+        };
+        let bw = (left.w - 24 - add_task.w - 2 * 6) / 2;
+        let all = B4 {
+            x: add_task.right() + 6,
+            w: bw,
+            ..add_task
         };
         let none = B4 {
-            x: all.right() + 8,
-            y: all_y,
-            w: bw,
-            h: 34,
+            x: all.right() + 6,
+            ..all
         };
         let panel_title_y = top + 14;
-        let panel_desc_y = top + 46;
-        let content_top = top + 126;
         let done_box = B4 {
-            x: middle.x + 22,
-            y: bottom - 12 - 42,
-            w: (middle.w - 44).max(120),
-            h: 42,
+            x: login.x,
+            y: bottom - 42,
+            w: login.w,
+            h: 36,
         };
-        let done_caption_y = done_box.y - 26;
-        let content_bottom = done_caption_y - 8;
+        let content_bottom = bottom - 12;
         let buttons_y = content_bottom - 36;
         let connect = B4 {
             x: middle.x + 22,
@@ -761,42 +756,26 @@ impl Geometry {
             h: 36,
         };
         let port_row_y = buttons_y - 8 - 36;
-        let port_label_y = port_row_y - 20;
+        // Align both field labels with the instance and app selectors above.
+        let field_x = middle.x + 22 + 70;
+        let field_width = middle.right() - 22 - field_x;
         let port_box = B4 {
-            x: middle.x + 22,
+            x: field_x,
             y: port_row_y,
-            w: middle.w - 44,
+            w: field_width,
             h: 36,
         };
-        let path_row_y = port_label_y - 8 - 36;
-        let path_label_y = path_row_y - 20;
         let path_box = B4 {
-            x: middle.x + 22,
-            y: path_row_y,
-            w: (middle.w - 44 - 8 - 84).max(180),
+            x: field_x,
+            y: port_row_y - 8 - 36,
+            w: field_width - 8 - 84,
             h: 36,
         };
         let browse = B4 {
             x: path_box.right() + 8,
-            y: path_row_y,
+            y: path_box.y,
             w: 84,
             h: 36,
-        };
-        // Leave two compact rows for the instance, app and role selectors.
-        let dev_box_y = top + 158;
-        let dev_box_h = (path_label_y - 8 - dev_box_y)
-            .clamp(DEVICE_ROW + 2 * DEVICE_PAD, 2 * DEVICE_ROW + 2 * DEVICE_PAD);
-        let dev_box = B4 {
-            x: middle.x + 22,
-            y: dev_box_y,
-            w: middle.w - 44,
-            h: dev_box_h,
-        };
-        let detail_box = B4 {
-            x: middle.x + 22,
-            y: content_top,
-            w: middle.w - 44,
-            h: (bottom - 12 - content_top).max(160),
         };
         let report_title_y = top + 14;
         let log_box = B4 {
@@ -892,16 +871,12 @@ impl Geometry {
             rows_y,
             row_step,
             row_h,
+            add_task,
             all,
             none,
             panel_title_y,
-            panel_desc_y,
-            detail_box,
-            dev_box,
-            path_label_y,
             path_box,
             browse,
-            port_label_y,
             port_box,
             connect,
             refresh,
@@ -924,7 +899,6 @@ impl Geometry {
             help_body,
             footer_y,
             login,
-            done_caption_y,
         }
     }
 }
@@ -1565,6 +1539,8 @@ impl App {
             }
             let margin = if id == PATH || id == WALLPAPER_PATH {
                 10.0
+            } else if id == DETAIL_BODY {
+                0.0 // Already inset inside the task card.
             } else if id == LOG || id == SORTIE_CHAPTER || id == SORTIE_STAGE {
                 8.0
             } else {
@@ -1680,7 +1656,7 @@ impl App {
             (OPT_GOLD_50, w!("BUTTON"), "50%OFF 金酒铃", button),
             (OPT_COIN_SILVER, w!("BUTTON"), "金币 银酒铃", button),
             (OPT_COIN_GOLD, w!("BUTTON"), "金币 金酒铃", button),
-            (ADD_TASK, w!("COMBOBOX"), "", dropdown),
+            (ADD_TASK, w!("COMBOBOX"), "", dropdown | (CBS_OWNERDRAWFIXED | CBS_HASSTRINGS) as u32),
             (TASK_SCROLL, w!("SCROLLBAR"), "任务列表滚动条", WS_TABSTOP | SBS_VERT as u32),
             (ALL, w!("BUTTON"), "全选", button),
             (NONE, w!("BUTTON"), "清空", button),
@@ -1694,7 +1670,7 @@ impl App {
             (
                 SETTINGS_HELP,
                 w!("EDIT"),
-                "1. 在 MuMu 中开启本机 ADB 调试。\r\n2. 在“连接设置”中开启自动检测，或手动选择 adb.exe。\r\n3. 选择已启动的 MuMu 或列表中的设备。若装有多个 XXL 应用，请选定一个，再标记大号或小号。标记仅存本机，不会切换账号。关闭自动检测后可手动刷新或填写端口连接。\r\n4. 在“日常”页点“登录”核对设备。点任务名查看详情，点左侧方框勾选。点行尾“移除”可从列表移除任务，用“添加任务”加回，加回后须重新勾选。列表较长时可用滚轮、滚动条或按住任务名上下滑动。键盘可用回车查看、空格勾选。确认后点击右下角“运行所选任务”，顺序为 登录 → 公会 → 任务 → 打工 → 香肠伯 → 召唤 → 市集 → 出击，任一失败即停；市集付费项按需勾选，召唤与香肠伯仅用每日免费次数；公会已加入时只确认每日免费签到收据并领取一次达标档位奖励，未加入或入口无响应时跳过公会并继续后续任务（不自动加入/申请/创建），不许愿、不捐献、不参与公会战。\r\n5. “仅运行出击”只执行当前出击。请先选择模式与关卡（主线普通刷升级材料、困难刷角色碎片，留空自动选已解锁关卡；支线刷果冻工坊 LV1；活动速通「出包-4」）。\r\n6. 登录遇平台会员登录表单、滑块验证或已登入提示会报错暂停，请先在模拟器中手动登录后重试。\r\n7. 运行时锁定设备和任务设置。清空日常页右侧的日志不影响执行，底栏仍显示本轮进度。",
+                "1. 在 MuMu 中开启本机 ADB 调试。\r\n2. 在“连接设置”中开启自动检测，或手动选择 adb.exe。\r\n3. 选择已启动的 MuMu 或列表中的设备。若装有多个 XXL 应用，请选定一个，再标记大号或小号。标记仅存本机，不会切换账号。关闭自动检测后可手动刷新或填写端口连接。\r\n4. 在“日常”页点“登录”核对设备。点任务名查看详情，点左侧方框勾选。点行尾“×”可从列表移除任务，用列表下方的圆圈加号“添加任务”加回，加回后须重新勾选。列表较长时可用滚轮、滚动条或按住任务名上下滑动。键盘可用回车查看、空格勾选。确认后点击左下角“运行所选任务”，顺序为 登录 → 公会 → 任务 → 打工 → 香肠伯 → 召唤 → 市集 → 出击，任一失败即停；市集付费项按需勾选，召唤与香肠伯仅用每日免费次数；公会已加入时只确认每日免费签到收据并领取一次达标档位奖励，未加入或入口无响应时跳过公会并继续后续任务（不自动加入/申请/创建），不许愿、不捐献、不参与公会战。\r\n5. “仅运行出击”只执行当前出击。请先选择模式与关卡（主线普通刷升级材料、困难刷角色碎片，留空自动选已解锁关卡；支线刷果冻工坊 LV1；活动速通「出包-4」）。\r\n6. 登录遇平台会员登录表单、滑块验证或已登入提示会报错暂停，请先在模拟器中手动登录后重试。\r\n7. 运行时锁定设备和任务设置。清空日常页右侧的日志不影响执行，底栏仍显示本轮进度。",
                 memo,
             ),
             (DETAIL_BODY, w!("EDIT"), "", memo),
@@ -1742,7 +1718,7 @@ impl App {
             if child.is_null() {
                 return Err("无法创建窗口控件。".into());
             }
-            if class == w!("BUTTON") || id == PORT {
+            if class == w!("BUTTON") || matches!(id, PORT | ADD_TASK) {
                 self.attach_widget(child, id);
             }
         }
@@ -1753,6 +1729,7 @@ impl App {
             self.set(REMOVE_TASK + i, &format!("移除{}", task.name));
         }
         self.refresh_add_task();
+        self.task_tooltips();
         SendMessageW(self.control(CHECK_LOGIN), BM_SETCHECK, BST_CHECKED, 0);
         let auto = load_auto_detect();
         set_check_state(AUTO_DETECT, auto);
@@ -1778,7 +1755,7 @@ impl App {
 
     unsafe fn apply_visibility(&self) {
         let mut visible = [false; CONTROL_LIMIT];
-        visible[HEADER] = true;
+        // The native title bar already names the application.
         visible[RUN_STATUS] = true;
         for id in TABS {
             visible[id] = true;
@@ -1991,7 +1968,7 @@ impl App {
             self.set(PANEL_TITLE, "任务列表为空");
             self.set(
                 PANEL_DESC,
-                "在左侧“添加任务”中选择任务，再勾选本次要运行的项目。",
+                "点左侧圆圈加号“添加任务”，选择任务，再勾选本次要运行的项目。",
             );
             self.layout();
             self.enable_actions();
@@ -2047,14 +2024,14 @@ impl App {
         let geo = Geometry::new(w, h);
         self.daily.resize(&geo);
         self.apply_visibility();
-        self.place_topbar();
+        self.place_topbar(w);
         self.place(LOGIN, geo.login);
         self.place(
             RUN_STATUS,
             B4 {
-                x: 24,
-                y: geo.footer_y + 10,
-                w: geo.login.x - 40,
+                x: geo.middle.x + 22,
+                y: geo.footer_y + 8,
+                w: geo.right.right() - geo.middle.x - 22,
                 h: 44,
             },
         );
@@ -2118,52 +2095,19 @@ impl App {
         self.place(DEV_EMPTY, field.inset(12, (field.h - 24) / 2));
     }
 
-    unsafe fn place_topbar(&self) {
-        self.place(
-            HEADER,
-            B4 {
-                x: 70,
-                y: 10,
-                w: 100,
-                h: 32,
-            },
-        );
-        self.place(
-            TAB_DAILY,
-            B4 {
-                x: 24,
-                y: 44,
-                w: 76,
-                h: 38,
-            },
-        );
-        self.place(
-            TAB_BATTLE,
-            B4 {
-                x: 108,
-                y: 44,
-                w: 112,
-                h: 38,
-            },
-        );
-        self.place(
-            TAB_TOOLS,
-            B4 {
-                x: 228,
-                y: 44,
-                w: 76,
-                h: 38,
-            },
-        );
-        self.place(
-            TAB_SETTINGS,
-            B4 {
-                x: 312,
-                y: 44,
-                w: 76,
-                h: 38,
-            },
-        );
+    unsafe fn place_topbar(&self, w: i32) {
+        let width = (w - 48 - 3 * 8) / 4;
+        for (i, id) in TABS.into_iter().enumerate() {
+            self.place(
+                id,
+                B4 {
+                    x: 24 + i as i32 * (width + 8),
+                    y: 4,
+                    w: width,
+                    h: 46,
+                },
+            );
+        }
     }
 
     fn battle_box(g: &Geometry) -> B4 {
@@ -2341,6 +2285,44 @@ impl App {
         self.place_devices(g.set_devices);
     }
 
+    // STATIC wraps at physical pixel boundaries. Measure using its actual font
+    // before placing either the controls or the painted card behind them.
+    unsafe fn task_panel(&self, g: &Geometry) -> (B4, B4) {
+        let width = g.middle.w - 44;
+        let dc = GetDC(self.hwnd);
+        let old = SelectObject(dc, self.fonts().regular);
+        let mut bounds = RECT {
+            right: sp(width),
+            ..mem::zeroed()
+        };
+        let mut text = wide(&self.text(PANEL_DESC));
+        let height = DrawTextW(
+            dc,
+            text.as_mut_ptr(),
+            -1,
+            &mut bounds,
+            DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX | DT_EDITCONTROL,
+        );
+        SelectObject(dc, old);
+        ReleaseDC(self.hwnd, dc);
+        let desc = B4 {
+            x: g.middle.x + 22,
+            y: g.panel_title_y + 32,
+            w: width,
+            h: (height as f32 / self.scale.get()).ceil() as i32,
+        };
+        let mut y = desc.bottom() + 12;
+        let h = if self.focus_task.get() == 0 {
+            // The instance row and the app/role row sit above the device list.
+            y += 66;
+            let rows = ((g.path_box.y - 8 - y - 2 * DEVICE_PAD) / DEVICE_ROW).max(1);
+            rows * DEVICE_ROW + 2 * DEVICE_PAD
+        } else {
+            g.middle.bottom() - 12 - y
+        };
+        (desc, B4 { y, h, ..desc })
+    }
+
     unsafe fn layout_daily(&self, w: i32, h: i32) {
         let g = Geometry::new(w, h);
         self.layout_daily_list(&g);
@@ -2355,38 +2337,24 @@ impl App {
                 h: 26,
             },
         );
-        self.place(
-            PANEL_DESC,
-            B4 {
-                x: g.middle.x + 22,
-                y: g.panel_desc_y,
-                w: g.middle.w - 44,
-                h: 44,
-            },
-        );
+        let (desc, content) = self.task_panel(&g);
+        self.place(PANEL_DESC, desc);
         if self.focus_task.get() == 0 {
-            self.place_picker(g.dev_box, true);
-            self.place_devices(g.dev_box);
-            self.place(
-                PATH_LABEL,
-                B4 {
-                    x: g.middle.x + 22,
-                    y: g.path_label_y,
-                    w: 200,
-                    h: 20,
-                },
-            );
+            self.place_picker(content, true);
+            self.place_devices(content);
+            for (id, field) in [(PATH_LABEL, g.path_box), (PORT_LABEL, g.port_box)] {
+                self.place(
+                    id,
+                    B4 {
+                        x: desc.x,
+                        y: field.y + 8,
+                        w: 68,
+                        h: 20,
+                    },
+                );
+            }
             self.place(PATH, g.path_box.inset(10, 4));
             self.place(BROWSE, g.browse);
-            self.place(
-                PORT_LABEL,
-                B4 {
-                    x: g.middle.x + 22,
-                    y: g.port_label_y,
-                    w: 200,
-                    h: 20,
-                },
-            );
             self.place_port(g.port_box);
             self.place(CONNECT, g.connect);
             self.place(REFRESH, g.refresh);
@@ -2394,24 +2362,18 @@ impl App {
             self.place(
                 DONE_LABEL,
                 B4 {
-                    x: g.done_box.x + 38,
-                    y: g.done_box.y + 11,
-                    w: (g.done_box.w - 52).max(60),
+                    x: g.done_box.x + 81,
+                    y: g.done_box.y + 9,
+                    w: g.done_box.w - 84,
                     h: 20,
                 },
             );
         } else {
-            let inner = g.detail_box.inset(10, 10);
+            let inner = content.inset(10, 10);
             if self.focus_task.get() == 7 {
-                self.place(
-                    DETAIL_BODY,
-                    B4 {
-                        x: inner.x,
-                        y: inner.y,
-                        w: inner.w,
-                        h: 92,
-                    },
-                );
+                // Reserve three option rows, then let the instructions use the rest.
+                let note_h = (inner.h - 3 * 42).min(152);
+                self.place(DETAIL_BODY, B4 { h: note_h, ..inner });
                 let gap = 10;
                 // Leave one logical pixel so per-edge DPI rounding never spills past DETAIL_BODY.
                 let col_w = ((inner.w - gap) / 2 - 1).max(60);
@@ -2422,7 +2384,7 @@ impl App {
                         *id,
                         B4 {
                             x: inner.x + col * (col_w + gap),
-                            y: inner.y + 100 + row * 42,
+                            y: inner.y + note_h + 8 + row * 42,
                             w: col_w,
                             h: 34,
                         },
@@ -2656,7 +2618,11 @@ impl App {
     }
 
     unsafe fn attach_widget(&self, child: HWND, id: usize) {
-        let proc = if id == PORT { port_proc } else { button_proc };
+        let proc = if matches!(id, PORT | ADD_TASK) {
+            combo_proc
+        } else {
+            button_proc
+        };
         let old = SetWindowLongPtrW(child, GWLP_WNDPROC, proc as *const () as isize);
         if old != 0 {
             OLD_PROCS.with(|m| {
@@ -2879,26 +2845,13 @@ impl App {
                     left: 0,
                     top: 0,
                     right: w,
-                    bottom: 82,
+                    bottom: 50,
                 },
                 0.0,
                 Some((CARD, GLASS_BAR)),
                 None,
             );
-            gp_round_rect(
-                gp,
-                RECT {
-                    left: 24,
-                    top: 12,
-                    right: 60,
-                    bottom: 48,
-                },
-                11.0,
-                Some((ACCENT, 255)),
-                None,
-            );
-            gp_check(gp, 33.5, 22.5, 17.0, CARD, 2.6);
-            gp_line(gp, 0.0, 82.0, w as f32, 82.0, BORDER, 255, 1.0);
+            gp_line(gp, 0.0, 50.0, w as f32, 50.0, BORDER, 255, 1.0);
             gp_round_rect(
                 gp,
                 RECT {
@@ -2945,7 +2898,6 @@ impl App {
         };
         let gp = gfx(hdc);
         if !gp.is_null() {
-            gp_card(gp, rect_of(g.right));
             let chip_bg = if busy { WARN_SOFT } else { ACCENT_SOFT };
             gp_round_rect(gp, chip, 12.0, Some((chip_bg, 255)), None);
             let dot = if busy { WARN_DOT } else { ACCENT };
@@ -2960,12 +2912,16 @@ impl App {
                 Some((dot, 255)),
                 None,
             );
-            gp_round_rect(
+            let y = (g.log_box.y - 2) as f32;
+            gp_line(
                 gp,
-                rect_of(g.log_box),
-                10.0,
-                Some((LOG_BG, 255)),
-                Some((BORDER, 255, 1.0)),
+                g.log_box.x as f32,
+                y,
+                g.log_box.right() as f32,
+                y,
+                BORDER,
+                255,
+                1.0,
             );
             GdipDeleteGraphics(gp);
         }
@@ -3018,6 +2974,7 @@ impl App {
 
     unsafe fn paint_daily_cards(&self, hdc: HDC, g: &Geometry) {
         let focus = self.focus_task.get();
+        let (_, content) = self.task_panel(g);
         let supported = focus == 0
             || focus == 1
             || focus == 3
@@ -3034,8 +2991,29 @@ impl App {
         };
         let gp = gfx(hdc);
         if !gp.is_null() {
-            gp_card(gp, rect_of(g.left));
-            gp_card(gp, rect_of(g.middle));
+            for x in [g.left.right() + 8, g.right.x - 8] {
+                gp_line(
+                    gp,
+                    x as f32,
+                    (g.left.y + 10) as f32,
+                    x as f32,
+                    (g.left.bottom() - 6) as f32,
+                    BORDER,
+                    255,
+                    1.0,
+                );
+            }
+            let divider_y = (g.all.y - 7) as f32;
+            gp_line(
+                gp,
+                g.login.x as f32,
+                divider_y,
+                g.login.right() as f32,
+                divider_y,
+                BORDER,
+                255,
+                1.0,
+            );
             if focus != NO_TASK {
                 let chip_bg = if supported { ACCENT_SOFT } else { PILL_BG };
                 gp_round_rect(gp, chip, 12.0, Some((chip_bg, 255)), None);
@@ -3043,7 +3021,7 @@ impl App {
             if focus == 0 {
                 gp_round_rect(
                     gp,
-                    rect_of(g.dev_box),
+                    rect_of(content),
                     10.0,
                     Some((CARD, 255)),
                     Some((BORDER, 255, 1.0)),
@@ -3085,7 +3063,7 @@ impl App {
             } else if focus != NO_TASK {
                 gp_round_rect(
                     gp,
-                    rect_of(g.detail_box),
+                    rect_of(content),
                     10.0,
                     Some((LOG_BG, 255)),
                     Some((BORDER, 255, 1.0)),
@@ -3100,13 +3078,27 @@ impl App {
             RECT {
                 left: g.left.x + 95,
                 top: g.tasks_title_y,
-                right: g.left.right() - 111,
+                right: g.left.right() - 16,
                 bottom: g.tasks_title_y + 26,
             },
             MUTED,
             self.fonts().small_bold,
             DT_RIGHT | DT_VCENTER | DT_SINGLELINE,
         );
+        if focus != 0 {
+            draw_text(
+                hdc,
+                if focus == NO_TASK {
+                    "点 ＋ 加回任务"
+                } else {
+                    "点名称查看设置，勾选后运行"
+                },
+                rect_of(g.done_box),
+                MUTED,
+                self.fonts().small,
+                DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+            );
+        }
         if focus == NO_TASK {
             return;
         }
@@ -3129,10 +3121,10 @@ impl App {
                 hdc,
                 "完成后",
                 RECT {
-                    left: g.done_box.x,
-                    top: g.done_caption_y,
-                    right: g.done_box.x + 200,
-                    bottom: g.done_caption_y + 18,
+                    left: g.done_box.x + 38,
+                    top: g.done_box.y,
+                    right: g.done_box.x + 78,
+                    bottom: g.done_box.bottom(),
                 },
                 MUTED,
                 self.fonts().small_bold,
@@ -3308,7 +3300,7 @@ impl App {
         let id = ds.CtlID as usize;
         // List items share a DC. Restoring the entire control here would
         // erase every row drawn before the last WM_DRAWITEM.
-        if matches!(id, DEVICES | PORT | INSTANCE) {
+        if matches!(id, DEVICES | PORT | INSTANCE | ADD_TASK) {
             FillRect(ds.hDC, &(*item).rcItem, cached_brush(CARD) as HBRUSH);
             if ds.itemID == u32::MAX {
                 return;
@@ -3317,8 +3309,8 @@ impl App {
                 self.draw_instance(ds);
                 return;
             }
-            if id == PORT {
-                self.draw_port_option(ds);
+            if matches!(id, PORT | ADD_TASK) {
+                self.draw_combo_option(ds);
                 return;
             }
         } else {
@@ -3341,14 +3333,14 @@ impl App {
             } else {
                 MUTED
             };
-            draw_text(
-                ds.hDC,
-                "移除",
-                ds.rcItem,
-                color,
-                self.fonts().small,
-                DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-            );
+            let gp = gfx(ds.hDC);
+            if !gp.is_null() {
+                let x = (ds.rcItem.left + ds.rcItem.right) as f32 / 2.0;
+                let y = (ds.rcItem.top + ds.rcItem.bottom) as f32 / 2.0;
+                gp_line(gp, x - 4.0, y - 4.0, x + 4.0, y + 4.0, color, 210, 1.4);
+                gp_line(gp, x - 4.0, y + 4.0, x + 4.0, y - 4.0, color, 210, 1.4);
+                GdipDeleteGraphics(gp);
+            }
         } else if id == AUTO_DETECT || MARKET_OPTION_IDS.contains(&id) {
             self.draw_checkbox(ds, id);
         } else {
@@ -3387,54 +3379,34 @@ impl App {
             _ => self.tab.get() == PAGE_SETTINGS,
         };
         let label = self.text(id);
+        let color = if selected || ds.itemState & ODS_SELECTED_RAW != 0 {
+            ACCENT_DEEP
+        } else {
+            INK_2
+        };
         if selected {
             let gp = gfx(hdc);
             if !gp.is_null() {
+                let mid = (rect.left + rect.right) / 2;
                 let bar = RECT {
-                    left: rect.left + 16,
-                    top: rect.bottom - 7,
-                    right: rect.right - 16,
-                    bottom: rect.bottom - 4,
+                    left: mid - 36,
+                    top: rect.bottom - 3,
+                    right: mid + 36,
+                    bottom: rect.bottom,
                 };
-                gp_round_rect(
-                    gp,
-                    RECT {
-                        left: rect.left + 6,
-                        top: rect.top + 5,
-                        right: rect.right - 6,
-                        bottom: rect.bottom - 5,
-                    },
-                    6.0,
-                    Some((ACCENT_SOFT, 255)),
-                    None,
-                );
                 gp_round_rect(gp, bar, 1.5, Some((ACCENT, 255)), None);
                 GdipDeleteGraphics(gp);
             }
         }
-        let color = if selected {
-            INK
-        } else if (ds.itemState & ODS_SELECTED_RAW) != 0 {
-            INK_2
-        } else {
-            MUTED
-        };
-        let face = if selected {
-            self.fonts().semibold
-        } else {
-            self.fonts().regular
-        };
         draw_text(
             hdc,
             &label,
             RECT {
-                left: rect.left,
-                top: rect.top,
-                right: rect.right,
-                bottom: rect.bottom - 6,
+                bottom: rect.bottom - 3,
+                ..rect
             },
             color,
-            face,
+            self.fonts().section,
             DT_CENTER | DT_VCENTER | DT_SINGLELINE,
         );
     }
@@ -3450,15 +3422,15 @@ impl App {
         let diff_selected = diff_from_control(id) == Some(self.sortie_difficulty.get());
         let pet_selected =
             (id == PET_DAILY_ROUND || PET_ROOM_CONTROLS.contains(&id)) && check_state(id);
-        let soft = matches!(id, ALL | CONNECT | SORTIE_ACTION)
-            || mode_selected
-            || diff_selected
-            || pet_selected;
+        let soft =
+            matches!(id, CONNECT | SORTIE_ACTION) || mode_selected || diff_selected || pet_selected;
         let ghost = matches!(id, CLEAR);
         let (bg, border, fg) = if primary && !enabled {
-            (ACCENT_SOFT, Some(ACCENT_LINE), rgb(150, 202, 178))
+            (PILL_BG, Some(BORDER), MUTED)
         } else if !enabled {
             (PILL_BG, None, DISABLED_TEXT)
+        } else if matches!(id, ALL | NONE) {
+            (if pressed { ACCENT_SOFT } else { CARD }, Some(BORDER), INK)
         } else if primary {
             (if pressed { ACCENT_DARK } else { ACCENT }, None, CARD)
         } else if soft {
@@ -3566,13 +3538,7 @@ impl App {
         let gp = gfx(hdc);
         if !gp.is_null() {
             if focused {
-                gp_round_rect(
-                    gp,
-                    rect,
-                    8.0,
-                    Some((ACCENT_SOFT2, 235)),
-                    Some((ACCENT_LINE, 235, 1.0)),
-                );
+                gp_round_rect(gp, rect, 6.0, Some((ACCENT_SOFT, 245)), None);
             }
             let sx = rect.left + 12;
             let sy = cy - 9;
@@ -3677,7 +3643,7 @@ impl App {
         );
     }
 
-    unsafe fn draw_port_option(&self, ds: &DRAWITEMSTRUCT) {
+    unsafe fn draw_combo_option(&self, ds: &DRAWITEMSTRUCT) {
         let selected = ds.itemState & ODS_SELECTED_RAW != 0;
         let mut r = ds.rcItem;
         if selected {
@@ -4243,6 +4209,9 @@ impl App {
                 };
                 self.append_log(&text);
                 self.enable_actions();
+            }
+            (ADD_TASK, CBN_DROPDOWN | CBN_CLOSEUP | CBN_SETFOCUS | CBN_KILLFOCUS) => {
+                InvalidateRect(self.control(ADD_TASK), ptr::null(), 0);
             }
             (ADD_TASK, CBN_SELENDOK) if self.tab.get() == PAGE_DAILY => self.add_task(),
             (id, 0)
@@ -5494,7 +5463,7 @@ unsafe fn text_width(hdc: HDC, text: &str, font: HFONT) -> i32 {
 }
 
 unsafe fn list_item_text(ds: &DRAWITEMSTRUCT) -> String {
-    let (length, text) = if matches!(ds.CtlID as usize, PORT | INSTANCE) {
+    let (length, text) = if matches!(ds.CtlID as usize, PORT | INSTANCE | ADD_TASK) {
         (CB_GETLBTEXTLEN, CB_GETLBTEXT)
     } else {
         (LB_GETTEXTLEN, LB_GETTEXT)
@@ -5549,18 +5518,23 @@ unsafe fn paint_port_button(hwnd: HWND, dc: HDC, info: &COMBOBOXINFO) {
     RestoreDC(dc, saved);
 }
 
-unsafe extern "system" fn port_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+unsafe extern "system" fn combo_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if matches!(msg, WM_PAINT | WM_PRINTCLIENT) {
         let mut info = mem::zeroed::<COMBOBOXINFO>();
         info.cbSize = mem::size_of::<COMBOBOXINFO>() as u32;
         if GetComboBoxInfo(hwnd, &mut info) != 0 {
+            let paint = if GetDlgCtrlID(hwnd) as usize == ADD_TASK {
+                daily_list::paint_add_task
+            } else {
+                paint_port_button
+            };
             if msg == WM_PAINT && wp == 0 {
                 let mut ps = mem::zeroed::<PAINTSTRUCT>();
                 let dc = BeginPaint(hwnd, &mut ps);
-                paint_port_button(hwnd, dc, &info);
+                paint(hwnd, dc, &info);
                 EndPaint(hwnd, &ps);
             } else {
-                paint_port_button(hwnd, wp as HDC, &info);
+                paint(hwnd, wp as HDC, &info);
             }
             return 0;
         }
