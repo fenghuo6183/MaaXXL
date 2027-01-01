@@ -99,6 +99,12 @@ SETTINGS_NAV = [NAV_CONNECTION, NAV_WALLPAPER, NAV_UPDATES, NAV_HELP]
 CONNECTION_STATUS = 318
 WALLPAPER_TITLE = 319
 AUTO_DETECT = 320
+OPACITY_LABEL = 215
+OPACITY_OPAQUE = 216
+OPACITY_LIGHT = 217
+OPACITY_MEDIUM = 218
+OPACITY_HIGH = 219
+OPACITY_BUTTONS = [OPACITY_OPAQUE, OPACITY_LIGHT, OPACITY_MEDIUM, OPACITY_HIGH]
 INSTANCE, APPLICATION, ROLE, APP_LABEL, ROLE_LABEL = range(325, 330)
 
 OWNER_BUTTONS = [TAB_DAILY, TAB_BATTLE, TAB_TOOLS, TAB_SETTINGS, CONNECT, REFRESH, DIAGNOSE, CLEAR,
@@ -237,6 +243,8 @@ def check_visible_layout(label):
     wallpaper_ids = set(range(300, 304))
     daily = TASKS_TITLE in ids
     assert set(ids) & wallpaper_ids == (wallpaper_ids if WALLPAPER_TITLE in ids else set()), label
+    opacity_ids = {OPACITY_LABEL, *OPACITY_BUTTONS}
+    assert set(ids) & opacity_ids == (opacity_ids if WALLPAPER_TITLE in ids else set()), label
     assert all((i in ids) == daily for i in (REPORT_TITLE, LOG, CLEAR)), label
     settings = any(i in ids for i in (SETTINGS_TITLE, WALLPAPER_TITLE, UPDATES_TITLE, SETTINGS_HELP_TITLE))
     assert all((i in ids) == settings for i in SETTINGS_NAV), label
@@ -1408,6 +1416,82 @@ def check_wallpaper_recovery(sdk, appdata, restart):
     click(TAB_DAILY)
 
 
+def check_ui_opacity(sdk, appdata, restart):
+    """Glass transparency choices live in the wallpaper section and persist separately."""
+    config = appdata / "MaaXXL" / "ui-transparency.txt"
+    assert not config.exists()
+    click(TAB_SETTINGS)
+    click(NAV_WALLPAPER)
+    assert visible(OPACITY_LABEL) and all(visible(i) and enabled(i) for i in OPACITY_BUTTONS)
+    assert read(OPACITY_LABEL) == "UI 透明度 · 当前 50%"
+    assert [read(i) for i in OPACITY_BUTTONS] == ["不透明", "25%", "50%", "75%"]
+    check_visible_layout("opacity-wallpaper")
+    click(NAV_CONNECTION)
+    assert all(not visible(i) for i in [OPACITY_LABEL] + OPACITY_BUTTONS)
+    click(NAV_WALLPAPER)
+    steps = list(zip(OPACITY_BUTTONS, ("不透明", "25%", "50%", "75%"), ("0", "25", "50", "75")))
+    for button, name, level in steps:
+        click(button)
+        wait(lambda: read(OPACITY_LABEL) == f"UI 透明度 · 当前 {name}", f"opacity label {name}")
+        log_has(f"已设置 UI 透明度：{name}。")
+        assert config.read_text(encoding="utf-8") == level
+        check_visible_layout(f"opacity-{level}")
+        screenshot(f"opacity-{level}-plain.png")
+    restart()
+    click(TAB_SETTINGS)
+    click(NAV_WALLPAPER)
+    assert read(OPACITY_LABEL) == "UI 透明度 · 当前 75%"
+    assert config.read_text(encoding="utf-8") == "75"
+    passed("UI transparency four levels, visibility, persistence and restore")
+
+    restart(lambda: config.write_text("123", encoding="utf-8"))
+    click(TAB_SETTINGS)
+    click(NAV_WALLPAPER)
+    assert read(OPACITY_LABEL) == "UI 透明度 · 当前 50%"
+    click(OPACITY_LIGHT)
+    wait(lambda: read(OPACITY_LABEL) == "UI 透明度 · 当前 25%", "opacity overwrite invalid")
+    assert config.read_text(encoding="utf-8") == "25"
+    passed("invalid transparency config falls back to 50% and is repaired on choice")
+
+    config.unlink()
+    config.mkdir()
+    click(OPACITY_MEDIUM)
+    wait(lambda: read(OPACITY_LABEL) == "UI 透明度 · 未能保存，本次有效", "opacity save failure")
+    log_has("UI 透明度本次有效，未能保存。请检查配置目录后重试。")
+    assert config.is_dir() and all(enabled(i) for i in OPACITY_BUTTONS)
+    screenshot("opacity-save-failed.png")
+    config.rmdir()
+    click(OPACITY_OPAQUE)
+    wait(lambda: read(OPACITY_LABEL) == "UI 透明度 · 当前 不透明", "opacity retry save")
+    assert config.read_text(encoding="utf-8") == "0"
+    passed("transparency write failure stays effective in-session and retries cleanly")
+
+    pic = sdk / "opacity-black.png"
+    Image.new("RGB", (240, 140), "black").save(pic)
+    choose(302, pic)
+    wait(lambda: enabled(303) and "已设置并保存" in read(LOG), "opacity wallpaper persisted")
+    def mean_luma(image):
+        rgb = image.convert("RGB").resize((96, 60))
+        pixels = list(rgb.getdata())
+        return sum(0.299 * r + 0.587 * g + 0.114 * b for r, g, b in pixels) / len(pixels)
+    means = []
+    for button, name, level in steps:
+        click(button)
+        wait(lambda: read(OPACITY_LABEL) == f"UI 透明度 · 当前 {name}", f"opacity pixel {level}")
+        means.append(mean_luma(screenshot(f"opacity-{level}-black.png")))
+    assert means[0] > means[1] > means[2] > means[3], ("transparency luminance", means)
+    assert means[0] - means[3] > 20, ("transparency contrast", means)
+    passed("transparent glass reveals dark wallpaper more as transparency rises: " +
+           ", ".join(f"{name}={value:.1f}" for (_, name, _), value in zip(steps, means)))
+
+    click(303)
+    wait(lambda: not enabled(303), "opacity wallpaper restore")
+    click(OPACITY_MEDIUM)
+    wait(lambda: read(OPACITY_LABEL) == "UI 透明度 · 当前 50%", "opacity default restore")
+    assert config.read_text(encoding="utf-8") == "50"
+    click(TAB_DAILY)
+
+
 def check_four_tabs():
     labels = [(TAB_DAILY, "日常"), (TAB_BATTLE, "自动战斗"), (TAB_TOOLS, "工具"), (TAB_SETTINGS, "设置")]
     for i, label in labels:
@@ -2536,6 +2620,7 @@ def main():
             check_daily_scroll()
             check_settings_navigation()
             check_wallpaper_recovery(sdk, appdata, restart)
+            check_ui_opacity(sdk, appdata, restart)
             task_pointer(2)
             click(PET_DAILY_ROUND)
             click(PET_ROOM_1)

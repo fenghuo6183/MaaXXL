@@ -23,6 +23,7 @@ use std::{
     mem,
     path::PathBuf,
     ptr,
+    sync::atomic::{AtomicU8, Ordering},
     sync::mpsc::{self, Receiver, TryRecvError},
     thread,
     time::Instant,
@@ -156,6 +157,15 @@ const WALLPAPER_LABEL: usize = 300;
 const WALLPAPER_PATH: usize = 301;
 const WALLPAPER_BROWSE: usize = 302;
 const WALLPAPER_CLEAR: usize = 303;
+const OPACITY_LABEL: usize = 215;
+const OPACITY_OPAQUE: usize = 216;
+const OPACITY_LIGHT: usize = 217;
+const OPACITY_MEDIUM: usize = 218;
+const OPACITY_HIGH: usize = 219;
+const OPACITY_BUTTONS: [usize; 4] = [OPACITY_OPAQUE, OPACITY_LIGHT, OPACITY_MEDIUM, OPACITY_HIGH];
+const OPACITY_LEVELS: [u8; 4] = [0, 25, 50, 75];
+const DEFAULT_UI_TRANSPARENCY: u8 = 50;
+static UI_TRANSPARENCY: AtomicU8 = AtomicU8::new(DEFAULT_UI_TRANSPARENCY);
 const RUN_STATUS: usize = 304;
 // One tab stop per task. Keep the check and its pointer target separate from the name.
 const TASK_CHECK_WIDTH: i32 = 40;
@@ -232,7 +242,7 @@ const ODS_DISABLED_RAW: u32 = 0x0004;
 const WM_DPICHANGED_RAW: u32 = 0x02E0;
 
 // Quiet MAA v2 palette (RGB tokens from docs/design/quiet-maa/tokens.json).
-// Content surfaces stay solid so wallpaper never competes with controls.
+// Form fields stay solid so wallpaper never competes with editable text.
 const BG: u32 = rgb(246, 247, 251);
 const CARD: u32 = rgb(255, 255, 255);
 const INK: u32 = rgb(27, 36, 51);
@@ -254,11 +264,76 @@ const DISABLED_TEXT: u32 = rgb(154, 168, 186);
 const WARN: u32 = rgb(138, 83, 0);
 const WARN_DOT: u32 = rgb(208, 138, 22);
 const WARN_SOFT: u32 = rgb(255, 244, 223);
-// Soften the wallpaper behind the open daily columns. Keep form fields opaque.
-const GLASS_VEIL: u8 = 208;
-const GLASS_BAR: u8 = 250;
-const GLASS_CARD: u8 = 255;
-const GLASS_BORDER: u8 = 255;
+// Glass surface alphas for each UI transparency level (0, 25, 50, 75 percent).
+// The wallpaper is veiled first, then cards and option fills blend over it.
+#[derive(Clone, Copy)]
+struct Glass {
+    veil: u8,
+    bar: u8,
+    card: u8,
+    border: u8,
+    option: u8,
+    soft: u8,
+}
+
+fn glass(transparency: u8) -> Glass {
+    match transparency {
+        0 => Glass {
+            veil: 255,
+            bar: 255,
+            card: 255,
+            border: 255,
+            option: 255,
+            soft: 255,
+        },
+        25 => Glass {
+            veil: 208,
+            bar: 240,
+            card: 150,
+            border: 235,
+            option: 110,
+            soft: 180,
+        },
+        50 => Glass {
+            veil: 165,
+            bar: 215,
+            card: 105,
+            border: 200,
+            option: 70,
+            soft: 150,
+        },
+        _ => Glass {
+            veil: 125,
+            bar: 185,
+            card: 75,
+            border: 170,
+            option: 50,
+            soft: 115,
+        },
+    }
+}
+
+fn opacity_from_control(id: usize) -> Option<u8> {
+    match id {
+        OPACITY_OPAQUE => Some(0),
+        OPACITY_LIGHT => Some(25),
+        OPACITY_MEDIUM => Some(50),
+        OPACITY_HIGH => Some(75),
+        _ => None,
+    }
+}
+
+fn opacity_name(level: u8) -> String {
+    if level == 0 {
+        "不透明".into()
+    } else {
+        format!("{level}%")
+    }
+}
+
+fn opacity_label(level: u8) -> String {
+    format!("UI 透明度 · 当前 {}", opacity_name(level))
+}
 
 const LOGIN_DESC: &str = "打开 XXL，等待开场动画结束；如出现版本更新确认，只点击确认更新，然后点击标题画面 TAP TO START 进入游戏大厅并停在大厅；若弹出「主页推荐」公告（底部有「今日不再显示」），未勾选时先点复选框，再点左下角返回按钮关闭弹窗；如出现平台会员登录表单、滑块验证或「已登入」提示，立即报错并暂停，请先在模拟器中手动登录后重试。";
 const MARKET_DESC: &str = "进入每日市集，自动领取带 FREE 标识的免费商品，并按下方勾选尝试购买打折或金币出售的金、银酒铃；每次购买只买 1 件，默认不勾选任何付费项。购买前会在购买面板复核币种与按钮，无法确认结果时立即停止并提示人工核对。";
@@ -325,6 +400,19 @@ fn pet_room_label(room: TargetRoom) -> &'static str {
 
 const fn rgb(r: u32, g: u32, b: u32) -> u32 {
     r | (g << 8) | (b << 16)
+}
+
+/// Darken faint labels as the glass gets more transparent so text stays readable over wallpapers.
+fn readable(color: u32, transparency: u8) -> u32 {
+    if transparency == 0 {
+        return color;
+    }
+    let color = if color == MUTED { INK_2 } else { color };
+    if transparency >= 75 && color == INK_2 {
+        INK
+    } else {
+        color
+    }
 }
 
 struct Task {
@@ -1167,7 +1255,7 @@ struct SceneCache {
     cw: i32,
     ch: i32,
     scale: f32,
-    key: (usize, u8, u8, u8, u8, u8, u32, bool, bool),
+    key: (usize, u8, u8, u8, u8, u8, u32, bool, bool, u8),
 }
 
 struct App {
@@ -1196,6 +1284,7 @@ struct App {
     wallpaper: RefCell<Option<Wallpaper>>,
     wallpaper_version: Cell<u32>,
     wallpaper_saved: Cell<bool>,
+    ui_transparency: Cell<u8>,
     scene: RefCell<Option<SceneCache>>,
 }
 
@@ -1284,6 +1373,7 @@ pub fn run() -> Result<(), String> {
             wallpaper: RefCell::default(),
             wallpaper_version: Cell::new(0),
             wallpaper_saved: Cell::new(false),
+            ui_transparency: Cell::new(load_ui_transparency()),
             scene: RefCell::default(),
         };
         if let Err(e) = app.create_controls() {
@@ -1293,6 +1383,7 @@ pub fn run() -> Result<(), String> {
             return Err(e);
         }
         app.init_wallpaper();
+        app.init_transparency();
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, ptr::addr_of!(app) as isize);
         app.layout();
         ShowWindow(hwnd, SW_SHOW);
@@ -1490,6 +1581,10 @@ impl App {
         self.fonts.get()
     }
 
+    fn glass(&self) -> Glass {
+        glass(self.ui_transparency.get())
+    }
+
     unsafe fn control(&self, id: usize) -> HWND {
         GetDlgItem(self.hwnd, id as i32)
     }
@@ -1501,21 +1596,21 @@ impl App {
             if child.is_null() {
                 continue;
             }
-            let handle =
-                match id {
-                    HEADER => f.title,
-                    TASKS_TITLE | PANEL_TITLE | SETTINGS_TITLE | SETTINGS_HELP_TITLE
-                    | REPORT_TITLE | WALLPAPER_TITLE | NAV_TITLE | BATTLE_TITLE | TOOLS_TITLE
-                    | UPDATES_TITLE => f.section,
-                    PROGRAM_TITLE | RESOURCES_TITLE => f.semibold,
-                    PANEL_DESC | SETTINGS_HELP | DETAIL_BODY | BATTLE_DETAIL => f.regular,
-                    LOG => f.log,
-                    DEV_EMPTY | BATTLE_HINT | TOOLS_HINT => f.small,
-                    DONE_LABEL => f.label_bold,
-                    PATH_LABEL | PORT_LABEL | DEV_LABEL | APP_LABEL | ROLE_LABEL
-                    | WALLPAPER_LABEL => f.label_bold,
-                    _ => f.regular,
-                };
+            let handle = match id {
+                HEADER => f.title,
+                TASKS_TITLE | PANEL_TITLE | SETTINGS_TITLE | SETTINGS_HELP_TITLE | REPORT_TITLE
+                | WALLPAPER_TITLE | NAV_TITLE | BATTLE_TITLE | TOOLS_TITLE | UPDATES_TITLE => {
+                    f.section
+                }
+                PROGRAM_TITLE | RESOURCES_TITLE => f.semibold,
+                PANEL_DESC | SETTINGS_HELP | DETAIL_BODY | BATTLE_DETAIL => f.regular,
+                LOG => f.log,
+                DEV_EMPTY | BATTLE_HINT | TOOLS_HINT => f.small,
+                DONE_LABEL => f.label_bold,
+                PATH_LABEL | PORT_LABEL | DEV_LABEL | APP_LABEL | ROLE_LABEL | WALLPAPER_LABEL
+                | OPACITY_LABEL => f.label_bold,
+                _ => f.regular,
+            };
             SendMessageW(child, WM_SETFONT, handle as usize, 1);
         }
     }
@@ -1739,6 +1834,11 @@ impl App {
             (WALLPAPER_PATH, w!("EDIT"), "", edit | ES_READONLY as u32),
             (WALLPAPER_BROWSE, w!("BUTTON"), "选择图片", button),
             (WALLPAPER_CLEAR, w!("BUTTON"), "恢复默认", button),
+            (OPACITY_LABEL, w!("STATIC"), "UI 透明度", SS_NOPREFIX),
+            (OPACITY_OPAQUE, w!("BUTTON"), "不透明", button),
+            (OPACITY_LIGHT, w!("BUTTON"), "25%", button),
+            (OPACITY_MEDIUM, w!("BUTTON"), "50%", button),
+            (OPACITY_HIGH, w!("BUTTON"), "75%", button),
         ];
         let remove = (REMOVE_TASK..CONTROL_LIMIT).map(|id| (id, w!("BUTTON"), "移除", button));
         for (id, class, text, style) in items.into_iter().chain(remove) {
@@ -1904,6 +2004,11 @@ impl App {
                     WALLPAPER_PATH,
                     WALLPAPER_BROWSE,
                     WALLPAPER_CLEAR,
+                    OPACITY_LABEL,
+                    OPACITY_OPAQUE,
+                    OPACITY_LIGHT,
+                    OPACITY_MEDIUM,
+                    OPACITY_HIGH,
                 ],
                 NAV_UPDATES => update_page::CONTENT,
                 NAV_HELP => &[SETTINGS_HELP_TITLE, SETTINGS_HELP],
@@ -2609,6 +2714,26 @@ impl App {
                 self.place(WALLPAPER_PATH, g.set_wall_box.inset(10, 4));
                 self.place(WALLPAPER_BROWSE, g.set_wall_browse);
                 self.place(WALLPAPER_CLEAR, g.set_wall_clear);
+                self.place(
+                    OPACITY_LABEL,
+                    B4 {
+                        x: card.x + 24,
+                        y: card.y + 156,
+                        w: card.w - 48,
+                        h: 24,
+                    },
+                );
+                for (i, id) in OPACITY_BUTTONS.into_iter().enumerate() {
+                    self.place(
+                        id,
+                        B4 {
+                            x: card.x + 24 + i as i32 * 104,
+                            y: card.y + 184,
+                            w: 96,
+                            h: 36,
+                        },
+                    );
+                }
                 return;
             }
             _ => {}
@@ -2690,11 +2815,13 @@ impl App {
                 | APP_LABEL
                 | ROLE_LABEL
                 | WALLPAPER_LABEL
+                | OPACITY_LABEL
                 | PANEL_DESC
                 | SETTINGS_HELP
                 | SORTIE_TARGET_CAPTION => INK_2,
                 _ => MUTED,
             };
+            let fg = readable(fg, self.ui_transparency.get());
             SetTextColor(hdc, fg);
             SetBkMode(hdc, TRANSPARENT as i32);
             return GetStockObject(NULL_BRUSH) as LRESULT;
@@ -2795,6 +2922,7 @@ impl App {
             self.wallpaper_version.get(),
             self.port_focused(),
             check_state(AUTO_DETECT),
+            self.ui_transparency.get(),
         );
         {
             let sc = self.scene.borrow();
@@ -2858,6 +2986,7 @@ impl App {
             BG,
         );
         let wall = self.wallpaper.borrow();
+        let glass = self.glass();
         let gp = gfx(hdc);
         if !gp.is_null() {
             if let Some(bitmap) = wall.as_ref() {
@@ -2880,7 +3009,7 @@ impl App {
                         bottom: h,
                     },
                     0.0,
-                    Some((BG, GLASS_VEIL)),
+                    Some((BG, glass.veil)),
                     None,
                 );
             }
@@ -2893,7 +3022,7 @@ impl App {
                     bottom: 50,
                 },
                 0.0,
-                Some((CARD, GLASS_BAR)),
+                Some((CARD, glass.bar)),
                 None,
             );
             gp_line(gp, 0.0, 50.0, w as f32, 50.0, BORDER, 255, 1.0);
@@ -2906,7 +3035,7 @@ impl App {
                     bottom: h,
                 },
                 0.0,
-                Some((CARD, GLASS_BAR)),
+                Some((CARD, glass.bar)),
                 None,
             );
             gp_line(
@@ -2941,10 +3070,11 @@ impl App {
             right: g.right.right() - 110,
             bottom: g.report_title_y + 26,
         };
+        let glass = self.glass();
         let gp = gfx(hdc);
         if !gp.is_null() {
             let chip_bg = if busy { WARN_SOFT } else { ACCENT_SOFT };
-            gp_round_rect(gp, chip, 12.0, Some((chip_bg, 255)), None);
+            gp_round_rect(gp, chip, 12.0, Some((chip_bg, glass.soft)), None);
             let dot = if busy { WARN_DOT } else { ACCENT };
             gp_ellipse(
                 gp,
@@ -3034,6 +3164,7 @@ impl App {
             right: g.middle.right() - 22,
             bottom: g.panel_title_y + 26,
         };
+        let glass = self.glass();
         let gp = gfx(hdc);
         if !gp.is_null() {
             for x in [g.left.right() + 8, g.right.x - 8] {
@@ -3061,15 +3192,15 @@ impl App {
             );
             if focus != NO_TASK {
                 let chip_bg = if supported { ACCENT_SOFT } else { PILL_BG };
-                gp_round_rect(gp, chip, 12.0, Some((chip_bg, 255)), None);
+                gp_round_rect(gp, chip, 12.0, Some((chip_bg, glass.soft)), None);
             }
             if focus == 0 {
                 gp_round_rect(
                     gp,
                     rect_of(content),
                     10.0,
-                    Some((CARD, 255)),
-                    Some((BORDER, 255, 1.0)),
+                    Some((CARD, glass.card)),
+                    Some((BORDER, glass.border, 1.0)),
                 );
                 gp_round_rect(
                     gp,
@@ -3083,8 +3214,8 @@ impl App {
                     gp,
                     rect_of(content),
                     10.0,
-                    Some((LOG_BG, 255)),
-                    Some((BORDER, 255, 1.0)),
+                    Some((LOG_BG, glass.card)),
+                    Some((BORDER, glass.border, 1.0)),
                 );
             }
             GdipDeleteGraphics(gp);
@@ -3139,12 +3270,13 @@ impl App {
         rail.h = 54 + SETTINGS_NAV.len() as i32 * 72 + 6;
         // Leave the real wallpaper visible below its controls.
         if section == NAV_WALLPAPER {
-            card.h = 174;
+            card.h = 236;
         }
+        let glass = self.glass();
         let gp = gfx(hdc);
         if !gp.is_null() {
-            gp_card(gp, rect_of(rail));
-            gp_card(gp, rect_of(card));
+            gp_card(gp, rect_of(rail), glass);
+            gp_card(gp, rect_of(card), glass);
             if section == NAV_UPDATES {
                 gp_line(
                     gp,
@@ -3174,7 +3306,9 @@ impl App {
             GdipDeleteGraphics(gp);
         }
         let hint = match section {
-            NAV_WALLPAPER => "选择本地图片后立即预览。恢复默认只清除壁纸设置，保留原图。",
+            NAV_WALLPAPER => {
+                "选择本地图片后立即预览。恢复默认只清除壁纸设置，保留原图。下方调整界面透明度。"
+            }
             NAV_UPDATES => "手动检查 GitHub 发布的正式版本，或选择本地更新包。检查时不会自动安装。",
             NAV_HELP => "从连接模拟器到运行任务",
             _ if check_state(AUTO_DETECT) => {
@@ -3201,24 +3335,26 @@ impl App {
     }
 
     unsafe fn paint_battle_cards(&self, hdc: HDC, g: &Geometry) {
+        let glass = self.glass();
         let gp = gfx(hdc);
         if !gp.is_null() {
-            gp_card(gp, rect_of(g.set_card));
+            gp_card(gp, rect_of(g.set_card), glass);
             gp_round_rect(
                 gp,
                 rect_of(Self::battle_box(g)),
                 10.0,
-                Some((LOG_BG, 255)),
-                Some((BORDER, 255, 1.0)),
+                Some((LOG_BG, glass.card)),
+                Some((BORDER, glass.border, 1.0)),
             );
             GdipDeleteGraphics(gp);
         }
     }
 
     unsafe fn paint_tools_cards(&self, hdc: HDC, g: &Geometry) {
+        let glass = self.glass();
         let gp = gfx(hdc);
         if !gp.is_null() {
-            gp_card(gp, rect_of(g.set_card));
+            gp_card(gp, rect_of(g.set_card), glass);
             for &field in &[g.set_path_box, g.set_devices] {
                 gp_round_rect(
                     gp,
@@ -3237,6 +3373,7 @@ impl App {
         let r = ds.rcItem;
         let active = self.settings_section.get() == id;
         let pressed = ds.itemState & ODS_SELECTED_RAW != 0;
+        let glass = self.glass();
         let gp = gfx(ds.hDC);
         if !gp.is_null() {
             if active || pressed {
@@ -3244,7 +3381,7 @@ impl App {
                     gp,
                     r,
                     9.0,
-                    Some((if pressed { ACCENT_LINE } else { ACCENT_SOFT }, 255)),
+                    Some((if pressed { ACCENT_LINE } else { ACCENT_SOFT }, glass.soft)),
                     None,
                 );
             }
@@ -3265,7 +3402,7 @@ impl App {
             GdipDeleteGraphics(gp);
         }
         let detail = match id {
-            NAV_WALLPAPER => "选择图片或恢复默认",
+            NAV_WALLPAPER => "壁纸与界面透明度",
             NAV_UPDATES => "程序版本与图像模板",
             NAV_HELP => "首次使用与执行顺序",
             _ => "ADB 路径、端口与设备",
@@ -3435,6 +3572,7 @@ impl App {
         let diff_selected = diff_from_control(id) == Some(self.sortie_difficulty.get());
         let pet_selected =
             (id == PET_DAILY_ROUND || PET_ROOM_CONTROLS.contains(&id)) && check_state(id);
+        let opacity_selected = opacity_from_control(id) == Some(self.ui_transparency.get());
         let soft = matches!(
             id,
             CONNECT
@@ -3445,26 +3583,39 @@ impl App {
                 | RESOURCES_APPLY
         ) || mode_selected
             || diff_selected
-            || pet_selected;
+            || pet_selected
+            || opacity_selected;
         let ghost = matches!(id, CLEAR);
-        let (bg, border, fg) = if primary && self.shutdown.active() {
-            (if pressed { INK } else { WARN }, None, CARD)
+        let glass = self.glass();
+        let (bg, fill, border, fg) = if primary && self.shutdown.active() {
+            (if pressed { INK } else { WARN }, 255, None, CARD)
         } else if primary && !enabled {
-            (PILL_BG, Some(BORDER), MUTED)
+            (PILL_BG, 255, Some(BORDER), MUTED)
         } else if !enabled {
-            (PILL_BG, None, DISABLED_TEXT)
+            (PILL_BG, glass.option, None, DISABLED_TEXT)
         } else if matches!(id, ALL | NONE) {
-            (if pressed { ACCENT_SOFT } else { CARD }, Some(BORDER), INK)
+            (
+                if pressed { ACCENT_SOFT } else { CARD },
+                if pressed { glass.soft } else { glass.option },
+                Some(BORDER),
+                INK,
+            )
         } else if primary {
-            (if pressed { ACCENT_DARK } else { ACCENT }, None, CARD)
+            (if pressed { ACCENT_DARK } else { ACCENT }, 255, None, CARD)
         } else if soft {
             (
                 if pressed { ACCENT_LINE } else { ACCENT_SOFT },
+                glass.soft,
                 None,
                 ACCENT_DEEP,
             )
         } else {
-            (if pressed { LOG_BG } else { CARD }, Some(BORDER), INK_2)
+            (
+                if pressed { LOG_BG } else { CARD },
+                glass.option,
+                Some(BORDER),
+                INK_2,
+            )
         };
         let cy = (rect.top + rect.bottom) / 2;
         let face = if primary {
@@ -3517,17 +3668,8 @@ impl App {
                 gp,
                 rect,
                 7.0,
-                Some((
-                    bg,
-                    if primary {
-                        255
-                    } else if !enabled {
-                        200
-                    } else {
-                        232
-                    },
-                )),
-                border.map(|c| (c, 235, 1.0)),
+                Some((bg, fill)),
+                border.map(|c| (c, glass.border, 1.0)),
             );
             GdipDeleteGraphics(gp);
         }
@@ -3559,11 +3701,15 @@ impl App {
             INK_2
         };
         let cy = (rect.top + rect.bottom) / 2;
+        let glass = self.glass();
         let gp = gfx(hdc);
         if !gp.is_null() {
-            if focused {
-                gp_round_rect(gp, rect, 6.0, Some((ACCENT_SOFT, 245)), None);
-            }
+            let (row_bg, row_alpha) = if focused {
+                (ACCENT_SOFT, glass.soft)
+            } else {
+                (CARD, glass.option)
+            };
+            gp_round_rect(gp, rect, 6.0, Some((row_bg, row_alpha)), None);
             let sx = rect.left + 12;
             let sy = cy - 9;
             let cb = RECT {
@@ -3577,7 +3723,13 @@ impl App {
                 gp_check(gp, (sx + 4) as f32, (sy + 4) as f32, 9.5, CARD, 1.9);
             } else {
                 let edge = if focused { ACCENT } else { FAINT };
-                gp_round_rect(gp, cb, 4.0, Some((CARD, 255)), Some((edge, 255, 1.3)));
+                gp_round_rect(
+                    gp,
+                    cb,
+                    4.0,
+                    Some((CARD, glass.option.saturating_add(70))),
+                    Some((edge, 255, 1.3)),
+                );
             }
             GdipDeleteGraphics(gp);
         }
@@ -3629,6 +3781,7 @@ impl App {
             INK_2
         };
         let cy = (rect.top + rect.bottom) / 2;
+        let glass = self.glass();
         let gp = gfx(hdc);
         if !gp.is_null() {
             let sx = rect.left + 4;
@@ -3643,7 +3796,13 @@ impl App {
                 gp_round_rect(gp, cb, 4.0, Some((ACCENT, 255)), None);
                 gp_check(gp, (sx + 4) as f32, (sy + 4) as f32, 9.5, CARD, 1.9);
             } else {
-                gp_round_rect(gp, cb, 4.0, Some((CARD, 255)), Some((FAINT, 255, 1.3)));
+                gp_round_rect(
+                    gp,
+                    cb,
+                    4.0,
+                    Some((CARD, glass.option.saturating_add(70))),
+                    Some((FAINT, 255, 1.3)),
+                );
             }
             GdipDeleteGraphics(gp);
         }
@@ -3867,6 +4026,39 @@ impl App {
         self.enable_actions();
     }
 
+    unsafe fn init_transparency(&self) {
+        UI_TRANSPARENCY.store(self.ui_transparency.get(), Ordering::Relaxed);
+        self.set(OPACITY_LABEL, &opacity_label(self.ui_transparency.get()));
+    }
+
+    unsafe fn set_ui_transparency(&self, level: u8) {
+        if !OPACITY_LEVELS.contains(&level) {
+            return;
+        }
+        let previous = self.ui_transparency.replace(level);
+        UI_TRANSPARENCY.store(level, Ordering::Relaxed);
+        let saved = save_ui_transparency(level).is_ok();
+        if saved {
+            self.set(OPACITY_LABEL, &opacity_label(level));
+        } else {
+            self.set(OPACITY_LABEL, "UI 透明度 · 未能保存，本次有效");
+        }
+        if !saved {
+            self.append_log("UI 透明度本次有效，未能保存。请检查配置目录后重试。");
+        } else if previous != level {
+            self.append_log(&format!("已设置 UI 透明度：{}。", opacity_name(level)));
+        }
+        for id in OPACITY_BUTTONS {
+            InvalidateRect(self.control(id), ptr::null(), 1);
+        }
+        let _ = RedrawWindow(
+            self.hwnd,
+            ptr::null(),
+            ptr::null_mut(),
+            RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW,
+        );
+    }
+
     unsafe fn set_wallpaper(&self, path: Option<PathBuf>) {
         let text = path
             .as_deref()
@@ -4022,6 +4214,9 @@ impl App {
             self.control(WALLPAPER_CLEAR),
             (idle && (self.wallpaper_saved.get() || self.wallpaper.borrow().is_some())) as i32,
         );
+        for id in OPACITY_BUTTONS {
+            EnableWindow(self.control(id), idle as i32);
+        }
         let selected = self.selected();
         self.update_status(selected.as_ref());
         EnableWindow(self.control(DIAGNOSE), (idle && selected.is_some()) as i32);
@@ -4416,6 +4611,13 @@ impl App {
                 }
             }
             (WALLPAPER_CLEAR, 0) => self.set_wallpaper(None),
+            (id, 0) if opacity_from_control(id).is_some() => {
+                if self.tab.get() == PAGE_SETTINGS && self.settings_section.get() == NAV_WALLPAPER {
+                    if let Some(level) = opacity_from_control(id) {
+                        self.set_ui_transparency(level);
+                    }
+                }
+            }
             (DEVICES, LBN_SELCHANGE) => self.select_device(),
             (REFRESH, 0) => self.start(Request::Refresh),
             (CONNECT, 0) => self.start(Request::Connect(self.text(PORT))),
@@ -5120,6 +5322,23 @@ fn save_wallpaper_config(path: &str) -> std::io::Result<()> {
     save_config("wallpaper.txt", path)
 }
 
+fn parse_ui_transparency(text: &str) -> Option<u8> {
+    let value: u8 = text.trim().parse().ok()?;
+    OPACITY_LEVELS.contains(&value).then_some(value)
+}
+
+fn load_ui_transparency() -> u8 {
+    config_path("ui-transparency.txt")
+        .and_then(|file| std::fs::read_to_string(file).ok())
+        .as_deref()
+        .and_then(parse_ui_transparency)
+        .unwrap_or(DEFAULT_UI_TRANSPARENCY)
+}
+
+fn save_ui_transparency(level: u8) -> std::io::Result<()> {
+    save_config("ui-transparency.txt", &level.to_string())
+}
+
 fn save_config(name: &str, path: &str) -> std::io::Result<()> {
     use std::{
         fs,
@@ -5455,7 +5674,11 @@ unsafe fn gp_trash(
     gp_line(g, xf + 7.0, yf + 5.8, xf + 7.0, yf + 10.4, color, 255, 1.2);
 }
 
-unsafe fn gp_card(g: *mut windows_sys::Win32::Graphics::GdiPlus::GpGraphics, rect: RECT) {
+unsafe fn gp_card(
+    g: *mut windows_sys::Win32::Graphics::GdiPlus::GpGraphics,
+    rect: RECT,
+    glass: Glass,
+) {
     if g.is_null() {
         return;
     }
@@ -5463,8 +5686,8 @@ unsafe fn gp_card(g: *mut windows_sys::Win32::Graphics::GdiPlus::GpGraphics, rec
         g,
         rect,
         10.0,
-        Some((CARD, GLASS_CARD)),
-        Some((BORDER, GLASS_BORDER, 1.0)),
+        Some((CARD, glass.card)),
+        Some((BORDER, glass.border, 1.0)),
     );
 }
 
@@ -5484,7 +5707,10 @@ unsafe fn draw_text(hdc: HDC, text: &str, mut rect: RECT, color: u32, font: HFON
     let mut buf: Vec<u16> = text.encode_utf16().collect();
     buf.push(0);
     SetBkMode(hdc, TRANSPARENT as i32);
-    SetTextColor(hdc, color);
+    SetTextColor(
+        hdc,
+        readable(color, UI_TRANSPARENCY.load(Ordering::Relaxed)),
+    );
     let old = SelectObject(hdc, font);
     DrawTextW(
         hdc,
@@ -5680,4 +5906,98 @@ unsafe fn widget_default(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESUL
 
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn transparency_levels_map_to_expected_glass_alphas() {
+        let opaque = glass(0);
+        assert_eq!(
+            (
+                opaque.veil,
+                opaque.bar,
+                opaque.card,
+                opaque.border,
+                opaque.option,
+                opaque.soft,
+            ),
+            (255, 255, 255, 255, 255, 255)
+        );
+        let light = glass(25);
+        assert_eq!(
+            (
+                light.veil,
+                light.bar,
+                light.card,
+                light.border,
+                light.option,
+                light.soft,
+            ),
+            (208, 240, 150, 235, 110, 180)
+        );
+        let medium = glass(50);
+        assert_eq!(
+            (
+                medium.veil,
+                medium.bar,
+                medium.card,
+                medium.border,
+                medium.option,
+                medium.soft,
+            ),
+            (165, 215, 105, 200, 70, 150)
+        );
+        let high = glass(75);
+        assert_eq!(
+            (
+                high.veil,
+                high.bar,
+                high.card,
+                high.border,
+                high.option,
+                high.soft,
+            ),
+            (125, 185, 75, 170, 50, 115)
+        );
+        assert_eq!(glass(100).veil, 125);
+    }
+
+    #[test]
+    fn transparency_config_only_accepts_four_levels() {
+        assert_eq!(parse_ui_transparency("0"), Some(0));
+        assert_eq!(parse_ui_transparency(" 25\n"), Some(25));
+        assert_eq!(parse_ui_transparency("50"), Some(50));
+        assert_eq!(parse_ui_transparency("75"), Some(75));
+        for bad in ["", "100", "7", "-1", "abc", "50.0"] {
+            assert_eq!(parse_ui_transparency(bad), None);
+        }
+    }
+
+    #[test]
+    fn opacity_labels_and_buttons_match_levels() {
+        assert_eq!(opacity_name(0), "不透明");
+        assert_eq!(opacity_name(25), "25%");
+        assert_eq!(opacity_label(50), "UI 透明度 · 当前 50%");
+        assert_eq!(opacity_from_control(OPACITY_OPAQUE), Some(0));
+        assert_eq!(opacity_from_control(OPACITY_LIGHT), Some(25));
+        assert_eq!(opacity_from_control(OPACITY_MEDIUM), Some(50));
+        assert_eq!(opacity_from_control(OPACITY_HIGH), Some(75));
+        assert_eq!(opacity_from_control(OPACITY_LABEL), None);
+    }
+
+    #[test]
+    fn faint_text_darkens_only_while_glass_is_transparent() {
+        assert_eq!(readable(MUTED, 0), MUTED);
+        assert_eq!(readable(INK_2, 0), INK_2);
+        assert_eq!(readable(MUTED, 25), INK_2);
+        assert_eq!(readable(MUTED, 50), INK_2);
+        assert_eq!(readable(INK_2, 50), INK_2);
+        assert_eq!(readable(MUTED, 75), INK);
+        assert_eq!(readable(INK_2, 75), INK);
+        assert_eq!(readable(INK, 75), INK);
+        assert_eq!(readable(ACCENT, 75), ACCENT);
+    }
 }
