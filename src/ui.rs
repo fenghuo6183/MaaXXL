@@ -226,33 +226,34 @@ const ODS_SELECTED_RAW: u32 = 0x0001;
 const ODS_DISABLED_RAW: u32 = 0x0004;
 const WM_DPICHANGED_RAW: u32 = 0x02E0;
 
-// Pine Mist v1.7 palette (RGB tokens from docs/design/maaxxl-ui-style/PROMPT.md).
-const BG: u32 = rgb(242, 245, 242);
+// Quiet MAA v2 palette (RGB tokens from docs/design/quiet-maa/tokens.json).
+// Content surfaces stay solid so wallpaper never competes with controls.
+const BG: u32 = rgb(243, 245, 248);
 const CARD: u32 = rgb(255, 255, 255);
-const INK: u32 = rgb(19, 28, 23);
-const INK_2: u32 = rgb(76, 90, 83);
-const MUTED: u32 = rgb(76, 90, 83);
-const FAINT: u32 = rgb(180, 191, 185);
-const ACCENT: u32 = rgb(14, 107, 76);
-const ACCENT_DARK: u32 = rgb(11, 91, 64);
-const ACCENT_DEEP: u32 = rgb(9, 74, 52);
-const ACCENT_SOFT: u32 = rgb(232, 243, 238);
-const ACCENT_SOFT2: u32 = rgb(241, 248, 245);
-const ACCENT_LINE: u32 = rgb(199, 224, 212);
-const BORDER: u32 = rgb(224, 231, 226);
-const FIELD_BORDER: u32 = rgb(215, 223, 217);
-const PORT_BORDER: u32 = rgb(187, 204, 194);
-const LOG_BG: u32 = rgb(248, 250, 248);
-const PILL_BG: u32 = rgb(238, 242, 239);
-const DISABLED_TEXT: u32 = rgb(159, 178, 168);
+const INK: u32 = rgb(27, 36, 51);
+const INK_2: u32 = rgb(89, 102, 120);
+const MUTED: u32 = rgb(89, 102, 120);
+const FAINT: u32 = rgb(130, 144, 164);
+const ACCENT: u32 = rgb(37, 99, 199);
+const ACCENT_DARK: u32 = rgb(31, 87, 178);
+const ACCENT_DEEP: u32 = rgb(24, 78, 170);
+const ACCENT_SOFT: u32 = rgb(234, 242, 255);
+const ACCENT_SOFT2: u32 = rgb(242, 245, 249);
+const ACCENT_LINE: u32 = rgb(191, 213, 244);
+const BORDER: u32 = rgb(220, 225, 232);
+const FIELD_BORDER: u32 = rgb(220, 225, 232);
+const PORT_BORDER: u32 = rgb(197, 206, 218);
+const LOG_BG: u32 = rgb(248, 250, 252);
+const PILL_BG: u32 = rgb(232, 236, 241);
+const DISABLED_TEXT: u32 = rgb(154, 168, 186);
 const WARN: u32 = rgb(138, 83, 0);
 const WARN_DOT: u32 = rgb(208, 138, 22);
-const WARN_SOFT: u32 = rgb(251, 240, 217);
-// Glass composition over the Pine Mist canvas / user wallpaper.
-const GLASS_VEIL: u8 = 108;
-const GLASS_BAR: u8 = 216;
-const GLASS_CARD: u8 = 216;
-const GLASS_BORDER: u8 = 205;
+const WARN_SOFT: u32 = rgb(255, 244, 223);
+// Keep the wallpaper feature, while making the content surfaces opaque.
+const GLASS_VEIL: u8 = 224;
+const GLASS_BAR: u8 = 250;
+const GLASS_CARD: u8 = 255;
+const GLASS_BORDER: u8 = 255;
 
 const LOGIN_DESC: &str = "打开 XXL，等待开场动画结束；如出现版本更新确认，只点击确认更新，然后点击标题画面 TAP TO START 进入游戏大厅并停在大厅；若弹出「主页推荐」公告（底部有「今日不再显示」），未勾选时先点复选框，再点左下角返回按钮关闭弹窗；如出现平台会员登录表单、滑块验证或「已登入」提示，立即报错并暂停，请先在模拟器中手动登录后重试。";
 const MARKET_DESC: &str = "进入每日市集，自动领取带 FREE 标识的免费商品，并按下方勾选尝试购买打折或金币出售的金、银酒铃；每次购买只买 1 件，默认不勾选任何付费项。购买前会在购买面板复核币种与按钮，无法确认结果时立即停止并提示人工核对。";
@@ -680,9 +681,9 @@ struct Geometry {
 
 impl Geometry {
     fn new(w: i32, h: i32) -> Self {
-        let top = 116;
-        let footer_y = h - 60;
-        let bottom = footer_y - 14;
+        let top = 92;
+        let footer_y = h - 58;
+        let bottom = footer_y - 12;
         let login = B4 {
             x: w - 24 - 192,
             y: footer_y + 10,
@@ -704,9 +705,9 @@ impl Geometry {
             h: bottom - top,
         };
         let middle = B4 {
-            x: left.right() + 14,
+            x: left.right() + 16,
             y: top,
-            w: (right.x - 14 - left.right()).max(360),
+            w: (right.x - 16 - left.right()).max(360),
             h: bottom - top,
         };
         let tasks_title_y = top + 14;
@@ -944,15 +945,15 @@ struct Fonts {
 impl Fonts {
     unsafe fn new(scale: f32) -> Self {
         Self {
-            regular: font(14, FW_NORMAL, scale),
-            medium: font(14, FW_MEDIUM, scale),
-            semibold: font(14, FW_SEMIBOLD, scale),
+            regular: font(13, FW_NORMAL, scale),
+            medium: font(13, FW_MEDIUM, scale),
+            semibold: font(13, FW_SEMIBOLD, scale),
             small: font(12, FW_NORMAL, scale),
             small_bold: font(12, FW_SEMIBOLD, scale),
-            label_bold: font(13, FW_SEMIBOLD, scale),
+            label_bold: font(12, FW_SEMIBOLD, scale),
             section: font(16, FW_SEMIBOLD, scale),
-            title: font(21, FW_SEMIBOLD, scale),
-            log: font(13, FW_NORMAL, scale),
+            title: font(20, FW_SEMIBOLD, scale),
+            log: font(12, FW_NORMAL, scale),
         }
     }
 
@@ -2131,36 +2132,36 @@ impl App {
             TAB_DAILY,
             B4 {
                 x: 24,
-                y: 56,
+                y: 44,
                 w: 76,
-                h: 44,
+                h: 38,
             },
         );
         self.place(
             TAB_BATTLE,
             B4 {
                 x: 108,
-                y: 56,
+                y: 44,
                 w: 112,
-                h: 44,
+                h: 38,
             },
         );
         self.place(
             TAB_TOOLS,
             B4 {
                 x: 228,
-                y: 56,
+                y: 44,
                 w: 76,
-                h: 44,
+                h: 38,
             },
         );
         self.place(
             TAB_SETTINGS,
             B4 {
                 x: 312,
-                y: 56,
+                y: 44,
                 w: 76,
-                h: 44,
+                h: 38,
             },
         );
     }
@@ -2878,7 +2879,7 @@ impl App {
                     left: 0,
                     top: 0,
                     right: w,
-                    bottom: 104,
+                    bottom: 82,
                 },
                 0.0,
                 Some((CARD, GLASS_BAR)),
@@ -2897,12 +2898,12 @@ impl App {
                 None,
             );
             gp_check(gp, 33.5, 22.5, 17.0, CARD, 2.6);
-            gp_line(gp, 0.0, 104.0, w as f32, 104.0, BORDER, 255, 1.0);
+            gp_line(gp, 0.0, 82.0, w as f32, 82.0, BORDER, 255, 1.0);
             gp_round_rect(
                 gp,
                 RECT {
                     left: 0,
-                    top: h - 60,
+                    top: h - 58,
                     right: w,
                     bottom: h,
                 },
@@ -2913,9 +2914,9 @@ impl App {
             gp_line(
                 gp,
                 0.0,
-                (h - 60) as f32,
+                (h - 58) as f32,
                 w as f32,
-                (h - 60) as f32,
+                (h - 58) as f32,
                 BORDER,
                 255,
                 1.0,
@@ -3389,13 +3390,24 @@ impl App {
         if selected {
             let gp = gfx(hdc);
             if !gp.is_null() {
-                let cx = (rect.left + rect.right) / 2;
                 let bar = RECT {
-                    left: (cx - 22).max(rect.left + 14),
-                    top: rect.bottom - 6,
-                    right: (cx + 22).min(rect.right - 14),
-                    bottom: rect.bottom - 3,
+                    left: rect.left + 16,
+                    top: rect.bottom - 7,
+                    right: rect.right - 16,
+                    bottom: rect.bottom - 4,
                 };
+                gp_round_rect(
+                    gp,
+                    RECT {
+                        left: rect.left + 6,
+                        top: rect.top + 5,
+                        right: rect.right - 6,
+                        bottom: rect.bottom - 5,
+                    },
+                    6.0,
+                    Some((ACCENT_SOFT, 255)),
+                    None,
+                );
                 gp_round_rect(gp, bar, 1.5, Some((ACCENT, 255)), None);
                 GdipDeleteGraphics(gp);
             }
@@ -3508,7 +3520,7 @@ impl App {
             gp_round_rect(
                 gp,
                 rect,
-                9.0,
+                7.0,
                 Some((
                     bg,
                     if primary {
@@ -3557,7 +3569,7 @@ impl App {
                 gp_round_rect(
                     gp,
                     rect,
-                    10.0,
+                    8.0,
                     Some((ACCENT_SOFT2, 235)),
                     Some((ACCENT_LINE, 235, 1.0)),
                 );
@@ -3571,11 +3583,11 @@ impl App {
                 bottom: sy + 18,
             };
             if checked {
-                gp_round_rect(gp, cb, 5.0, Some((ACCENT, 255)), None);
+                gp_round_rect(gp, cb, 4.0, Some((ACCENT, 255)), None);
                 gp_check(gp, (sx + 4) as f32, (sy + 4) as f32, 9.5, CARD, 1.9);
             } else {
                 let edge = if focused { ACCENT } else { FAINT };
-                gp_round_rect(gp, cb, 5.0, Some((CARD, 255)), Some((edge, 255, 1.3)));
+                gp_round_rect(gp, cb, 4.0, Some((CARD, 255)), Some((edge, 255, 1.3)));
             }
             GdipDeleteGraphics(gp);
         }
@@ -3638,10 +3650,10 @@ impl App {
                 bottom: sy + 18,
             };
             if checked {
-                gp_round_rect(gp, cb, 5.0, Some((ACCENT, 255)), None);
+                gp_round_rect(gp, cb, 4.0, Some((ACCENT, 255)), None);
                 gp_check(gp, (sx + 4) as f32, (sy + 4) as f32, 9.5, CARD, 1.9);
             } else {
-                gp_round_rect(gp, cb, 5.0, Some((CARD, 255)), Some((FAINT, 255, 1.3)));
+                gp_round_rect(gp, cb, 4.0, Some((CARD, 255)), Some((FAINT, 255, 1.3)));
             }
             GdipDeleteGraphics(gp);
         }
@@ -3673,7 +3685,7 @@ impl App {
             if !gp.is_null() {
                 let mut mark = r;
                 InflateRect(&mut mark, -3, -2);
-                gp_round_rect(gp, mark, 6.0, Some((ACCENT_SOFT, 255)), None);
+                gp_round_rect(gp, mark, 5.0, Some((ACCENT_SOFT, 255)), None);
                 gp_check(
                     gp,
                     (r.right - 23) as f32,
@@ -5422,7 +5434,7 @@ unsafe fn gp_card(g: *mut windows_sys::Win32::Graphics::GdiPlus::GpGraphics, rec
     gp_round_rect(
         g,
         rect,
-        14.0,
+        10.0,
         Some((CARD, GLASS_CARD)),
         Some((BORDER, GLASS_BORDER, 1.0)),
     );

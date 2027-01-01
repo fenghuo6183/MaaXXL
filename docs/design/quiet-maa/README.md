@@ -4,7 +4,7 @@
 
 ![浅色工作台，第一行每日登录与右侧示例截图的定位框对应](preview.png)
 
-**第二版设计稿与可操作的离线原型。** 目标是在一屏内核对设备、任务判断与原图位置。两个视觉版本独立保存。正式 Rust 窗口、模拟器和游戏流程均未改动。
+**第二版设计稿与可操作的离线原型。** 目标是在一屏内核对设备、任务判断与原图位置。两个视觉版本独立保存。正式 Rust 窗口已接入本稿的浅色 Quiet MAA 基础层，模拟器和游戏流程保持不变。
 
 ## 打开和试用
 
@@ -40,7 +40,7 @@
 
 ## 开发衔接与验证边界
 
-- [src/ui.rs](../../../src/ui.rs) 中的 BG、CARD、INK、MUTED 对应 canvas、panel、ink、muted。ACCENT、ACCENT_DARK、ACCENT_SOFT 对应 primary、pressed、soft。BORDER 和 FIELD_BORDER 对应 line。映射供后续实现参考，目前客户端仍沿用自身配色。
+- [src/ui.rs](../../../src/ui.rs) 中的 BG、CARD、INK、MUTED 对应 canvas、panel、ink、muted。ACCENT、ACCENT_DARK、ACCENT_SOFT 对应 primary、pressed、soft。BORDER 和 FIELD_BORDER 对应 line。当前实现还保留原生 Win32 控件和壁纸入口，内容面板使用实色以保证文字对比度。
 - [src/inspect.rs](../../../src/inspect.rs) 的 InspectionRow 提供 label 和原图像素矩形 rect。整页拒绝时 rows 为空，单行未知仍保留该行。任务名称和演示坐标仅用于对照。真实接入要按实际 rect 换算，保留原控件 ID 和消息语义。
 - 本地 Chromium 通过直接打开 HTML 检查了五种状态、键盘、错页和恢复、清空与重新截图、设备切换、PNG 成功与失败、明暗主题、全屏、缩放、减少动态效果及窄屏。预览图内为原创示例，未对游戏做识别，也未验证 Win32 透明合成、系统级高对比度、真实 DPI、多屏移动或原生最小客户区。编码阶段须在原生窗口对这些项目逐项复核。
 - [mark.svg](mark.svg)、[scene.svg](scene.svg) 和 [studio.js](studio.js) 中的线性图标均为本项目原创，随仓库 [许可](../../../LICENSE) 提供。字体调用系统已安装字体，未附带字体文件。示例图仅供设计预览，请勿作为识别模板。
