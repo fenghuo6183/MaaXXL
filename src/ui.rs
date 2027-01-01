@@ -59,8 +59,8 @@ use windows_sys::{
                 SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
             },
             Input::KeyboardAndMouse::{
-                EnableWindow, GetFocus, GetKeyState, IsWindowEnabled, SetFocus, VK_RETURN,
-                VK_SHIFT, VK_TAB,
+                EnableWindow, GetFocus, GetKeyState, IsWindowEnabled, ReleaseCapture, SetFocus,
+                VK_ESCAPE, VK_RETURN, VK_SHIFT, VK_TAB,
             },
             WindowsAndMessaging::*,
         },
@@ -175,7 +175,7 @@ const FIELD_PAD: i32 = 12;
 const PORT_ROW: i32 = 32;
 const DEVICE_ROW: i32 = 42;
 const DEVICE_PAD: i32 = 3;
-const RUN_ORDER: [usize; 8] = [0, 1, 6, 4, 8, 5, 7, 3];
+const RUNNABLE_TASKS: [usize; 8] = [0, 1, 6, 4, 8, 5, 7, 3];
 const NAV_CONNECTION: usize = 314;
 const NAV_WALLPAPER: usize = 315;
 const NAV_HELP: usize = 316;
@@ -1415,6 +1415,11 @@ pub fn run() -> Result<(), String> {
                 continue;
             }
             if msg.message == WM_KEYDOWN {
+                if msg.wParam == VK_ESCAPE as usize && app.daily.dragging() {
+                    app.cancel_task_drag();
+                    ReleaseCapture();
+                    continue;
+                }
                 if msg.wParam == VK_TAB as usize {
                     // Multiline EDIT controls claim Tab even when read-only.
                     if [LOG, DETAIL_BODY, BATTLE_DETAIL, SETTINGS_HELP]
@@ -1522,7 +1527,9 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 0
             }
             WM_CAPTURECHANGED | WM_CANCELMODE => {
-                app.daily.cancel_drag();
+                if app.daily.dragging() {
+                    app.cancel_task_drag();
+                }
                 DefWindowProcW(hwnd, msg, wp, lp)
             }
             WM_VIEW_TASK if app.tab.get() == PAGE_DAILY => {
@@ -1559,6 +1566,10 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             }
             WM_TIMER if wp == UPDATE_TIMER => {
                 app.poll_update();
+                0
+            }
+            WM_TIMER if wp == daily_list::TASK_DRAG_TIMER => {
+                app.task_drag_tick();
                 0
             }
             WM_TIMER if wp == TIMER => {
@@ -1806,7 +1817,7 @@ impl App {
             (
                 SETTINGS_HELP,
                 w!("EDIT"),
-                "1. 在 MuMu 中开启本机 ADB 调试。\r\n2. 在“连接设置”中开启自动检测，或手动选择 adb.exe。\r\n3. 选择已启动的 MuMu 或列表中的设备。若装有多个 XXL 应用，请选定一个，再标记大号或小号。标记仅存本机，不会切换账号。关闭自动检测后可手动刷新或填写端口连接。\r\n4. 在“日常”页点“登录”核对设备。点任务名查看详情，点左侧方框勾选。点行尾“×”可从列表移除任务，用列表下方的圆圈加号“添加任务”加回，加回后须重新勾选。列表较长时可用滚轮、滚动条或按住任务名上下滑动。键盘可用回车查看、空格勾选。确认后点击左下角“运行所选任务”，顺序为 登录 → 公会 → 任务 → 打工 → 香肠伯 → 召唤 → 市集 → 出击，任一失败即停；市集付费项按需勾选，召唤与香肠伯仅用每日免费次数；公会已加入时只确认每日免费签到收据并领取一次达标档位奖励，未加入或入口无响应时跳过公会并继续后续任务（不自动加入/申请/创建），不许愿、不捐献、不参与公会战。\r\n5. “仅运行出击”只执行当前出击。请先选择模式与关卡（主线普通刷升级材料、困难刷角色碎片，留空自动选已解锁关卡；支线刷果冻工坊 LV1；活动速通「出包-4」）。\r\n6. 登录遇平台会员登录表单、滑块验证或已登入提示会报错暂停，请先在模拟器中手动登录后重试。\r\n7. 运行时锁定设备和任务设置。清空日常页右侧的日志不影响执行，底栏仍显示本轮进度。\r\n8. 日常列表下方的“完成后”只对本轮“运行所选任务”生效，全部成功后执行一次。默认停在游戏大厅。关闭游戏只针对所选模拟器中的所选应用。熄屏、关机都针对电脑。关机前有 30 秒可点击左下角“取消电脑关机”。",
+                "1. 在 MuMu 中开启本机 ADB 调试。\r\n2. 在“连接设置”中开启自动检测，或手动选择 adb.exe。\r\n3. 选择已启动的 MuMu 或列表中的设备。若装有多个 XXL 应用，请选定一个，再标记大号或小号。标记仅存本机，不会切换账号。关闭自动检测后可手动刷新或填写端口连接。\r\n4. 在“日常”页点“登录”核对设备。点任务名查看详情，点左侧方框勾选。点行尾“×”可从列表移除任务，用列表下方的圆圈加号“添加任务”加回，加回后须重新勾选。列表较长时可用滚轮或滚动条滚动。按住任务名上下拖动可调整列表顺序（运行顺序与列表一致），拖动时按 Esc 取消；点圆圈加号“添加任务”添加任务（加回后排在末尾并须重新勾选）。键盘可用回车查看、空格勾选。确认后点击左下角“运行所选任务”，按列表从上到下执行，任一失败即停；市集付费项按需勾选，召唤与香肠伯仅用每日免费次数；公会已加入时只确认每日免费签到收据并领取一次达标档位奖励，未加入或入口无响应时跳过公会并继续后续任务（不自动加入/申请/创建），不许愿、不捐献、不参与公会战。\r\n5. “仅运行出击”只执行当前出击。请先选择模式与关卡（主线普通刷升级材料、困难刷角色碎片，留空自动选已解锁关卡；支线刷果冻工坊 LV1；活动速通「出包-4」）。\r\n6. 登录遇平台会员登录表单、滑块验证或已登入提示会报错暂停，请先在模拟器中手动登录后重试。\r\n7. 运行时锁定设备和任务设置。清空日常页右侧的日志不影响执行，底栏仍显示本轮进度。\r\n8. 日常列表下方的“完成后”只对本轮“运行所选任务”生效，全部成功后执行一次。默认停在游戏大厅。关闭游戏只针对所选模拟器中的所选应用。熄屏、关机都针对电脑。关机前有 30 秒可点击左下角“取消电脑关机”。",
                 memo,
             ),
             (DETAIL_BODY, w!("EDIT"), "", memo),
@@ -2118,7 +2129,7 @@ impl App {
             self.set(PANEL_TITLE, "任务列表为空");
             self.set(
                 PANEL_DESC,
-                "点左侧圆圈加号“添加任务”，选择任务，再勾选本次要运行的项目。",
+                "点左侧圆圈加号“添加任务”，选择缺失的任务加入列表，再勾选本次要运行的项目。",
             );
             self.layout();
             self.enable_actions();
@@ -3218,6 +3229,20 @@ impl App {
                     Some((BORDER, glass.border, 1.0)),
                 );
             }
+            if let Some(slot) = self.daily.drop_slot() {
+                let scroll = if self.daily.overflow() > 0 { 18 } else { 0 };
+                let y = g.rows_y + slot as i32 * g.row_step - 3;
+                gp_line(
+                    gp,
+                    (g.left.x + 10) as f32,
+                    y as f32,
+                    (g.left.right() - 46 - scroll) as f32,
+                    y as f32,
+                    ACCENT_DEEP,
+                    255,
+                    2.0,
+                );
+            }
             GdipDeleteGraphics(gp);
         }
         let checked = self.daily.selected().count();
@@ -3692,12 +3717,14 @@ impl App {
             || id == CHECK_SAUSAGE;
         let checked = supported && check_state(id);
         let focused = task_index(id) == Some(self.focus_task.get());
+        let dragging = task_index(id).is_some_and(|i| self.daily.moving(i));
         let full = self.text(id);
         let (base, badge) = full.split_once(" · ").unwrap_or((full.as_str(), ""));
-        let text_right = rect.right - if supported { 6 } else { 52 };
+        let grip = enabled;
+        let text_right = rect.right - if supported { 6 } else { 52 } - if grip { 26 } else { 0 };
         let fg = if !enabled {
             MUTED
-        } else if focused {
+        } else if focused || dragging {
             INK
         } else {
             INK_2
@@ -3706,7 +3733,7 @@ impl App {
         let glass = self.glass();
         let gp = gfx(hdc);
         if !gp.is_null() {
-            let (row_bg, row_alpha) = if focused {
+            let (row_bg, row_alpha) = if focused || dragging {
                 (ACCENT_SOFT, glass.soft)
             } else {
                 (CARD, glass.option)
@@ -3733,9 +3760,29 @@ impl App {
                     Some((edge, 255, 1.3)),
                 );
             }
+            if grip {
+                let gx = rect.right - 15;
+                let dot = if dragging { ACCENT_DEEP } else { MUTED };
+                for row in 0..3 {
+                    for dx in [-3, 3] {
+                        let dy = (row - 1) * 5;
+                        gp_ellipse(
+                            gp,
+                            RECT {
+                                left: gx + dx - 1,
+                                top: cy + dy - 1,
+                                right: gx + dx + 2,
+                                bottom: cy + dy + 2,
+                            },
+                            Some((dot, 255)),
+                            None,
+                        );
+                    }
+                }
+            }
             GdipDeleteGraphics(gp);
         }
-        let face = if focused || checked {
+        let face = if focused || dragging || checked {
             self.fonts().semibold
         } else {
             self.fonts().medium
@@ -3758,8 +3805,8 @@ impl App {
                 hdc,
                 badge,
                 RECT {
-                    left: text_right,
-                    right: rect.right - 4,
+                    left: text_right.max(rect.left + 48),
+                    right: rect.right - if grip { 26 } else { 4 },
                     ..rect
                 },
                 MUTED,
@@ -3830,6 +3877,7 @@ impl App {
 
     unsafe fn draw_combo_option(&self, ds: &DRAWITEMSTRUCT) {
         let selected = ds.itemState & ODS_SELECTED_RAW != 0;
+        let placeholder = ds.hwndItem == self.control(ADD_TASK) && ds.itemID == 0;
         let mut r = ds.rcItem;
         if selected {
             let gp = gfx(ds.hDC);
@@ -3837,14 +3885,16 @@ impl App {
                 let mut mark = r;
                 InflateRect(&mut mark, -3, -2);
                 gp_round_rect(gp, mark, 5.0, Some((ACCENT_SOFT, 255)), None);
-                gp_check(
-                    gp,
-                    (r.right - 23) as f32,
-                    ((r.top + r.bottom) / 2 - 6) as f32,
-                    12.0,
-                    ACCENT,
-                    1.8,
-                );
+                if !placeholder {
+                    gp_check(
+                        gp,
+                        (r.right - 23) as f32,
+                        ((r.top + r.bottom) / 2 - 6) as f32,
+                        12.0,
+                        ACCENT,
+                        1.8,
+                    );
+                }
                 GdipDeleteGraphics(gp);
             }
         }
@@ -3853,7 +3903,11 @@ impl App {
             ds.hDC,
             &list_item_text(ds),
             r,
-            if selected { ACCENT_DEEP } else { INK },
+            if selected && !placeholder {
+                ACCENT_DEEP
+            } else {
+                INK
+            },
             self.fonts().regular,
             DT_LEFT | DT_VCENTER | DT_SINGLELINE,
         );
@@ -4459,7 +4513,7 @@ impl App {
                 let Some(index) = task_index(id).filter(|&i| self.daily.includes(i)) else {
                     return;
                 };
-                if RUN_ORDER.contains(&index) {
+                if RUNNABLE_TASKS.contains(&index) {
                     let checked = !check_state(id);
                     set_check_state(id, checked);
                     InvalidateRect(self.control(id), ptr::null(), 1);
