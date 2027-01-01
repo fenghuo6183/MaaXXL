@@ -10,6 +10,15 @@ pub struct Discovery {
 }
 
 impl Discovery {
+    /// Manual mode reads only the devices returned by the chosen ADB.
+    pub fn manual(devices: Vec<Device>) -> Self {
+        Self {
+            devices,
+            names: BTreeMap::new(),
+            failed: 0,
+        }
+    }
+
     pub fn suggestion(&self) -> Option<u16> {
         match self.devices.as_slice() {
             [single] if self.names.len() <= 1 && self.failed == 0 => local_port(&single.serial),
@@ -30,7 +39,7 @@ pub fn local_port(serial: &str) -> Option<u16> {
 pub fn is_mumu(path: &Path) -> bool {
     #[cfg(windows)]
     {
-        crate::adb::mumu_adb().is_some_and(|adb| adb == path)
+        crate::adb::mumu_install().is_some_and(|install| install.adb == path)
     }
     #[cfg(not(windows))]
     {
@@ -76,12 +85,17 @@ pub(crate) fn parse(data: &[u8]) -> BTreeMap<u16, String> {
 }
 
 fn instances(path: &Path) -> BTreeMap<u16, String> {
-    if is_mumu(path) {
-        let manager = Program(path.with_file_name("MuMuManager.exe"));
-        if let Ok(data) = manager.run(&["info", "-v", "all"]) {
+    #[cfg(windows)]
+    if let Some(manager) = crate::adb::mumu_install()
+        .filter(|install| install.adb == path)
+        .and_then(|install| install.manager)
+    {
+        if let Ok(data) = Program(manager).run(&["info", "-v", "all"]) {
             return parse(&data);
         }
     }
+    #[cfg(not(windows))]
+    let _ = path;
     BTreeMap::new()
 }
 
@@ -118,4 +132,25 @@ pub(crate) fn match_devices<T: Transport>(
         names,
         failed,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_listed_device_does_not_disambiguate_two_running_instances() {
+        let mut discovery = Discovery::manual(vec![Device {
+            serial: "127.0.0.1:16416".into(),
+            state: "device".into(),
+            model: String::new(),
+            transport: "1".into(),
+        }]);
+        discovery.names.insert(16416, "MuMu #1".into());
+        assert_eq!(discovery.suggestion(), Some(16416));
+        discovery.names.insert(16512, "MuMu #4".into());
+        assert_eq!(discovery.suggestion(), None);
+        discovery.failed = 1;
+        assert_eq!(discovery.suggestion(), None);
+    }
 }

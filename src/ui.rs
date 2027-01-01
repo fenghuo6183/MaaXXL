@@ -166,7 +166,8 @@ const NAV_TITLE: usize = 317;
 const CONNECTION_STATUS: usize = 318;
 const WALLPAPER_TITLE: usize = 319;
 const SETTINGS_NAV: [usize; 3] = [NAV_CONNECTION, NAV_WALLPAPER, NAV_HELP];
-const CONTROL_LIMIT: usize = 320;
+const AUTO_DETECT: usize = 320;
+const CONTROL_LIMIT: usize = 321;
 const TASK_CONTROLS: [usize; 9] = [
     CHECK_LOGIN,
     CHECK_GUILD,
@@ -1037,9 +1038,9 @@ impl Request {
         }
     }
 
-    fn run(self, adb: Adb<Program>) -> Outcome {
+    fn run(self, adb: Adb<Program>, auto_detect: bool) -> Outcome {
         let Some(device) = self.task_device().cloned() else {
-            return self.execute(&adb);
+            return self.execute(&adb, auto_detect);
         };
         // Check both boundaries on the worker. A stale success must never advance the queue.
         let verify = || -> Result<(), String> {
@@ -1053,17 +1054,31 @@ impl Request {
         if let Err(reason) = verify() {
             return Ok(Response::TargetLost(reason));
         }
-        let result = self.execute(&adb);
+        let result = self.execute(&adb, auto_detect);
         match verify() {
             Ok(()) => result,
             Err(reason) => Ok(Response::TargetLost(reason)),
         }
     }
 
-    fn execute(self, adb: &Adb<Program>) -> Outcome {
+    fn execute(self, adb: &Adb<Program>, auto_detect: bool) -> Outcome {
         match self {
-            Self::Refresh => Ok(Response::Devices(ports::refresh(adb)?, false)),
-            Self::Connect(port) => Ok(Response::Devices(ports::connect(adb, &port)?, true)),
+            Self::Refresh => {
+                let result = if auto_detect {
+                    ports::refresh(adb)?
+                } else {
+                    Discovery::manual(adb.devices()?)
+                };
+                Ok(Response::Devices(result, false))
+            }
+            Self::Connect(port) => {
+                let result = if auto_detect {
+                    ports::connect(adb, &port)?
+                } else {
+                    Discovery::manual(adb.connect(&port)?)
+                };
+                Ok(Response::Devices(result, true))
+            }
             Self::Diagnose(device) => {
                 let version = adb.diagnose(&device)?;
                 Ok(Response::Version(device, version))
@@ -1120,7 +1135,7 @@ struct SceneCache {
     cw: i32,
     ch: i32,
     scale: f32,
-    key: (usize, u8, u8, u8, u8, u8, u32, bool),
+    key: (usize, u8, u8, u8, u8, u8, u32, bool, bool),
 }
 
 struct App {
@@ -1133,6 +1148,7 @@ struct App {
     sortie_mode: Cell<SortieMode>,
     sortie_difficulty: Cell<StoryDifficulty>,
     devices: RefCell<Vec<Device>>,
+    manual_path: Cell<bool>,
     pending: RefCell<Option<Receiver<Outcome>>>,
     queue: RefCell<VecDeque<(Request, PathBuf)>>,
     active: RefCell<Option<ActiveRun>>,
@@ -1216,6 +1232,7 @@ pub fn run() -> Result<(), String> {
             sortie_mode: Cell::new(SortieMode::Activity),
             sortie_difficulty: Cell::new(StoryDifficulty::Normal),
             devices: RefCell::default(),
+            manual_path: Cell::new(false),
             pending: RefCell::default(),
             queue: RefCell::default(),
             active: RefCell::default(),
@@ -1242,15 +1259,15 @@ pub fn run() -> Result<(), String> {
         UpdateWindow(hwnd);
         app.append_log("MaaXXL 已启动。");
         let path = app.text(PATH);
-        if path.trim().is_empty() {
-            app.append_log("未找到本机 MuMu ADB，请在“设置”中选择 adb.exe 后刷新。");
-        } else {
+        if !path.trim().is_empty() {
             app.append_log(&format!("已载入 ADB：{}", path.trim()));
-            if ports::is_mumu(std::path::Path::new(path.trim())) {
-                app.start(Request::Refresh);
-            } else {
-                app.append_log("请确认 ADB 路径后点击“刷新”。");
-            }
+        }
+        if !check_state(AUTO_DETECT) {
+            app.connection_feedback("自动检测已关闭。请确认 ADB 路径后刷新，或手动连接端口。");
+        } else if ports::is_mumu(std::path::Path::new(path.trim())) {
+            app.start(Request::Refresh);
+        } else {
+            app.connection_feedback("未检测到已注册的 MuMu，请确认本机 adb.exe 路径后刷新。");
         }
         let mut msg = mem::zeroed::<MSG>();
         let result = loop {
@@ -1530,6 +1547,7 @@ impl App {
             (NAV_HELP, w!("BUTTON"), "使用说明", button),
             (CONNECTION_STATUS, w!("STATIC"), "请确认 ADB 路径后刷新设备列表。", SS_NOPREFIX),
             (WALLPAPER_TITLE, w!("STATIC"), "界面壁纸", 0),
+            (AUTO_DETECT, w!("BUTTON"), "自动检测 MuMu", button),
             (PATH, w!("EDIT"), "", edit),
             (PORT, w!("COMBOBOX"), "", port_combo),
             (CONNECT, w!("BUTTON"), "连接端口", button),
@@ -1561,7 +1579,7 @@ impl App {
             (
                 TOOLS_HINT,
                 w!("STATIC"),
-                "使用 MuMu 自带的 adb.exe。端口留空时，点击“刷新”自动查找本机实例。",
+                "使用 MuMu 自带的 adb.exe 或手动选择路径。自动检测可在“设置 → 连接设置”中开关。",
                 SS_NOPREFIX,
             ),
             (CHECK_LOGIN, w!("BUTTON"), "登录", button),
@@ -1591,7 +1609,7 @@ impl App {
             (
                 SETTINGS_HELP,
                 w!("EDIT"),
-                "1. 在 MuMu 中开启本机 ADB 调试。\r\n2. 保持 ADB 路径为 MuMu 自带的 adb.exe。\r\n3. 端口默认留空，自动匹配正在运行的实例；多开时可手动填写后点击“连接端口”。\r\n4. 在“日常”页点“登录”核对设备。点任务名查看详情，点左侧方框勾选。键盘可用回车查看、空格勾选。确认后点击右下角“运行所选任务”，顺序为 登录 → 公会 → 任务 → 打工 → 香肠伯 → 召唤 → 市集 → 出击，任一失败即停；市集付费项按需勾选，召唤与香肠伯仅用每日免费次数；公会已加入时只确认每日免费签到收据并领取一次达标档位奖励，未加入或入口无响应时跳过公会并继续后续任务（不自动加入/申请/创建），不许愿、不捐献、不参与公会战。\r\n5. “仅运行出击”只执行当前出击。请先选择模式与关卡（主线普通刷升级材料、困难刷角色碎片，留空自动选已解锁关卡；支线刷果冻工坊 LV1；活动速通「出包-4」）。\r\n6. 登录遇平台会员登录表单、滑块验证或已登入提示会报错暂停，请先在模拟器中手动登录后重试。\r\n7. 运行时锁定设备和任务设置。清空日常页右侧的日志不影响执行，底栏仍显示本轮进度。",
+                "1. 在 MuMu 中开启本机 ADB 调试。\r\n2. 在“连接设置”中开启自动检测，或手动选择 adb.exe。\r\n3. 自动检测只查找已启动的本机 MuMu。关闭后可手动刷新或填写端口连接，再从列表选择设备。\r\n4. 在“日常”页点“登录”核对设备。点任务名查看详情，点左侧方框勾选。键盘可用回车查看、空格勾选。确认后点击右下角“运行所选任务”，顺序为 登录 → 公会 → 任务 → 打工 → 香肠伯 → 召唤 → 市集 → 出击，任一失败即停；市集付费项按需勾选，召唤与香肠伯仅用每日免费次数；公会已加入时只确认每日免费签到收据并领取一次达标档位奖励，未加入或入口无响应时跳过公会并继续后续任务（不自动加入/申请/创建），不许愿、不捐献、不参与公会战。\r\n5. “仅运行出击”只执行当前出击。请先选择模式与关卡（主线普通刷升级材料、困难刷角色碎片，留空自动选已解锁关卡；支线刷果冻工坊 LV1；活动速通「出包-4」）。\r\n6. 登录遇平台会员登录表单、滑块验证或已登入提示会报错暂停，请先在模拟器中手动登录后重试。\r\n7. 运行时锁定设备和任务设置。清空日常页右侧的日志不影响执行，底栏仍显示本轮进度。",
                 memo,
             ),
             (DETAIL_BODY, w!("EDIT"), "", memo),
@@ -1641,7 +1659,14 @@ impl App {
         self.apply_fonts();
         self.apply_metrics();
         SendMessageW(self.control(CHECK_LOGIN), BM_SETCHECK, BST_CHECKED, 0);
-        if let Some(path) = find_adb() {
+        let auto = load_auto_detect();
+        set_check_state(AUTO_DETECT, auto);
+        let suggested = if auto {
+            find_adb()
+        } else {
+            maa_xxl::adb::find_manual_adb().or_else(find_adb)
+        };
+        if let Some(path) = suggested {
             self.set(PATH, &path.to_string_lossy());
         }
         self.refresh_sortie_detail();
@@ -1758,6 +1783,7 @@ impl App {
                 NAV_HELP => &[SETTINGS_HELP_TITLE, SETTINGS_HELP],
                 _ => &[
                     SETTINGS_TITLE,
+                    AUTO_DETECT,
                     PATH_LABEL,
                     PATH,
                     BROWSE,
@@ -2422,7 +2448,7 @@ impl App {
             B4 {
                 x: card.x + 24,
                 y: card.y + 16,
-                w: card.w - 48,
+                w: card.w - if title == SETTINGS_TITLE { 232 } else { 48 },
                 h: 26,
             },
         );
@@ -2448,6 +2474,15 @@ impl App {
             }
             _ => {}
         }
+        self.place(
+            AUTO_DETECT,
+            B4 {
+                x: card.right() - 196,
+                y: card.y + 14,
+                w: 172,
+                h: 30,
+            },
+        );
         self.place(
             PATH_LABEL,
             B4 {
@@ -2619,6 +2654,7 @@ impl App {
             checked,
             self.wallpaper_version.get(),
             self.port_focused(),
+            check_state(AUTO_DETECT),
         );
         {
             let sc = self.scene.borrow();
@@ -3016,7 +3052,10 @@ impl App {
         let hint = match section {
             NAV_WALLPAPER => "选择本地图片后立即预览。恢复默认只清除壁纸设置，保留原图。",
             NAV_HELP => "从连接模拟器到运行任务",
-            _ => "使用 MuMu 自带的 adb.exe。端口留空时，点击“刷新”自动查找本机实例。",
+            _ if check_state(AUTO_DETECT) => {
+                "启动和刷新时查找已运行的 MuMu。多开时，请从列表中选择设备。"
+            }
+            _ => "请手动选择 adb.exe，刷新已连接的设备，或填写本机端口并连接。",
         };
         draw_text(
             hdc,
@@ -3168,8 +3207,8 @@ impl App {
             self.draw_settings_nav(ds, id);
         } else if id == CHECK_LOGIN || CHECK_TASKS.contains(&id) {
             self.draw_check_item(ds, id);
-        } else if MARKET_OPTION_IDS.contains(&id) {
-            self.draw_market_option(ds, id);
+        } else if id == AUTO_DETECT || MARKET_OPTION_IDS.contains(&id) {
+            self.draw_checkbox(ds, id);
         } else {
             self.draw_button_item(ds, id);
         }
@@ -3428,12 +3467,12 @@ impl App {
         }
     }
 
-    unsafe fn draw_market_option(&self, ds: &DRAWITEMSTRUCT, id: usize) {
+    unsafe fn draw_checkbox(&self, ds: &DRAWITEMSTRUCT, id: usize) {
         let hdc = ds.hDC;
         let rect = ds.rcItem;
         let enabled = (ds.itemState & ODS_DISABLED_RAW) == 0;
         let checked = check_state(id);
-        let label = market_option_label(id);
+        let label = self.text(id);
         let fg = if !enabled {
             MUTED
         } else if checked {
@@ -3467,7 +3506,7 @@ impl App {
         };
         draw_text(
             hdc,
-            label,
+            &label,
             RECT {
                 left: rect.left + 30,
                 top: rect.top,
@@ -3669,7 +3708,7 @@ impl App {
     }
 
     unsafe fn init_wallpaper(&self) {
-        let Some(file) = wallpaper_config_path() else {
+        let Some(file) = config_path("wallpaper.txt") else {
             return;
         };
         let text = match std::fs::read_to_string(file) {
@@ -3828,11 +3867,16 @@ impl App {
 
     unsafe fn enable_actions(&self) {
         let idle = self.pending.borrow().is_none();
-        for id in TASK_CONTROLS
-            .into_iter()
-            .chain(MARKET_OPTION_IDS)
-            .chain([ALL, NONE, CONNECT, PORT, PATH, BROWSE, DEVICES])
-        {
+        for id in TASK_CONTROLS.into_iter().chain(MARKET_OPTION_IDS).chain([
+            ALL,
+            NONE,
+            CONNECT,
+            PORT,
+            PATH,
+            BROWSE,
+            DEVICES,
+            AUTO_DETECT,
+        ]) {
             EnableWindow(self.control(id), idle as i32);
         }
         EnableWindow(self.control(WALLPAPER_BROWSE), idle as i32);
@@ -4152,7 +4196,34 @@ impl App {
             (PORT, CBN_SELCHANGE) => {
                 self.enable_actions();
             }
+            (AUTO_DETECT, 0) => {
+                let enabled = !check_state(AUTO_DETECT);
+                if save_auto_detect(enabled).is_err() {
+                    self.connection_feedback(
+                        "无法保存自动检测设置，已保留原状态。请检查配置目录权限。",
+                    );
+                    return;
+                }
+                set_check_state(AUTO_DETECT, enabled);
+                InvalidateRect(self.hwnd, ptr::null(), 1);
+                InvalidateRect(self.control(AUTO_DETECT), ptr::null(), 1);
+                if !enabled {
+                    self.connection_feedback(
+                        "自动检测已关闭。请确认 ADB 路径后刷新，或手动连接端口。",
+                    );
+                } else if self.manual_path.get()
+                    || !self.text(PORT).is_empty()
+                    || self.selected().is_some()
+                {
+                    self.connection_feedback(
+                        "自动检测已开启，已保留当前连接设置。清空路径后刷新可重新查找 MuMu。",
+                    );
+                } else {
+                    self.refresh_mumu();
+                }
+            }
             (PATH, EN_CHANGE) => {
+                self.manual_path.set(!self.text(PATH).trim().is_empty());
                 self.set(PORT, "");
                 self.reset_port_options();
                 self.reset_devices();
@@ -4308,6 +4379,18 @@ impl App {
         }
     }
 
+    unsafe fn refresh_mumu(&self) {
+        let Some(path) = find_adb().filter(|path| ports::is_mumu(path)) else {
+            self.connection_feedback("未检测到已注册的 MuMu，请确认本机 adb.exe 路径后刷新。");
+            return;
+        };
+        if self.text(PATH) != path.to_string_lossy() {
+            self.set(PATH, &path.to_string_lossy());
+            self.manual_path.set(false);
+        }
+        self.launch(Request::Refresh, path);
+    }
+
     unsafe fn start(&self, request: Request) {
         if self.pending.borrow().is_some() {
             return;
@@ -4316,6 +4399,10 @@ impl App {
         let path = self.text(PATH);
         let path = path.trim().trim_matches('"');
         if path.is_empty() {
+            if matches!(request, Request::Refresh) && check_state(AUTO_DETECT) {
+                self.refresh_mumu();
+                return;
+            }
             self.connection_feedback("请先选择本机 adb.exe 的完整路径。");
             self.enable_actions();
             return;
@@ -4344,7 +4431,9 @@ impl App {
         };
         let start_msg = match &request {
             Request::Refresh => "正在刷新设备列表…".to_string(),
-            Request::Connect(port) => format!("正在连接端口 {}…", port.trim()),
+            Request::Connect(port) => {
+                format!("正在连接端口 {}…", port.trim())
+            }
             Request::Diagnose(d) => format!("正在诊断 {}…", d.serial),
             Request::Login(d) => {
                 format!("运行任务“登录”：{}（最长等待 120 秒）", d.serial)
@@ -4399,9 +4488,11 @@ impl App {
             ),
         };
 
+        let auto_detect = check_state(AUTO_DETECT);
         if matches!(request, Request::Refresh) {
-            self.set(PORT, "");
+            let manual_port = self.text(PORT);
             self.reset_port_options();
+            self.set(PORT, if auto_detect { "" } else { &manual_port });
         }
         if matches!(request, Request::Refresh | Request::Connect(_)) {
             self.reset_devices();
@@ -4435,7 +4526,7 @@ impl App {
         // A dropped receiver discards the result. No HWND or pointer crosses threads.
         if thread::Builder::new()
             .spawn(move || {
-                let _ = send.send(request.run(adb));
+                let _ = send.send(request.run(adb, auto_detect));
             })
             .is_err()
         {
@@ -4760,6 +4851,7 @@ impl App {
 
     unsafe fn populate(&self, result: Discovery, connected: bool) {
         let previous_port = self.text(PORT).trim().to_string();
+        let automatic = !connected && check_state(AUTO_DETECT);
         let suggestion = result.suggestion();
         let Discovery {
             devices: list,
@@ -4774,11 +4866,10 @@ impl App {
             let label = wide(&port.to_string());
             SendMessageW(self.control(PORT), CB_ADDSTRING, 0, label.as_ptr() as isize);
         }
-        if !connected {
+        if automatic {
             self.set(PORT, &suggestion.map(|p| p.to_string()).unwrap_or_default());
         } else if !previous_port.is_empty() {
-            // Keep the address entered for an explicit connection visible even
-            // when the manager metadata does not contain a name for it.
+            // An explicit connection or manual refresh must preserve the user's address.
             self.set(PORT, &previous_port);
         }
         for device in &list {
@@ -4821,7 +4912,7 @@ impl App {
                 "已刷新"
             };
             self.connection_feedback(&format!("{action}，发现 {count} 台本机设备。"));
-            let hint = if !connected && suggestion.is_some() {
+            let hint = if automatic && suggestion.is_some() {
                 "端口已自动匹配。请选择目标实例后诊断或运行任务。"
             } else {
                 "请选择目标实例，端口将随选择更新。"
@@ -4841,17 +4932,35 @@ fn rect_of(b: B4) -> RECT {
     }
 }
 
-fn wallpaper_config_path() -> Option<PathBuf> {
+fn config_path(name: &str) -> Option<PathBuf> {
     let base = std::env::var_os("LOCALAPPDATA").or_else(|| std::env::var_os("APPDATA"))?;
-    Some(PathBuf::from(base).join("MaaXXL").join("wallpaper.txt"))
+    Some(PathBuf::from(base).join("MaaXXL").join(name))
+}
+
+fn load_auto_detect() -> bool {
+    let Some(file) = config_path("auto-detect.txt") else {
+        return false;
+    };
+    match std::fs::read_to_string(file) {
+        Ok(value) => value.trim() == "on",
+        Err(err) => err.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
+fn save_auto_detect(enabled: bool) -> std::io::Result<()> {
+    save_config("auto-detect.txt", if enabled { "on" } else { "off" })
 }
 
 fn save_wallpaper_config(path: &str) -> std::io::Result<()> {
+    save_config("wallpaper.txt", path)
+}
+
+fn save_config(name: &str, path: &str) -> std::io::Result<()> {
     use std::{
         fs,
         io::{Error, ErrorKind, Write},
     };
-    let file = wallpaper_config_path().ok_or_else(|| Error::other("找不到配置目录"))?;
+    let file = config_path(name).ok_or_else(|| Error::other("找不到配置目录"))?;
     if path.is_empty() {
         return match fs::remove_file(file) {
             Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),

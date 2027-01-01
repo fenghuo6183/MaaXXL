@@ -420,8 +420,17 @@ pub(crate) fn decode(data: &[u8]) -> Result<Frame, String> {
     })
 }
 
-/// Suggest a local executable, leaving the actual connection to the user.
+/// Only a registered MuMu installation can enable unattended discovery.
 pub fn find_adb() -> Option<PathBuf> {
+    #[cfg(windows)]
+    if let Some(install) = mumu_install() {
+        return Some(install.adb);
+    }
+    find_manual_adb()
+}
+
+/// Suggest an executable for the user to confirm. Never run SDK/PATH candidates at startup.
+pub fn find_manual_adb() -> Option<PathBuf> {
     use std::env;
     let mut candidates = Vec::new();
     for key in ["ANDROID_SDK_ROOT", "ANDROID_HOME"] {
@@ -432,8 +441,6 @@ pub fn find_adb() -> Option<PathBuf> {
     if let Some(root) = env::var_os("LOCALAPPDATA") {
         candidates.push(PathBuf::from(root).join("Android/Sdk/platform-tools/adb.exe"));
     }
-    #[cfg(windows)]
-    candidates.extend(mumu_adb());
     if let Some(path) = env::var_os("PATH") {
         candidates.extend(env::split_paths(&path).map(|dir| dir.join("adb.exe")));
     }
@@ -448,7 +455,59 @@ pub fn find_adb() -> Option<PathBuf> {
 }
 
 #[cfg(windows)]
-pub(crate) fn mumu_adb() -> Option<PathBuf> {
+pub(crate) struct MumuInstall {
+    pub adb: PathBuf,
+    pub manager: Option<PathBuf>,
+}
+
+#[cfg(windows)]
+impl MumuInstall {
+    fn from_root(root: PathBuf) -> Option<Self> {
+        // Reject relative and network locations before doing any filesystem I/O.
+        if !root.is_absolute()
+            || root
+                .to_string_lossy()
+                .replace('/', "\\")
+                .starts_with("\\\\")
+        {
+            return None;
+        }
+        let main = root.join("nx_main");
+        let adb = std::fs::read_dir(root.join("nx_device"))
+            .ok()
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .filter_map(|entry| {
+                let version = entry
+                    .file_name()
+                    .to_str()?
+                    .split('.')
+                    .map(str::parse::<u32>)
+                    .collect::<Result<Vec<_>, _>>()
+                    .ok()?;
+                let path = entry.path().join("shell/adb.exe");
+                path.is_file().then_some((version, path))
+            })
+            .max()
+            .map(|(_, path)| path)
+            .unwrap_or_else(|| main.join("adb.exe"));
+        if !adb.is_file() {
+            return None;
+        }
+        // Recent MuMu versions split the versioned device shell and the main tools.
+        let manager = [
+            adb.with_file_name("MuMuManager.exe"),
+            main.join("MuMuManager.exe"),
+        ]
+        .into_iter()
+        .find(|path| path.is_file());
+        Some(Self { adb, manager })
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn mumu_install() -> Option<MumuInstall> {
     use std::{ffi::OsString, os::windows::ffi::OsStringExt, ptr::null_mut};
     use windows_sys::Win32::System::Registry::*;
     let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<_>>();
@@ -473,29 +532,43 @@ pub(crate) fn mumu_adb() -> Option<PathBuf> {
             if status == 0 {
                 let len = buffer.iter().position(|v| *v == 0).unwrap_or(buffer.len());
                 let root = PathBuf::from(OsString::from_wide(&buffer[..len]));
-                let mut versioned = std::fs::read_dir(root.join("nx_device"))
-                    .ok()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|entry| entry.ok())
-                    .map(|entry| entry.path().join("shell/adb.exe"))
-                    .filter(|path| path.is_file())
-                    .collect::<Vec<_>>();
-                versioned.sort();
-                if let Some(path) = versioned.pop() {
-                    if path.is_absolute() && !path.to_string_lossy().starts_with("\\\\") {
-                        return Some(path);
-                    }
-                }
-                let path = root.join("nx_main/adb.exe");
-                if path.is_absolute()
-                    && !path.to_string_lossy().starts_with("\\\\")
-                    && path.is_file()
-                {
-                    return Some(path);
+                if let Some(install) = MumuInstall::from_root(root) {
+                    return Some(install);
                 }
             }
         }
     }
     None
+}
+
+#[cfg(all(test, windows))]
+mod installation_tests {
+    use super::*;
+
+    #[test]
+    fn registered_layout_pairs_the_latest_shell_with_its_own_main_tools() {
+        use std::fs;
+        let root = std::env::temp_dir().join(format!("maa-mumu-layout-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        for shell in ["9.0", "15.0", "other"] {
+            let path = root.join("nx_device").join(shell).join("shell");
+            fs::create_dir_all(&path).unwrap();
+            fs::write(path.join("adb.exe"), []).unwrap();
+        }
+        let main = root.join("nx_main");
+        fs::create_dir(&main).unwrap();
+        let manager = main.join("MuMuManager.exe");
+        fs::write(&manager, []).unwrap();
+        fs::write(main.join("adb.exe"), []).unwrap();
+        let install = MumuInstall::from_root(root.clone()).unwrap();
+        assert_eq!(install.adb, root.join("nx_device/15.0/shell/adb.exe"));
+        assert_eq!(install.manager, Some(manager));
+        fs::remove_dir_all(root.join("nx_device")).unwrap();
+        let legacy = MumuInstall::from_root(root.clone()).unwrap();
+        assert_eq!(legacy.adb, main.join("adb.exe"));
+        assert_eq!(legacy.manager, Some(main.join("MuMuManager.exe")));
+        fs::remove_dir_all(root).unwrap();
+        assert!(MumuInstall::from_root("relative".into()).is_none());
+        assert!(MumuInstall::from_root(r"\\host\share".into()).is_none());
+    }
 }
