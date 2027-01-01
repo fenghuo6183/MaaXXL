@@ -738,11 +738,31 @@ pub struct LoginOutcome {
 /// handled with bounded actions; native login forms, captchas, "already logged
 /// in" dialogs and other blocking prompts stop the flow with an error.
 pub fn login<T: Transport>(adb: &Adb<T>, device: &Device) -> Result<LoginOutcome, String> {
+    login_impl(adb, device, None)
+}
+
+/// An explicit choice must never fall back to a different app or account.
+pub fn login_package<T: Transport>(
+    adb: &Adb<T>,
+    device: &Device,
+    package: &'static str,
+) -> Result<LoginOutcome, String> {
+    login_impl(adb, device, Some(package))
+}
+
+fn login_impl<T: Transport>(
+    adb: &Adb<T>,
+    device: &Device,
+    selected: Option<&'static str>,
+) -> Result<LoginOutcome, String> {
     let version = adb.diagnose(device)?;
     if version.api < MIN_API {
         return Err("系统版本过低，请换用 Android 10（API 29）或更高版本。".into());
     }
-    let package = if adb.launch(device, OFFLINE_PACKAGE).is_ok() {
+    let package = if let Some(package) = selected {
+        adb.launch(device, package)?;
+        package
+    } else if adb.launch(device, OFFLINE_PACKAGE).is_ok() {
         OFFLINE_PACKAGE
     } else {
         adb.launch(device, PACKAGE)?;
@@ -1816,6 +1836,13 @@ mod tests {
             offline_installed,
             stages,
         ))))
+    }
+
+    #[test]
+    fn explicit_app_does_not_launch_a_different_package_on_failure() {
+        let adb = flow_fake(false, &[FlowStage::Title, FlowStage::Lobby]);
+        assert!(login_package(&adb, &fake_device(), OFFLINE_PACKAGE).is_err());
+        assert_eq!(adb.0 .0.borrow().launches, vec![OFFLINE_PACKAGE]);
     }
 
     #[test]

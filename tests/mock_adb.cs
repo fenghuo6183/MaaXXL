@@ -264,6 +264,19 @@ class PreviewTest {
                 break;
             case "connect 127.0.0.1:16384": Console.WriteLine("connected to 127.0.0.1:16384"); break;
             case "connect 127.0.0.1:15555": Console.WriteLine("connected to 127.0.0.1:15555"); break;
+            case "-s 127.0.0.1:16384 shell am get-current-user":
+            case "-s 127.0.0.1:15556 shell am get-current-user":
+                Console.WriteLine("0"); break;
+            case "-s 127.0.0.1:16384 shell pm list packages --user 0 nightfun":
+            case "-s 127.0.0.1:15556 shell pm list packages --user 0 nightfun":
+                if (File.Exists(Path.Combine(here, "no_supported_app"))) break;
+                Console.WriteLine("package:com.nightfun.xxlwoofia");
+                if (File.Exists(Path.Combine(here, "two_apps")))
+                    Console.WriteLine("package:com.nightfun.xxl.offline");
+                break;
+            case "-s 127.0.0.1:16384 shell dumpsys activity activities":
+                Console.WriteLine("topResumedActivity=ActivityRecord{ab u0 com.nightfun.xxlwoofia/.Main t1}");
+                break;
             case "-s 127.0.0.1:15556 get-state":
             case "-s 127.0.0.1:16384 get-state": Console.WriteLine("device"); break;
             case "-s 127.0.0.1:15556 shell getprop ro.build.version.sdk": Console.WriteLine("28"); break;
@@ -310,7 +323,12 @@ class PreviewTest {
                 using (Stream output = Console.OpenStandardOutput())
                 using (Stream data = File.OpenRead(screen)) data.CopyTo(output);
                 break;
+            case "-s 127.0.0.1:16384 shell monkey -p com.nightfun.xxl.offline -c android.intent.category.LAUNCHER 1":
+                File.AppendAllText(Path.Combine(here, "selected_launches"), "offline");
+                Console.WriteLine("No activities found"); break;
             case "-s 127.0.0.1:16384 shell monkey -p com.nightfun.xxlwoofia -c android.intent.category.LAUNCHER 1":
+                if (File.Exists(Path.Combine(here, "two_apps")))
+                    File.AppendAllText(Path.Combine(here, "selected_launches"), "official");
                 Console.WriteLine("Events injected: 1"); break;
             case "-s 127.0.0.1:16384 shell uiautomator dump /data/local/tmp/maaxxl-ui.xml":
                 Console.WriteLine("UI hierchary dumped to: /data/local/tmp/maaxxl-ui.xml"); break;

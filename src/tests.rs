@@ -212,16 +212,19 @@ fn running_mumu_instances_use_their_reported_ports_only() {
        "5":{"is_android_started":true,"adb_port":0,"adb_host_ip":"127.0.0.1"},
        "6":{"is_android_started":true,"adb_port":"99999","adb_host_ip":"127.0.0.1"}
     }"#;
-    let ports = crate::ports::parse(info);
+    let ports: std::collections::BTreeMap<_, _> = crate::ports::parse_instances(info)
+        .into_iter()
+        .filter_map(|i| Some((i.port?, i.label())))
+        .collect();
     assert_eq!(ports.len(), 2);
     assert!(ports[&16432].contains("Player A"));
     assert!(ports[&17123].contains('2'));
-    assert!(crate::ports::parse(b"invalid").is_empty());
+    assert!(crate::ports::parse_instances(b"invalid").is_empty());
 }
 
 #[test]
 fn discovery_connects_a_missing_port_then_reuses_its_device() {
-    let ports = crate::ports::parse(
+    let ports = crate::ports::parse_instances(
         br#"{"index":0,"is_android_started":true,"adb_host_ip":"127.0.0.1","adb_port":16384}"#,
     );
     let script = Script::default();
@@ -244,7 +247,9 @@ fn unavailable_port_remains_visible_without_a_fake_device() {
     let script = Script::default();
     script.reply("devices -l", "List of devices attached\n");
     script.reply("connect 127.0.0.1:16424", "failed to connect");
-    let ports = [(16424, "MuMu 1".into())].into();
+    let ports = crate::ports::parse_instances(
+        br#"{"index":1,"is_android_started":true,"adb_host_ip":"127.0.0.1","adb_port":16424}"#,
+    );
     let found = crate::ports::match_devices(&Adb(script), ports).unwrap();
     assert!(found.devices.is_empty());
     assert_eq!(found.failed, 1);

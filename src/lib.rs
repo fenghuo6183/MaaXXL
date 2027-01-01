@@ -6,6 +6,7 @@ pub mod login;
 pub mod market;
 pub mod pet;
 pub mod ports;
+pub mod profiles;
 pub mod quest;
 pub mod queue_order;
 pub mod sausage;

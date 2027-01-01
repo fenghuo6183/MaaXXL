@@ -149,7 +149,7 @@ fn local(serial: &str) -> bool {
 pub struct Adb<T>(pub T);
 
 impl<T: Transport> Adb<T> {
-    fn text(&self, args: &[&str]) -> Result<String, String> {
+    pub(crate) fn text(&self, args: &[&str]) -> Result<String, String> {
         Ok(String::from_utf8_lossy(&self.0.run(args)?)
             .trim()
             .to_owned())
@@ -205,7 +205,7 @@ impl<T: Transport> Adb<T> {
         Ok(list)
     }
 
-    fn check(&self, d: &Device) -> Result<(), String> {
+    pub(crate) fn check(&self, d: &Device) -> Result<(), String> {
         if !local(&d.serial) {
             return Err("请明确选择一个本机实例。".into());
         }
