@@ -192,6 +192,36 @@ class PreviewTest {
         }
         File.WriteAllText(Path.Combine(here, "unknown_tap"), coords);
     }
+    static string GuildStage(string here) {
+        string stage = ReadText(Path.Combine(here, "guild_stage"));
+        return stage == "" ? "lobby" : stage;
+    }
+    static string GuildScreen(string here) {
+        string stage = GuildStage(here);
+        if (stage == "lobby") return Path.Combine(here, "guild-home.png");
+        if (stage == "receipt") return Path.Combine(here, "guild-receipt.png");
+        if (stage == "hall") return Path.Combine(here, "guild-lobby.png");
+        if (stage == "quests") return Path.Combine(here, "guild-quests-claim.png");
+        if (stage == "popup") return Path.Combine(here, "guild-popup.png");
+        if (stage == "claimed") return Path.Combine(here, "guild-quests-claimed.png");
+        return Path.Combine(here, "guild-home.png");
+    }
+    static void GuildTap(string here, string coords) {
+        File.AppendAllText(Path.Combine(here, "guild_taps"), coords + "\n");
+        string stagePath = Path.Combine(here, "guild_stage");
+        string stage = GuildStage(here);
+        if (stage == "lobby" && Near(coords, "171 1617", 2)) { File.WriteAllText(stagePath, "receipt"); return; }
+        if (stage == "receipt" && Near(coords, "539 1233", 2)) { File.WriteAllText(stagePath, "hall"); return; }
+        if (stage == "hall" && Near(coords, "777 449", 2)) { File.WriteAllText(stagePath, "quests"); return; }
+        if (stage == "quests" && Near(coords, "539 1817", 2)) { File.WriteAllText(stagePath, "popup"); return; }
+        if (stage == "popup" && Near(coords, "543 1352", 2)) { File.WriteAllText(stagePath, "claimed"); return; }
+        if (stage == "claimed" && Near(coords, "1020 1817", 2)) {
+            RemoveFile(Path.Combine(here, "guild_active"));
+            RemoveFile(stagePath);
+            return;
+        }
+        File.WriteAllText(Path.Combine(here, "unknown_tap"), "guild " + stage + " " + coords);
+    }
     static bool Near(string coords, string target, int tol) {
         string[] a = coords.Split(' ');
         string[] b = target.Split(' ');
@@ -218,6 +248,7 @@ class PreviewTest {
         string sausageActive = Path.Combine(here, "sausage_active");
         string questActive = Path.Combine(here, "quest_active");
         string workActive = Path.Combine(here, "work_active");
+        string guildActive = Path.Combine(here, "guild_active");
         switch (cmd) {
             case "devices -l":
                 Console.WriteLine("List of devices attached");
@@ -241,7 +272,9 @@ class PreviewTest {
                     System.Threading.Thread.Sleep(1200);
                 }
                 string screen;
-                if (File.Exists(sausageActive))
+                if (File.Exists(guildActive))
+                    screen = GuildScreen(here);
+                else if (File.Exists(sausageActive))
                     screen = Path.Combine(here, "sausage-" + SausageStage(here) + ".png");
                 else if (File.Exists(questActive))
                     screen = QuestScreen(here);
@@ -284,6 +317,10 @@ class PreviewTest {
                 const string tapPrefix = "-s 127.0.0.1:16384 shell input tap ";
                 if (cmd.StartsWith(tapPrefix)) {
                     string coords = cmd.Substring(tapPrefix.Length);
+                    if (File.Exists(guildActive)) {
+                        GuildTap(here, coords);
+                        break;
+                    }
                     if (File.Exists(sausageActive)) {
                         SausageTap(here, coords);
                         break;

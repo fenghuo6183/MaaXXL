@@ -5,6 +5,7 @@ compile_error!("MaaXXL requires a Windows x64 target.");
 
 use maa_xxl::adb::{find_adb, Adb, Device, Program, Version, MIN_API};
 use maa_xxl::credentials::{self, Credentials};
+use maa_xxl::guild::{self, GuildOutcome};
 use maa_xxl::login::{self, LoginOutcome};
 use maa_xxl::market::{self, MarketOptions, MarketOutcome};
 use maa_xxl::ports::{self, Discovery};
@@ -205,6 +206,8 @@ const QUEST_NOTE: &str = "执行方式：只领取进度 20 宝箱（20 体力�
 const WORK_NOTE: &str = "操作顺序：先识别并点击「一键领取」领取已完成打工的奖励，关闭奖励弹窗；再识别并点击「一键打工」，在弹出的确认面板中提交，最后返回游戏大厅。\r\n按钮不可用时自动跳过对应步骤；点击后未出现预期弹窗、面板或确认结果时会立即停止并提示人工核对，不会重复点击。";
 const SAUSAGE_DESC: &str = "从游戏大厅右侧进入香肠伯页面，在活动开放且今日未领取时点击“掷骰拼一波”免费领取一次体力（+20~180），核对领奖收据与结算结果页后返回大厅；不会点击付费的“直接领香肠”。页面显示今日已领取或非活动时间时直接返回；大厅未找到入口时只提示未找到入口，不推断已领取。";
 const SAUSAGE_NOTE: &str = "免费体力：默认点击“掷骰拼一波”（免费，+20~180 体力），每日一次；不会点击付费的“直接领香肠”。\r\n领奖核对：点击后先等领奖收据，出现时点击空白处关闭；再核对结算结果页（含“获得体力”紫色条），核对后点击左下角返回并确认关闭页。\r\n已领取或非活动时间：页面出现“目前非活动时间或已完成香肠领取”横幅时直接返回大厅，不重复点击。\r\n返回大厅：结算页返回后若停在中间页，会先点主页按钮，再在主界面页按一次返回键；无法确认大厅时停止并提示人工核对。";
+const GUILD_DESC: &str = "进入公会，确认进入时自动弹出的每日签到收据；再到公会任务页核对并点击一次“一键领取”领取达标档位奖励，最后返回游戏大厅；不许愿、不捐献、不聊天、不参与公会战。";
+const GUILD_NOTE: &str = "执行方式：从大厅点击公会入口；若自动弹出每日签到收据（暗底靶心、人数、币种与确认键齐全），只点击一次确认键关闭收据（进入公会时自动签到，不消耗资源）；再进入公会任务页核对“一键领取”状态并领取一次。\r\n免费边界：只做免费签到与达标档位领取；不许愿、不捐献、不聊天、不参与公会战，不点击任何消耗货币/钻石/物品的入口。\r\n状态判定：公会任务页“一键领取”两端为金色角标且按钮为亮色时才点击一次；两端灰色且无亮色填色视为暂无达标档位或今日已领取并跳过；其余状态立即报错且不点击。\r\n结果复核：点击后等待奖励弹窗并关闭，复核按钮转为灰色不可用；点击后未出现预期弹窗或画面不符会立即停止并报错，不会重复点击；完成后返回并停在游戏大厅。";
 const DONE_LABEL_TEXT: &str = "停在此画面：游戏大厅";
 
 fn market_option_label(id: usize) -> &'static str {
@@ -248,11 +251,11 @@ const TASKS: [Task; 9] = [
     },
     Task {
         name: "公会",
-        desc: "进入公会界面，完成每日签到与可用贡献，然后返回大厅。",
+        desc: GUILD_DESC,
         plan: &[
-            "从大厅进入公会界面",
-            "完成每日签到与可用贡献",
-            "返回大厅并记录结果",
+            "从大厅进入公会，确认每日签到收据",
+            "核对公会任务页并领取一次达标档位奖励",
+            "返回游戏大厅并记录结果",
         ],
     },
     Task {
@@ -342,6 +345,7 @@ fn task_index(id: usize) -> Option<usize> {
 fn task_check_id(index: usize) -> Option<usize> {
     match index {
         0 => Some(CHECK_LOGIN),
+        1 => Some(CHECK_GUILD),
         3 => Some(CHECK_SORTIE),
         4 => Some(CHECK_WORK),
         5 => Some(CHECK_SUMMON),
@@ -354,6 +358,7 @@ fn task_check_id(index: usize) -> Option<usize> {
 
 fn has_runnable_checked(sortie_mode: SortieMode) -> bool {
     check_state(CHECK_LOGIN)
+        || check_state(CHECK_GUILD)
         || check_state(CHECK_QUEST)
         || check_state(CHECK_MARKET)
         || check_state(CHECK_WORK)
@@ -943,6 +948,7 @@ enum Request {
     Sortie(Device, SortieSettings),
     Summon(Device),
     Quest(Device),
+    Guild(Device),
     Work(Device),
     Sausage(Device),
 }
@@ -954,6 +960,7 @@ enum Response {
     Sortie(Device, Result<SortieOutcome, String>),
     Summon(Device, Result<SummonOutcome, String>),
     Quest(Device, Result<QuestOutcome, String>),
+    Guild(Device, Result<GuildOutcome, String>),
     Work(Device, WorkOutcome),
     Sausage(Device, Result<SausageOutcome, String>),
 }
@@ -967,6 +974,7 @@ impl Request {
             Self::Sortie(..) => Some("出击"),
             Self::Summon(..) => Some("召唤"),
             Self::Quest(..) => Some("任务"),
+            Self::Guild(..) => Some("公会"),
             Self::Work(..) => Some("打工"),
             Self::Sausage(..) => Some("香肠伯"),
             _ => None,
@@ -1004,6 +1012,10 @@ impl Request {
             Self::Quest(device) => {
                 let outcome = quest::run(&adb, &device);
                 Ok(Response::Quest(device, outcome))
+            }
+            Self::Guild(device) => {
+                let outcome = guild::run(&adb, &device);
+                Ok(Response::Guild(device, outcome))
             }
             Self::Work(device) => {
                 let outcome = work::run(&adb, &device)?;
@@ -1396,7 +1408,7 @@ impl App {
             (TAB_DAILY, w!("BUTTON"), "日常", button),
             (TAB_SETTINGS, w!("BUTTON"), "设置", button),
             (CHECK_LOGIN, w!("BUTTON"), "登录", button),
-            (CHECK_GUILD, w!("BUTTON"), "公会 · 待开发", button),
+            (CHECK_GUILD, w!("BUTTON"), "公会", button),
             (CHECK_PET, w!("BUTTON"), "培欲 · 待开发", button),
             (CHECK_SORTIE, w!("BUTTON"), "出击", button),
             (CHECK_WORK, w!("BUTTON"), "打工", button),
@@ -1422,7 +1434,7 @@ impl App {
             (
                 SETTINGS_HELP,
                 w!("STATIC"),
-                "1. 在 MuMu 中开启本机 ADB 调试。\r\n2. 保持 ADB 路径为 MuMu 自带的 adb.exe。\r\n3. 端口默认留空，自动匹配正在运行的实例；多开时可手动填写后点击“连接端口”。\r\n4. 回到“日常”页，选中要运行的任务（登录、出击、召唤、任务、打工、香肠伯或市集）并确认其已勾选（可同时勾选多项，点击“运行任务”后按 登录 → 任务 → 打工 → 香肠伯 → 召唤 → 市集 → 出击 的顺序依次执行，任一任务失败即停止后续任务；市集付费项按需勾选；召唤只执行每日 1 次免费单抽；“任务”会自动先领取进度 20 体力宝箱（20 体力）再点击一次“一键领取”；“打工”会先执行一键领取、再执行一键打工；“香肠伯”仅使用每日免费掷骰（+20~180 体力），不点付费的“直接领香肠”）；出击需在任务设置中选择模式（主线可选普通/困难并填写目标章节与关卡），选择设备后点击右上角“运行任务”。\r\n5. 执行过程与结果会记录在右侧“运行日志”中，可随时清空。\r\n6. 在“日常”页的“登录”任务下可填写平台账号与密码并点击“保存”（使用 Windows DPAPI 加密保存在本机，仅当前用户可解密）；遇到平台会员登录表单或滑块验证时会自动用保存的账号密码登录（拖动滑块需模拟器已开启 root）；出现已登入提示时仍会暂停。\r\n7. 出击模式：主线普通难度刷取升级材料、困难难度刷取角色碎片与突破材料等（均可指定章节与关卡，留空自动选最上方已解锁的三星关卡）；支线刷取观光工坊果冻工坊 LV1（升级材料）；活动速通「出包-4」；挑战中的其他入口仍在开发。",
+                "1. 在 MuMu 中开启本机 ADB 调试。\r\n2. 保持 ADB 路径为 MuMu 自带的 adb.exe。\r\n3. 端口默认留空，自动匹配正在运行的实例；多开时可手动填写后点击“连接端口”。\r\n4. 回到“日常”页，选中要运行的任务（登录、公会、出击、召唤、任务、打工、香肠伯或市集）并确认其已勾选（可同时勾选多项，点击“运行任务”后按 登录 → 公会 → 任务 → 打工 → 香肠伯 → 召唤 → 市集 → 出击 的顺序依次执行，任一任务失败即停止后续任务；市集付费项按需勾选；召唤只执行每日 1 次免费单抽；“任务”会自动先领取进度 20 体力宝箱（20 体力）再点击一次“一键领取”；“打工”会先执行一键领取、再执行一键打工；“公会”只确认每日免费签到收据并领取一次达标档位奖励，不许愿、不捐献、不参与公会战；“香肠伯”仅使用每日免费掷骰（+20~180 体力），不点付费的“直接领香肠”）；出击需在任务设置中选择模式（主线可选普通/困难并填写目标章节与关卡），选择设备后点击右上角“运行任务”。\r\n5. 执行过程与结果会记录在右侧“运行日志”中，可随时清空。\r\n6. 在“日常”页的“登录”任务下可填写平台账号与密码并点击“保存”（使用 Windows DPAPI 加密保存在本机，仅当前用户可解密）；遇到平台会员登录表单或滑块验证时会自动用保存的账号密码登录（拖动滑块需模拟器已开启 root）；出现已登入提示时仍会暂停。\r\n7. 出击模式：主线普通难度刷取升级材料、困难难度刷取角色碎片与突破材料等（均可指定章节与关卡，留空自动选最上方已解锁的三星关卡）；支线刷取观光工坊果冻工坊 LV1（升级材料）；活动速通「出包-4」；挑战中的其他入口仍在开发。",
                 SS_NOPREFIX,
             ),
             (DETAIL_BODY, w!("EDIT"), "", memo),
@@ -1621,7 +1633,9 @@ impl App {
         self.set(PANEL_TITLE, &format!("任务设置 · {}", task.name));
         self.set(PANEL_DESC, task.desc);
         if index > 0 {
-            if index == 6 {
+            if index == 1 {
+                self.set(DETAIL_BODY, GUILD_NOTE);
+            } else if index == 6 {
                 self.set(DETAIL_BODY, QUEST_NOTE);
             } else if index == 8 {
                 self.set(DETAIL_BODY, SAUSAGE_NOTE);
@@ -2601,6 +2615,7 @@ impl App {
         let rect = ds.rcItem;
         let enabled = (ds.itemState & ODS_DISABLED_RAW) == 0;
         let supported = id == CHECK_LOGIN
+            || id == CHECK_GUILD
             || id == CHECK_SORTIE
             || id == CHECK_SUMMON
             || id == CHECK_QUEST
@@ -3040,6 +3055,7 @@ impl App {
             }
             (id, 0) if id == CHECK_LOGIN || CHECK_TASKS.contains(&id) => {
                 if id == CHECK_LOGIN
+                    || id == CHECK_GUILD
                     || id == CHECK_SORTIE
                     || id == CHECK_SUMMON
                     || id == CHECK_QUEST
@@ -3052,6 +3068,7 @@ impl App {
                     InvalidateRect(self.control(id), ptr::null(), 1);
                     let name = match id {
                         CHECK_LOGIN => "登录",
+                        CHECK_GUILD => "公会",
                         CHECK_SORTIE => "出击",
                         CHECK_SUMMON => "召唤",
                         CHECK_QUEST => "任务",
@@ -3073,6 +3090,7 @@ impl App {
             (ALL, 0) => {
                 for id in [
                     CHECK_LOGIN,
+                    CHECK_GUILD,
                     CHECK_SORTIE,
                     CHECK_WORK,
                     CHECK_SUMMON,
@@ -3083,12 +3101,15 @@ impl App {
                     set_check_state(id, true);
                     InvalidateRect(self.control(id), ptr::null(), 1);
                 }
-                self.append_log("已全选可执行任务（登录、出击、召唤、任务、打工、市集、香肠伯）。");
+                self.append_log(
+                    "已全选可执行任务（登录、公会、任务、打工、香肠伯、召唤、市集、出击）。",
+                );
                 self.enable_actions();
             }
             (NONE, 0) => {
                 for id in [
                     CHECK_LOGIN,
+                    CHECK_GUILD,
                     CHECK_SORTIE,
                     CHECK_WORK,
                     CHECK_SUMMON,
@@ -3248,7 +3269,7 @@ impl App {
 
     unsafe fn build_checked_requests(&self, device: &Device) -> Result<Vec<Request>, String> {
         let mut requests = Vec::new();
-        for index in [0usize, 6, 4, 8, 5, 7, 3] {
+        for index in [0usize, 1, 6, 4, 8, 5, 7, 3] {
             let Some(check) = task_check_id(index) else {
                 continue;
             };
@@ -3275,6 +3296,7 @@ impl App {
                     }
                     requests.push(Request::Sortie(device.clone(), self.sortie_settings()?));
                 }
+                1 => requests.push(Request::Guild(device.clone())),
                 4 => requests.push(Request::Work(device.clone())),
                 5 => requests.push(Request::Summon(device.clone())),
                 6 => requests.push(Request::Quest(device.clone())),
@@ -3337,6 +3359,7 @@ impl App {
             Request::Sortie(..) => 3u8,
             Request::Summon(..) => 4u8,
             Request::Quest(..) => 5u8,
+            Request::Guild(..) => 8u8,
             Request::Work(..) => 6u8,
             Request::Sausage(..) => 7u8,
             _ => 0u8,
@@ -3412,6 +3435,10 @@ impl App {
             ),
             Request::Work(d) => format!(
                 "运行任务“打工”：{}（先识别并执行一键领取，再识别并执行一键打工）",
+                d.serial
+            ),
+            Request::Guild(d) => format!(
+                "运行任务“公会”：{}（确认每日签到收据并领取一次公会任务达标档位奖励；不许愿、不捐献）",
                 d.serial
             ),
             Request::Sausage(d) => format!(
@@ -3607,6 +3634,27 @@ impl App {
                         }
                     }
                 }
+                Ok(Response::Guild(d, outcome)) if self.selected().as_ref() == Some(&d) => {
+                    match outcome {
+                        Ok(outcome) => {
+                            self.append_log(&format!(
+                                "公会流程完成：签到确认 {} 次，一键领取 {} 次。",
+                                outcome.sign_actions, outcome.claim_actions
+                            ));
+                            for note in &outcome.notes {
+                                self.append_log(&format!("· {note}"));
+                            }
+                            self.append_log(&format!(
+                                "用时 {:.1} 秒。",
+                                outcome.elapsed_ms as f64 / 1000.0
+                            ));
+                        }
+                        Err(error) => {
+                            failed = true;
+                            self.append_log(&format!("失败：{error}"));
+                        }
+                    }
+                }
                 Ok(Response::Summon(d, outcome)) if self.selected().as_ref() == Some(&d) => {
                     match outcome {
                         Ok(outcome) => {
@@ -3716,6 +3764,8 @@ impl App {
                 self.append_log(&format!("正在进行打工流程…（已用时 {secs} 秒）"));
             } else if self.task_kind.get() == 7 {
                 self.append_log(&format!("正在进行香肠伯体力领取…（已用时 {secs} 秒）"));
+            } else if self.task_kind.get() == 8 {
+                self.append_log(&format!("正在进行公会签到与奖励领取…（已用时 {secs} 秒）"));
             } else {
                 self.append_log(&format!(
                     "仍在等待 XXL 标题画面或游戏大厅…（已等待 {secs} 秒，最长 120 秒）"

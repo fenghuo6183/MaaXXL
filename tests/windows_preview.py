@@ -556,6 +556,9 @@ def quest_lobby_frame():
         avatar = src.convert("RGB")
     img.paste(avatar, (60, 60))
     img.paste(quest_template("lobby_quest.png"), (942, 535))
+    with Image.open(ROOT / "assets" / "work" / "lobby_work.png") as src:
+        icon = src.convert("RGB").resize((93, 84), Image.BILINEAR)
+    img.paste(icon, (942, 705))
     with Image.open(ROOT / "assets" / "login" / "lobby_market.png") as src:
         img.paste(src.convert("RGB"), (118, 1458))
     return img
@@ -641,6 +644,65 @@ def write_work_frames(adb):
     work_popup_frame().save(adb.with_name("work-popup.png"))
     work_panel_frame().save(adb.with_name("work-panel.png"))
 
+GUILD_DIR = ROOT / "assets" / "guild"
+GUILD_TPL_CACHE = {}
+
+def guild_tpl(name):
+    if name not in GUILD_TPL_CACHE:
+        with Image.open(GUILD_DIR / name) as src:
+            GUILD_TPL_CACHE[name] = src.convert("RGB")
+    return GUILD_TPL_CACHE[name]
+
+def blit_guild(img, name, x, y):
+    img.paste(guild_tpl(name), (x, y))
+
+def guild_page_base():
+    img = Image.new("RGB", (720, 1280), (18, 22, 30))
+    blit_guild(img, "nav_back.png", 2, 1196)
+    return img
+
+def guild_quests_frame(claimable):
+    img = guild_page_base()
+    blit_guild(img, "title.png", 8, 54)
+    blit_guild(img, "reset.png", 499, 1044)
+    fill_rect(img, 0, 1108, 720, 48, (200, 8, 220))
+    blit_guild(img, "nav_home.png", 656, 1190)
+    if claimable:
+        fill_rect(img, 283, 1188, 153, 46, (255, 227, 70))
+        blit_guild(img, "claim_gold_left.png", 280, 1186)
+        blit_guild(img, "claim_gold_right.png", 410, 1186)
+    else:
+        blit_guild(img, "claim_gray_left.png", 280, 1186)
+        blit_guild(img, "claim_gray_right.png", 410, 1186)
+    return img
+
+def guild_popup_frame():
+    img = guild_quests_frame(True)
+    fill_rect(img, 0, 484, 720, 16, (24, 220, 160))
+    fill_rect(img, 0, 784, 720, 16, (24, 220, 160))
+    return img
+
+def write_guild_frames(adb):
+    # Synthetic frames mirror the measured 720x1280 regions of src/guild.rs, upscaled as device captures.
+    home = guild_page_base()
+    blit_guild(home, "lobby_work.png", 628, 470)
+    blit_guild(home, "home_flag.png", 87, 1053)
+    home.resize((1080, 1920), Image.BILINEAR).save(adb.with_name("guild-home.png"))
+    receipt = guild_page_base()
+    blit_guild(receipt, "sign_target.png", 478, 267)
+    blit_guild(receipt, "sign_people.png", 155, 511)
+    blit_guild(receipt, "sign_coin.png", 185, 647)
+    fill_rect(receipt, 283, 799, 153, 46, (255, 227, 70))
+    blit_guild(receipt, "sign_button.png", 283, 798)
+    receipt.resize((1080, 1920), Image.BILINEAR).save(adb.with_name("guild-receipt.png"))
+    hall = guild_page_base()
+    blit_guild(hall, "target.png", 478, 267)
+    blit_guild(hall, "gear.png", 647, 96)
+    hall.resize((1080, 1920), Image.BILINEAR).save(adb.with_name("guild-lobby.png"))
+    guild_quests_frame(True).resize((1080, 1920), Image.BILINEAR).save(adb.with_name("guild-quests-claim.png"))
+    guild_quests_frame(False).resize((1080, 1920), Image.BILINEAR).save(adb.with_name("guild-quests-claimed.png"))
+    guild_popup_frame().resize((1080, 1920), Image.BILINEAR).save(adb.with_name("guild-popup.png"))
+
 def test(adb, appdata):
     # Initial state: startup fill of the isolated ADB path, default daily tab.
     log_has("已载入 ADB：")
@@ -724,17 +786,24 @@ def test(adb, appdata):
         assert send(i, BM_GETCHECK) == 0, i
     click(CHECK_GUILD)
     assert read(PANEL_TITLE) == "任务设置 · 公会"
-    assert "进入公会界面" in read(PANEL_DESC)
+    log_has("已勾选“公会”。")
+    desc = read(PANEL_DESC)
+    assert "进入公会" in desc and "每日签到收据" in desc and "不许愿、不捐献" in desc
     assert visible(DETAIL_BODY) and enabled(DETAIL_BODY)
     detail = read(DETAIL_BODY)
-    assert "【待开发】“公会”尚未接入真实流程。" in detail and "1. 从大厅进入公会界面" in detail
-    assert "不会向模拟器发送任何操作" in detail
+    for needle in ["每日签到收据", "一键领取", "免费边界", "不许愿", "不捐献", "结果复核", "不会重复点击"]:
+        assert needle in detail, needle
+    for needle in ["【待开发】", "尚未接入真实流程", "不会向模拟器发送任何操作"]:
+        assert needle not in detail, needle
     assert visible(LOGIN) and not enabled(LOGIN) and not visible(DEVICES) and not visible(PATH) and not visible(DEV_LABEL)
     for i in [ACCOUNT_LABEL, ACCOUNT, PASSWORD_LABEL, PASSWORD, SAVE]:
         assert not visible(i), (i, "credentials row hides for non-login tasks")
-    assert send(CHECK_GUILD, BM_GETCHECK) == 0 and send(CHECK_LOGIN, BM_GETCHECK) == 1
+    assert send(CHECK_GUILD, BM_GETCHECK) == 1 and send(CHECK_LOGIN, BM_GETCHECK) == 1
     check_visible_layout("daily-guild")
     screenshot("ui-daily-guild.png")
+    click(CHECK_GUILD)
+    assert send(CHECK_GUILD, BM_GETCHECK) == 0 and send(CHECK_LOGIN, BM_GETCHECK) == 1
+    log_has("已取消勾选“公会”；其他已勾选任务仍会继续执行。")
     click(CHECK_LOGIN)
     assert read(PANEL_TITLE) == "任务设置 · 登录"
     assert send(CHECK_LOGIN, BM_GETCHECK) == 0, "clicking focused login toggles it off"
@@ -748,7 +817,8 @@ def test(adb, appdata):
     log_has("已清空任务勾选。")
     click(ALL)
     assert send(CHECK_LOGIN, BM_GETCHECK) == 1
-    log_has("已全选可执行任务（登录、出击、召唤、任务、打工、市集、香肠伯）。")
+    assert send(CHECK_GUILD, BM_GETCHECK) == 1
+    log_has("已全选可执行任务（登录、公会、任务、打工、香肠伯、召唤、市集、出击）。")
     assert send(CHECK_SAUSAGE, BM_GETCHECK) == 1
     assert send(CHECK_MARKET, BM_GETCHECK) == 1
     assert send(CHECK_SORTIE, BM_GETCHECK) == 1
@@ -770,7 +840,10 @@ def test(adb, appdata):
     before_log = read(LOG)
     click(TAB_SETTINGS)
     assert visible(SETTINGS_TITLE) and visible(SETTINGS_HELP) and ctrl_text(SETTINGS_TITLE) == "连接设置"
-    assert "回到“日常”页，选中要运行的任务（登录、出击、召唤、任务、打工、香肠伯或市集）" in ctrl_text(SETTINGS_HELP)
+    settings_help = ctrl_text(SETTINGS_HELP)
+    assert "回到“日常”页，选中要运行的任务（登录、公会、出击、召唤、任务、打工、香肠伯或市集）" in settings_help
+    assert "按 登录 → 公会 → 任务 → 打工 → 香肠伯 → 召唤 → 市集 → 出击 的顺序依次执行" in settings_help
+    assert "“公会”只确认每日免费签到收据并领取一次达标档位奖励，不许愿、不捐献、不参与公会战；" in settings_help
     for i in TASKS + MARKET_OPTIONS + SORTIE_PANEL + [ALL, NONE, TASKS_TITLE, PANEL_TITLE, PANEL_DESC, DETAIL_BODY, DEV_LABEL, DEVICES,
                       ACCOUNT_LABEL, ACCOUNT, PASSWORD_LABEL, PASSWORD, SAVE]:
         assert not visible(i), (i, "should be hidden on settings tab")
@@ -1130,6 +1203,36 @@ def test(adb, appdata):
     screenshot("ui-work-run.png")
     passed("work run: enters from lobby, claims with popup confirm, then works and returns to the lobby")
 
+    # 公会 run: enters from lobby, confirms the auto sign receipt once, claims one eligible tier reward, closes popup and returns home.
+    guild_files = ["guild_active", "guild_stage", "guild_taps"]
+    click(NONE)
+    log_has("已清空任务勾选。")
+    for name in ["unknown_tap"] + guild_files:
+        (clear / name).unlink(missing_ok=True)
+    (clear / "title_tapped").touch()
+    (clear / "guild_active").touch()
+    (clear / "guild_stage").write_text("lobby")
+    click(CHECK_GUILD)
+    assert send(CHECK_GUILD, BM_GETCHECK) == 1
+    log_has("已勾选“公会”。")
+    assert enabled(LOGIN)
+    click(CLEAR)
+    wait(lambda: read(LOG) == "", "log cleared for guild run")
+    click(LOGIN)
+    log_has("运行任务“公会”：127.0.0.1:16384（确认每日签到收据并领取一次公会任务达标档位奖励；不许愿、不捐献）")
+    log_has("公会流程完成：签到确认 1 次，一键领取 1 次。", 40)
+    for note in ["· 已确认公会每日签到收据（进入公会时自动签到，仅关闭收据，不消耗资源）。",
+                 "· 已点击公会任务“一键领取”，奖励弹窗已出现并关闭。",
+                 "· 关闭奖励弹窗后“一键领取”已转为灰色不可用。",
+                 "· 已点击公会任务页的“主页”按钮并确认回到游戏大厅。"]:
+        log_has(note, 5)
+    wait(lambda: enabled(LOGIN) and enabled(REFRESH), "guild run idle", 10)
+    guild_taps = (clear / "guild_taps").read_text().splitlines()
+    assert guild_taps == ["171 1617", "539 1233", "777 449", "539 1817", "543 1352", "1020 1817"], guild_taps
+    assert not (clear / "unknown_tap").exists()
+    assert not (clear / "guild_active").exists()
+    screenshot("ui-guild-run.png")
+    passed("guild run: confirms sign receipt once, claims once with popup, verifies claimed state and returns to lobby")
     # 出击 task panel: four sortie modes, default activity, challenge disabled and story/side descriptions.
     click(CLEAR)
     wait(lambda: read(LOG) == "", "log cleared for sortie panel")
@@ -1320,15 +1423,18 @@ def test(adb, appdata):
         (clear / name).unlink(missing_ok=True)
     passed("sausage run: free roll once, verify receipt and result, return to lobby via home and back")
 
-    # 多任务队列：按 登录 → 任务 → 打工 → 香肠伯 → 召唤 → 市集 → 出击 的顺序执行勾选任务。
+    # 多任务队列：按 登录 → 公会 → 任务 → 打工 → 香肠伯 → 召唤 → 市集 → 出击 的顺序执行勾选任务。
     click(NONE)
     log_has("已清空任务勾选。")
     for name in ["unknown_tap", "market_active", "market_mode", "market_page", "market_mask0", "market_mask1",
                  "market_kind", "market_pending", "market_swipes", "market_taps", "market_swipes_log",
-                 "quest_active", "quest_state", "quest_popup", "quest_taps", "quest_returned"]:
+                 "quest_active", "quest_state", "quest_popup", "quest_taps", "quest_returned",
+                 "guild_active", "guild_stage", "guild_taps"]:
         (clear / name).unlink(missing_ok=True)
     (clear / "title_tapped").touch()
     (clear / "quest_active").touch()
+    (clear / "guild_active").touch()
+    (clear / "guild_stage").write_text("lobby")
     click(CHECK_MARKET)
     assert send(CHECK_MARKET, BM_GETCHECK) == 1
     for i in MARKET_OPTIONS:
@@ -1337,23 +1443,28 @@ def test(adb, appdata):
             assert send(i, BM_GETCHECK) == 0, i
     click(CHECK_QUEST)
     assert send(CHECK_QUEST, BM_GETCHECK) == 1
-    assert read(PANEL_TITLE) == "任务设置 · 任务"
+    click(CHECK_GUILD)
+    assert send(CHECK_GUILD, BM_GETCHECK) == 1
+    assert read(PANEL_TITLE) == "任务设置 · 公会"
     click(CLEAR)
     wait(lambda: read(LOG) == "", "log cleared for queue order run")
     click(LOGIN)
-    log_has("任务队列开始：共 2 项，依次执行 任务 → 市集；任一任务失败将停止后续任务。")
+    log_has("任务队列开始：共 3 项，依次执行 公会 → 任务 → 市集；任一任务失败将停止后续任务。")
+    log_has("公会流程完成：签到确认 1 次，一键领取 1 次。", 40)
     log_has("任务流程完成：已领取进度 20 体力宝箱（20 体力）；一键领取已点击并识别到奖励弹层。", 30)
     log_has("市集流程完成：领取免费商品 1 件，购买付费铃铛 0 件，跳过 0 项。", 40)
     queue_log = read(LOG)
-    assert queue_log.index("任务流程完成") < queue_log.index("市集流程完成")
+    assert queue_log.index("公会流程完成") < queue_log.index("任务流程完成") < queue_log.index("市集流程完成")
     wait(lambda: enabled(LOGIN) and enabled(REFRESH), "queue order idle", 15)
+    assert (clear / "guild_taps").read_text().splitlines() == ["171 1617", "539 1233", "777 449", "539 1817", "543 1352", "1020 1817"]
+    assert not (clear / "guild_active").exists()
     assert (clear / "quest_taps").read_text().splitlines() == ["976 590", "353 495", "540 1824", "540 1816", "540 1824", "62 1818"]
     assert (clear / "market_taps").read_text().splitlines() == ["126 782", "689 1214", "540 1824", "56 1818"], (clear / "market_taps").read_text()
     assert (clear / "market_swipes_log").read_text().splitlines() == ["540 1500 540 960 400"] * 3
     assert not (clear / "unknown_tap").exists()
     assert "任务队列已停止" not in queue_log and "取消队列" not in queue_log
     screenshot("ui-queue-order.png")
-    passed("multi-task queue runs checked quest then market in order regardless of focus")
+    passed("multi-task queue runs checked guild, quest, market in order regardless of focus")
 
     # 队列失败即停：登录失败后不再执行后续市集。
     click(NONE)
@@ -1497,6 +1608,7 @@ def main():
         write_market_frames(adb)
         write_quest_frames(adb)
         write_work_frames(adb)
+        write_guild_frames(adb)
         write_sausage_frames(adb)
         passed("Windows x64 app and compiled ADB fixture")
         appdata = sdk / "appdata"
