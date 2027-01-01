@@ -23,6 +23,7 @@ __pycache__/
 *.py[cod]
 /node_modules/
 /dist/
+/完成/
 /build/
 /install/
 /.vs/
