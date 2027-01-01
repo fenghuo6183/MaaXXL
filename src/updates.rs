@@ -164,9 +164,8 @@ impl Channel {
 #[cfg(windows)]
 impl Package {
     pub fn download(&self) -> Result<Vec<u8>, String> {
-        let data = fetch(&self.kind.url(self.kind.filename()), self.size)?
-            .ok_or("更新文件暂不可用，请稍后重新检查。")?;
-        Ok(data)
+        fetch(&self.kind.url(self.kind.filename()), self.size)?
+            .ok_or_else(|| "更新文件暂不可用，请稍后重新检查。".into())
     }
 }
 

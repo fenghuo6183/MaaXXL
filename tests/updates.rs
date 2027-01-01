@@ -19,6 +19,7 @@ fn checks_each_channel_against_its_own_version_without_guessing() {
         Ok(Check::Unpublished)
     ));
 }
+
 #[test]
 fn resources_stay_staged_until_restart_and_can_be_restored() {
     use maa_xxl::resources::{self, Resources};
@@ -38,6 +39,7 @@ fn resources_stay_staged_until_restart_and_can_be_restored() {
     assert_eq!(Resources::load(&dir).version(), resources::BUILTIN_VERSION);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
 #[test]
 fn program_updates_require_matching_bytes_and_never_replace_the_old_app_or_resources() {
     use std::fs;
@@ -56,4 +58,88 @@ fn program_updates_require_matching_bytes_and_never_replace_the_old_app_or_resou
     assert_eq!(fs::read(dir.join("MaaXXL.exe")).unwrap(), b"original");
     assert_eq!(fs::read(dir.join("resources.zip")).unwrap(), b"resources");
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn an_updated_template_is_used_by_recognition_and_incompatible_crops_are_refused() {
+    use maa_xxl::{adb::Frame, login, resources};
+    use std::{
+        fs,
+        io::{Cursor, Read},
+    };
+    use zip::{write::SimpleFileOptions, ZipArchive, ZipWriter};
+
+    let dir = std::env::temp_dir().join(format!("maaxxl-template-{}", std::process::id()));
+    let version = "9.8.7";
+    let original = resources::bundle(version).unwrap();
+    let replace = |extra_width| {
+        let mut source = ZipArchive::new(Cursor::new(&original)).unwrap();
+        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+        for i in 0..source.len() {
+            let mut file = source.by_index(i).unwrap();
+            let name = file.name().unwrap().into_owned();
+            writer
+                .start_file(
+                    &name,
+                    SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored),
+                )
+                .unwrap();
+            if name == "login/lobby_market.png" {
+                let mut data = Vec::new();
+                file.read_to_end(&mut data).unwrap();
+                let (w, h) = png::Decoder::new(&data[..])
+                    .read_info()
+                    .unwrap()
+                    .info()
+                    .size();
+                let mut png = png::Encoder::new(&mut writer, w + extra_width, h);
+                png.set_color(png::ColorType::Rgb);
+                png.write_header()
+                    .unwrap()
+                    .write_image_data(&[245, 19, 239].repeat(((w + extra_width) * h) as usize))
+                    .unwrap();
+            } else {
+                std::io::copy(&mut file, &mut writer).unwrap();
+            }
+        }
+        writer.finish().unwrap().into_inner()
+    };
+    assert!(resources::install(&dir, &replace(1), version).is_err());
+    assert!(resources::install(&dir, &original, "9.8.8").is_err());
+    resources::install(&dir, &replace(0), version).unwrap();
+    assert_eq!(resources::activate(Some(&dir)).version(), version);
+    let frame = Frame {
+        width: 1080,
+        height: 1920,
+        bgra: [239, 19, 245, 255].repeat(1080 * 1920),
+    };
+    assert!(login::lobby_ready(&frame));
+    resources::restore(&dir).unwrap();
+    assert!(
+        login::lobby_ready(&frame),
+        "running process must keep its snapshot"
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn rejects_untrusted_manifest_fields_and_unsupported_versions() {
+    for version in ["1", "2.0.0-rc.1", "2.0.0+test", "../2.0.0", "1.2.3.4"] {
+        assert!(Channel::Resources.manifest(version, b"bytes").is_err());
+    }
+    let good = Channel::Resources.manifest("1.1.0", b"bytes").unwrap();
+    let mut meta: serde_json::Value = serde_json::from_slice(&good).unwrap();
+    for (key, value) in [
+        ("size", serde_json::json!(0)),
+        ("size", serde_json::json!(100_000_000)),
+        ("sha256", serde_json::json!("invalid")),
+        ("url", serde_json::json!("https://example.invalid/")),
+    ] {
+        let old = meta[key].take();
+        meta[key] = value;
+        assert!(Channel::Resources
+            .check("1.0.0", Some(&serde_json::to_vec(&meta).unwrap()))
+            .is_err());
+        meta[key] = old;
+    }
 }

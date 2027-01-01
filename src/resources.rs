@@ -305,10 +305,8 @@ fn validate_image(name: &str, bytes: &[u8]) -> Result<(), String> {
     if bytes.get(..24) != original.get(..24) {
         return Err(INCOMPATIBLE.into());
     }
-    if !matches!(
-        name.split('/').next(),
-        Some("work" | "guild" | "market" | "summon")
-    ) {
+    // Some guild and work images are shared with consumers that require opaque frames.
+    if !matches!(name, "market/bell_gold.png" | "market/bell_silver.png") {
         crate::adb::decode(bytes).map_err(|_| BAD_PACK)?;
     } else {
         let mut reader = png::Decoder::new(bytes).read_info().map_err(|_| BAD_PACK)?;

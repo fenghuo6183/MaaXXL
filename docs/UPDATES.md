@@ -1,0 +1,38 @@
+# MaaXXL 更新
+
+在「设置 → 更新」选择要检查的项目。检查只读取一份清单。发现新版本时，先核对目标版本和大小，再决定是否下载。任务执行、关机倒计时和另一次更新期间，更新操作暂时不可用。网络错误时可以稍后重试，未找到清单表示该渠道没有可读取的发布信息。
+
+| 项目 | 何时选择 | 生效与回退 |
+| --- | --- | --- |
+| 程序更新 | 需要新功能、界面或逻辑修复 | 下载后点「打开新版目录」，退出旧程序，再运行新目录的 MaaXXL.exe。原有 EXE 和设置保留，回退时可重新运行旧程序。 |
+| 资源更新 | 游戏界面变化，需要替换 MaaXXL 的图像模板 | 资源写入成功后，下次启动生效。点「恢复内置资源」后重启可撤销。遇到缺失、损坏或不兼容的包会回到内置模板。 |
+
+两个渠道独立比较正式版本号。没有启动时自动下载，不操作模拟器或游戏文件。界面显示当前进程实际使用的版本，待重启的资源版本单独显示在提示里。
+
+## 使用本地包
+
+先把同一来源的清单与文件放在同一目录。在相应行点「选择本地包」，选 EXE 或资源 ZIP，确认来源和版本，再点「保存新版」或「安装资源」。同版或更早的包不会安装。
+
+- 程序需要 `MaaXXL.exe` 与 `program.json`。项目「完成」目录的整包用于解压直接运行，不能当作资源包。
+- 资源需要 `MaaXXL-resources.zip` 与 `resources.json`。请保留 ZIP 原样。
+- 只使用可信来源。SHA-256 校验清单与文件是否一致，无法证明本地清单的发布者身份。应用不自动启动下载的程序。
+
+更新文件保存在 `%LOCALAPPDATA%\MaaXXL\updates`，没有 LOCALAPPDATA 时使用 APPDATA。不同安装目录下的 MaaXXL 共享本机用户数据。新版主程序在 `versions\<版本>\MaaXXL.exe`。外部资源为 `resources.zip`，恢复内置时移至 `resources.previous.zip`。恢复不清空账号标记、壁纸或设备设置。程序自带一套模板，外部包须更新、兼容且完整才启用。运行期间所有模块共用启动时的资源，避免已缓存的模板和新模板混用。
+
+## 本地生成与复验
+
+程序版本取自 Cargo.toml 的 package.version，资源版本单独取自 src/resources.rs 的 BUILTIN_VERSION。只递增产生变更的渠道，使用三段数字正式版本。程序包应来自相同提交和版本的 x64 Release 构建，打包示例不会替维护者验证输入 EXE 的源码版本。使用新输出目录，避免覆盖现有包。
+
+```powershell
+cargo build --release --offline --locked
+cargo run --offline --locked --example update_package -- program dist/program target/release/maa-xxl.exe
+cargo run --offline --locked --example update_package -- resources dist/resources
+cargo test --offline --locked --test updates
+python -X utf8 -B tests/windows_updates.py dist/program/MaaXXL.exe dist/resources/MaaXXL-resources.zip
+```
+
+窗口复验使用隔离的应用数据和临时测试版本号，通过实际文件选择框确认两个操作互不影响、校验失败不落盘、重启后启用、恢复及损坏回退。不会运行保存的测试版、连接真实设备或发布文件。完整窗口回归另见 [开发与验收指南](DEVELOPMENT.md)。
+
+清单是 UTF-8 JSON，字段为 `kind`（program 或 resources）、`version`、`size`（字节）与 `sha256`。客户端只从本仓库 GitHub Releases 的固定标签 `program-stable` 和 `resources-stable` 读取对应清单和同名附件。清单不接受自定义下载地址。程序上限 128 MiB，资源上限 16 MiB。发布需要单独授权，本地生成不会创建标签或发布。
+
+资源 ZIP 使用 Store 方式，内含 `VERSION` 和 src/resources.rs 允许的全部 PNG，路径相对于 assets。读取时校验名称、尺寸和格式，不将 ZIP 条目解压到文件系统。更改模板名称、裁剪尺寸或程序所需的模板集合时，应先发布配套程序。素材来源与使用限制见 [项目说明](../README.md#识别与素材)。

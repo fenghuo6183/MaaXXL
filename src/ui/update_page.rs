@@ -371,7 +371,7 @@ impl App {
                 self.updates
                     .program
                     .replace(Action::OpenFolder(path.parent().unwrap().to_owned()));
-                format!("v{version} 已保存。退出当前程序后，打开新版目录中的 MaaXXL.exe。")
+                format!("v{version} 已保存。先打开新版目录，再退出当前程序并运行新版 EXE。")
             }
             Ok(ResultState::Saved(version, _)) => {
                 self.updates.pending_restart.set(true);
