@@ -103,7 +103,7 @@ impl App {
         );
     }
 
-    unsafe fn add_option(&self, id: usize, label: &str) {
+    pub(super) unsafe fn add_option(&self, id: usize, label: &str) {
         SendMessageW(
             self.control(id),
             CB_ADDSTRING,
@@ -112,7 +112,7 @@ impl App {
         );
     }
 
-    unsafe fn choose_option(&self, id: usize, index: usize) {
+    pub(super) unsafe fn choose_option(&self, id: usize, index: usize) {
         SendMessageW(self.control(id), CB_SETCURSEL, index, 0);
     }
 

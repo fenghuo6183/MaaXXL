@@ -1099,11 +1099,28 @@ def check_task_views():
     passed("independent task views preserve selection and batch validation precedes execution")
 
 
+def check_completion_options():
+    wait(lambda: enabled(REFRESH), "startup idle")
+    assert class_name(DONE_LABEL).lower() == "combobox" and visible(DONE_LABEL)
+    assert send(DONE_LABEL, 0x146) == 4 and send(DONE_LABEL, 0x147) == 0
+    for index, label in enumerate(("停在游戏大厅", "关闭游戏（所选模拟器）", "电脑熄屏", "电脑关机")):
+        choose_option(DONE_LABEL, index)
+        assert read(DONE_LABEL) == label
+    task_pointer(1)
+    assert visible(DONE_LABEL) and read(DONE_LABEL) == "电脑关机"
+    click(TAB_BATTLE)
+    assert not visible(DONE_LABEL)
+    click(TAB_DAILY)
+    choose_option(DONE_LABEL, 0)
+    task_pointer(0)
+    passed("daily completion explicitly distinguishes the selected emulator and the PC")
+
+
 def check_queue_guard(adb, capture=screenshot):
     """Use a bounded barrier in the mock, never a real ADB endpoint."""
     folder = adb.parent
     assert Path(read(PATH)) == adb
-    locked = TASKS + REMOVE_TASK + MARKET_OPTIONS + PET_PANEL + [ADD_TASK, INSTANCE, APPLICATION, ROLE, ALL, NONE, PATH, BROWSE, DEVICES, PORT, CONNECT,
+    locked = TASKS + REMOVE_TASK + MARKET_OPTIONS + PET_PANEL + [DONE_LABEL, ADD_TASK, INSTANCE, APPLICATION, ROLE, ALL, NONE, PATH, BROWSE, DEVICES, PORT, CONNECT,
                                        REFRESH, DIAGNOSE, SORTIE_ACTION]
     click(NONE)
     click(CHECK_QUEST)
@@ -1124,10 +1141,16 @@ def check_queue_guard(adb, capture=screenshot):
         (folder / "title_tapped").touch()
         hold = folder / "hold_capture"
         hold.touch()
+        assert send(DONE_LABEL, 0x147) == 0
+        choose_option(DONE_LABEL, 1)
         click(CLEAR)
         click(LOGIN)
         try:
             wait(lambda: (folder / "capture_started").exists(), "capture barrier")
+            assert not (folder / "stop_requests").exists()
+            assert send(DONE_LABEL, 0x14E, 0) == 0
+            U.SendMessageW(window, 0x111, DONE_LABEL | (1 << 16), handle(DONE_LABEL))
+            assert send(DONE_LABEL, 0x147) == 1
             assert not any(map(enabled, locked)), [i for i in locked if enabled(i)]
             status = read(RUN_STATUS)
             assert all(x in status for x in ("16384", "1/2", "任务", "购买设置 1 项", "待执行  市集")), status
@@ -1190,6 +1213,7 @@ def check_queue_guard(adb, capture=screenshot):
             hold.unlink(missing_ok=True)
         if scenario == "complete":
             wait(lambda: "2/2" in read(RUN_STATUS), "second task", 35)
+            assert not (folder / "stop_requests").exists()
             assert "付费项：20%OFF 银酒铃" in read(LOG)
             capture("after-next.png")
         wait(lambda: enabled(REFRESH), scenario, 75)
@@ -1208,6 +1232,14 @@ def check_queue_guard(adb, capture=screenshot):
             capture("after-result.png")
             click(OPT_SILVER_20)
             assert "购买设置 0 项" in read(RUN_STATUS)
+        assert send(DONE_LABEL, 0x147) == 0 and enabled(DONE_LABEL)
+        if scenario == "complete":
+            assert (folder / "stop_requests").read_text().splitlines() == [
+                "-t 2 shell am force-stop --user 0 com.nightfun.xxlwoofia"
+            ]
+            assert read(LOG).index("市集流程完成") < read(LOG).index("已发送关闭游戏请求")
+        else:
+            assert not (folder / "stop_requests").exists()
         passed("queue guard: " + scenario)
     # A missing mock process is a real launch failure in the isolated temporary SDK.
     assert adb.parent.name == "platform-tools" and adb.parent.parent.is_relative_to(ROOT / "local")
@@ -1440,7 +1472,7 @@ def test(adb, appdata):
     assert "TAP TO START" in ctrl_text(PANEL_DESC)
     assert "今日不再显示" in ctrl_text(PANEL_DESC)
     assert "平台会员登录表单" in ctrl_text(PANEL_DESC)
-    assert "停在此画面：游戏大厅" == ctrl_text(DONE_LABEL)
+    assert read(DONE_LABEL) == "停在游戏大厅"
     text = read(LOG)
     assert re.search(r"\[\d{2}:\d{2}:\d{2}\] MaaXXL 已启动。", text), text
     for i in REMOVED:
@@ -2268,12 +2300,14 @@ def test(adb, appdata):
     assert read(PANEL_TITLE) == "任务设置 · 登录"
     click(CLEAR)
     wait(lambda: read(LOG) == "", "log cleared for queue failure run")
+    choose_option(DONE_LABEL, 1)
     click(LOGIN)
     log_has("任务队列开始：共 2 项，依次执行 登录 → 市集；任一任务失败将停止后续任务。")
     log_has("失败：检测到「平台会员登录」表单：登录流程已报错并暂停，不会自动登录或通过验证。请先在模拟器中手动登录后重试。", 15)
     log_has("任务队列已停止，未执行：市集。", 5)
     wait(lambda: enabled(LOGIN) and enabled(REFRESH), "queue failure idle", 10)
     failure_log = read(LOG)
+    assert not (clear / "stop_requests").exists() and send(DONE_LABEL, 0x147) == 0
     assert "运行任务“市集”" not in failure_log and "市集流程完成" not in failure_log
     for name in ["market_active", "market_taps", "market_swipes_log", "unknown_tap"]:
         assert not (clear / name).exists(), name
@@ -2477,6 +2511,7 @@ def main():
                 window = wait(find, "restart window")
                 wait(lambda: enabled(REFRESH) and Path(read(PATH)) == adb, "isolated restart")
 
+            check_completion_options()
             check_auto_detect(adb, pref, restart)
             check_task_text()
             check_daily_rows()
