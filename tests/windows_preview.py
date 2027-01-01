@@ -704,6 +704,37 @@ def write_guild_frames(adb):
     guild_popup_frame().resize((1080, 1920), Image.BILINEAR).save(adb.with_name("guild-popup.png"))
 
 RUN_STATUS = 304
+VIEWS = list(range(305, 314))
+
+def check_task_views():
+    click(NONE)
+    assert not enabled(LOGIN) and read(LOGIN) == "运行所选任务（0）"
+    click(CHECK_QUEST)
+    click(CHECK_SORTIE)
+    expected = [int(i in (CHECK_QUEST, CHECK_SORTIE)) for i in TASKS]
+    for i in (6, 0, 3):
+        click(VIEWS[i])
+        assert read(PANEL_TITLE) == "任务设置 · " + TASK_NAMES[i]
+        assert [send(j, BM_GETCHECK) for j in TASKS] == expected
+        assert read(LOGIN) == "运行所选任务（2）"
+        assert "任务 → 出击" in read(RUN_STATUS)
+    assert read(SORTIE_ACTION) == "仅运行出击"
+    screenshot("after-view.png")
+    click(SORTIE_MODE_STORY)
+    edit(SORTIE_CHAPTER, "2")
+    edit(SORTIE_STAGE, "")
+    click(CLEAR)
+    click(LOGIN)
+    assert "需要同时填写" in read(LOG) and "运行任务“" not in read(LOG) and enabled(LOGIN)
+    screenshot("after-invalid.png")
+    edit(SORTIE_CHAPTER, "")
+    click(SORTIE_MODE_ACTIVITY)
+    click(NONE)
+    click(VIEWS[0])
+    assert not send(CHECK_LOGIN, BM_GETCHECK) and visible(DEVICES)
+    screenshot("after-target.png")
+    passed("independent task views preserve selection and batch validation precedes execution")
+
 
 def check_queue_guard(adb, capture=screenshot):
     """Use a bounded barrier in the mock, never a real ADB endpoint."""
@@ -754,6 +785,10 @@ def check_queue_guard(adb, capture=screenshot):
                 select_device(3)
                 assert send(DEVICES, LB_GETCURSEL) == 1
                 capture("after-market.png")
+                click(VIEWS[0])
+                assert visible(DEVICES) and not enabled(DEVICES)
+                assert read(RUN_STATUS) == status and not send(CHECK_LOGIN, BM_GETCHECK)
+                click(VIEWS[7])
                 click(TAB_SETTINGS)
                 edit(PATH, str(folder / "unused.exe"))
                 assert Path(read(PATH)) == adb
@@ -815,7 +850,7 @@ def test(adb, appdata):
     assert ctrl_text(SAVE) == "保存" and enabled(SAVE)
     assert ctrl_text(HEADER) == "MaaXXL"
     assert ctrl_text(TAB_DAILY) == "日常" and ctrl_text(TAB_SETTINGS) == "设置"
-    assert ctrl_text(LOGIN) == "运行任务"
+    assert ctrl_text(LOGIN) == "运行所选任务（1）"
     assert ctrl_text(TASKS_TITLE) == "任务列表" and ctrl_text(REPORT_TITLE) == "运行日志"
     assert ctrl_text(PANEL_TITLE) == "任务设置 · 登录"
     assert "TAP TO START" in ctrl_text(PANEL_DESC)
@@ -1346,7 +1381,7 @@ def test(adb, appdata):
         assert needle in detail, needle
     for i, label in zip(SORTIE_MODES, SORTIE_LABELS):
         assert visible(i) and enabled(i) and ctrl_text(i) == label, (i, ctrl_text(i))
-    assert visible(SORTIE_ACTION) and ctrl_text(SORTIE_ACTION) == "出发"
+    assert visible(SORTIE_ACTION) and ctrl_text(SORTIE_ACTION) == "仅运行出击"
     for i in SORTIE_DIFFS + SORTIE_TARGETS:
         assert not visible(i), (i, "story controls hidden in activity mode")
     check_visible_layout("daily-sortie-activity")
@@ -1593,6 +1628,7 @@ def test(adb, appdata):
     (clear / "loginform").unlink()
     passed("multi-task queue stops immediately after a failure and skips remaining checked tasks")
 
+    check_task_views()
     check_queue_guard(adb)
     click(REFRESH)
     wait(lambda: enabled(REFRESH) and send(DEVICES, LB_GETCOUNT) == 4, "fresh target")
