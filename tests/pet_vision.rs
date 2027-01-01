@@ -4,43 +4,61 @@ use maa_xxl::{
     inspect::open_png,
     pet::vision::{PetObservation, PetPage, PetVision},
 };
-use std::{fs, path::{Path, PathBuf}};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 struct Samples(PathBuf);
 
 impl Samples {
     fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("maa-pet-{}-{name}",std::process::id()));
+        let dir = std::env::temp_dir().join(format!("maa-pet-{}-{name}", std::process::id()));
         fs::create_dir(&dir).unwrap();
         let samples = Self(dir);
-        samples.marker("home",84,61,1);
-        samples.marker("link",65,48,2);
-        samples.marker("film",112,20,3);
-        samples.marker("picker",71,22,4);
-        samples.marker("locked",49,59,5);
+        samples.marker("home", 84, 61, 1);
+        samples.marker("link", 65, 48, 2);
+        samples.marker("film", 112, 20, 3);
+        samples.marker("picker", 71, 22, 4);
+        samples.marker("locked", 49, 59, 5);
+        samples.marker("enter", 28, 47, 6);
+        samples.marker("empty", 31, 32, 7);
+        samples.marker("empty_dark", 31, 32, 8);
         samples
     }
 
-    fn marker(&self, name:&str, width:u32, height:u32, seed:u32) {
-        let mut bytes=Vec::new();
-        let mut encoder=png::Encoder::new(&mut bytes,width,height);
+    fn marker(&self, name: &str, width: u32, height: u32, seed: u32) {
+        let mut bytes = Vec::new();
+        let mut encoder = png::Encoder::new(&mut bytes, width, height);
         encoder.set_color(png::ColorType::Rgb);
         encoder.set_depth(png::BitDepth::Eight);
-        let mut pixels=Vec::new();
+        let mut pixels = Vec::new();
         for y in 0..height {
             for x in 0..width {
-                let a=((x/5*37+y/4*23+seed*71)%211) as u8;
-                pixels.extend([a, 220-a, a/2+50]);
+                let a = ((x / 5 * 37 + y / 4 * 23 + seed * 71) % 211) as u8;
+                // The film strip has far lower contrast than the other markers.
+                // Match its observed channel spread (~25) without shipping the crop.
+                if name == "film" {
+                    pixels.extend([a / 2, 110 - a / 2, a / 2]);
+                } else {
+                    pixels.extend([a, 220 - a, a / 2 + 50]);
+                }
             }
         }
-        encoder.write_header().unwrap().write_image_data(&pixels).unwrap();
-        fs::write(self.0.join(format!("{name}.png")),bytes).unwrap();
+        encoder
+            .write_header()
+            .unwrap()
+            .write_image_data(&pixels)
+            .unwrap();
+        fs::write(self.0.join(format!("{name}.png")), bytes).unwrap();
     }
 
-    fn vision(&self) -> PetVision { PetVision::load(&self.0).unwrap() }
-    fn stamp(&self,f:&mut Frame,name:&str,x:u32,y:u32) {
-        let image=open_png(&self.0.join(format!("{name}.png"))).unwrap();
-        blit(f,&image,x,y);
+    fn vision(&self) -> PetVision {
+        PetVision::load(&self.0).unwrap()
+    }
+    fn stamp(&self, f: &mut Frame, name: &str, x: u32, y: u32) {
+        let image = open_png(&self.0.join(format!("{name}.png"))).unwrap();
+        blit(f, &image, x, y);
     }
 }
 
@@ -53,140 +71,291 @@ impl Drop for Samples {
     }
 }
 
-fn asset(relative:&str)->Frame {
-    open_png(&Path::new(env!("CARGO_MANIFEST_DIR")).join("assets").join(relative)).unwrap()
+fn asset(relative: &str) -> Frame {
+    open_png(
+        &Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("assets")
+            .join(relative),
+    )
+    .unwrap()
 }
-fn blank()->Frame {
-    Frame{width:720,height:1280,bgra:[12,17,21,255].repeat(720*1280)}
+fn blank() -> Frame {
+    Frame {
+        width: 720,
+        height: 1280,
+        bgra: [12, 17, 21, 255].repeat(720 * 1280),
+    }
 }
-fn blit(f:&mut Frame,img:&Frame,x:u32,y:u32) {
-    for (dy,row) in img.bgra.chunks_exact(4*img.width as usize).enumerate() {
-        let offset=((y as usize+dy)*f.width as usize+x as usize)*4;
-        f.bgra[offset..offset+row.len()].copy_from_slice(row);
+fn blit(f: &mut Frame, img: &Frame, x: u32, y: u32) {
+    for (dy, row) in img.bgra.chunks_exact(4 * img.width as usize).enumerate() {
+        let offset = ((y as usize + dy) * f.width as usize + x as usize) * 4;
+        f.bgra[offset..offset + row.len()].copy_from_slice(row);
     }
 }
 
 #[test]
 fn entry_needs_a_visible_lobby_and_rejects_a_dim_overlay() {
-    let samples=Samples::new("lobby");
-    let mut vision=samples.vision();
-    let mut f=blank();
-    samples.stamp(&mut f,"home",80,1162);
-    assert_eq!(vision.inspect_frame(&f).unwrap(),PetObservation::default());
-    blit(&mut f,&asset("work/lobby_work.png"),628,470);
-    assert_eq!(vision.inspect_frame(&f).unwrap().page,PetPage::Lobby);
-    for px in f.bgra.chunks_exact_mut(4) {
-        for ch in &mut px[..3] { *ch/=3; }
+    let samples = Samples::new("lobby");
+    let mut vision = samples.vision();
+    let mut f = blank();
+    samples.stamp(&mut f, "home", 80, 1162);
+    assert_eq!(vision.inspect_frame(&f).unwrap(), PetObservation::default());
+    blit(&mut f, &asset("work/lobby_work.png"), 628, 470);
+    assert_eq!(vision.inspect_frame(&f).unwrap().page, PetPage::Lobby);
+    for px in f.bgra.as_chunks_mut::<4>().0 {
+        for ch in &mut px[..3] {
+            *ch /= 3;
+        }
     }
-    assert_eq!(vision.inspect_frame(&f).unwrap(),PetObservation::default());
+    assert_eq!(vision.inspect_frame(&f).unwrap(), PetObservation::default());
 }
 
 impl Samples {
     fn list(&self) -> Frame {
-        let mut f=blank();
-        self.stamp(&mut f,"link",13,57);
-        self.stamp(&mut f,"film",39,201);
-        self.stamp(&mut f,"film",18,518);
-        self.stamp(&mut f,"film",608,856);
-        blit(&mut f,&asset("guild/nav_back.png"),19,1194);
+        let mut f = blank();
+        self.stamp(&mut f, "link", 13, 57);
+        self.stamp(&mut f, "film", 39, 201);
+        self.stamp(&mut f, "film", 18, 518);
+        self.stamp(&mut f, "film", 608, 856);
+        blit(&mut f, &asset("guild/nav_back.png"), 19, 1194);
         f
     }
 }
 
-fn paint(f:&mut Frame,[x,y,w,h]:[u32;4],rgb:[u8;3]){
-    for dy in y..y+h {
-        for dx in x..x+w {
-            let i=((dy*f.width+dx)*4) as usize;
-            f.bgra[i..i+3].copy_from_slice(&[rgb[2],rgb[1],rgb[0]]);
+fn paint(f: &mut Frame, [x, y, w, h]: [u32; 4], rgb: [u8; 3]) {
+    for dy in y..y + h {
+        for dx in x..x + w {
+            let i = ((dy * f.width + dx) * 4) as usize;
+            f.bgra[i..i + 3].copy_from_slice(&[rgb[2], rgb[1], rgb[0]]);
         }
     }
 }
 
 #[test]
 fn stable_list_needs_all_anchors_and_resets_on_a_gap() {
-    let samples=Samples::new("gaps");
-    let mut v=samples.vision();
-    let f=samples.list();
-    let unknown=PetObservation::default();
-    assert_eq!(v.inspect_frame(&f).unwrap(),unknown);
-    assert_eq!(v.inspect_frame(&f).unwrap().page,PetPage::List);
-    for region in [[13,57,65,48],[39,201,112,20],[19,1194,55,34],[18,518,112,20],[608,856,112,20]] {
-        let mut missing=f.clone();
-        paint(&mut missing,region,[0;3]);
-        assert_eq!(v.inspect_frame(&missing).unwrap(),unknown);
-        assert_eq!(v.inspect_frame(&missing).unwrap(),unknown);
-        assert_eq!(v.inspect_frame(&f).unwrap(),unknown);
-        assert_eq!(v.inspect_frame(&f).unwrap().page,PetPage::List);
+    let samples = Samples::new("gaps");
+    let mut v = samples.vision();
+    let f = samples.list();
+    let unknown = PetObservation::default();
+    assert_eq!(v.inspect_frame(&f).unwrap(), unknown);
+    assert_eq!(v.inspect_frame(&f).unwrap().page, PetPage::List);
+    for region in [
+        [13, 57, 65, 48],
+        [39, 201, 112, 20],
+        [19, 1194, 55, 34],
+        [18, 518, 112, 20],
+        [608, 856, 112, 20],
+    ] {
+        let mut missing = f.clone();
+        paint(&mut missing, region, [0; 3]);
+        assert_eq!(v.inspect_frame(&missing).unwrap(), unknown);
+        assert_eq!(v.inspect_frame(&missing).unwrap(), unknown);
+        assert_eq!(v.inspect_frame(&f).unwrap(), unknown);
+        assert_eq!(v.inspect_frame(&f).unwrap().page, PetPage::List);
     }
-    let mut partial=f.clone();
+    let mut partial = f.clone();
     partial.bgra.pop();
     assert!(v.inspect_frame(&partial).is_err());
-    assert_eq!(v.inspect_frame(&f).unwrap(),unknown);
-    let mut bad=blank();
-    bad.width=u32::MAX;
+    assert_eq!(v.inspect_frame(&f).unwrap(), unknown);
+    let mut bad = blank();
+    bad.width = u32::MAX;
     assert!(v.inspect_frame(&bad).is_err());
-    bad.width=1280; bad.height=720;
+    bad.width = 1280;
+    bad.height = 720;
     assert!(v.inspect_frame(&bad).is_err());
 }
 
 #[test]
-fn sliding_rooms_picker_and_conflicting_pages_are_not_a_stable_list(){
-    let samples=Samples::new("slide");
-    let mut v=samples.vision();
-    let mut f=samples.list();
-    let unknown=PetObservation::default();
-    assert_eq!(v.inspect_frame(&f).unwrap(),unknown);
-    paint(&mut f,[608,856,112,20],[0;3]);
-    samples.stamp(&mut f,"film",595,856);
-    assert_eq!(v.inspect_frame(&f).unwrap(),unknown);
-    assert_eq!(v.inspect_frame(&f).unwrap().page,PetPage::List);
-    let mut picker=f.clone();
-    samples.stamp(&mut picker,"picker",322,470);
-    for _ in 0..2 { assert_eq!(v.inspect_frame(&picker).unwrap(),unknown); }
-    samples.stamp(&mut f,"home",80,1162);
-    blit(&mut f,&asset("work/lobby_work.png"),628,470);
-    for _ in 0..2 { assert_eq!(v.inspect_frame(&f).unwrap(),unknown); }
+fn sliding_rooms_picker_and_conflicting_pages_are_not_a_stable_list() {
+    let samples = Samples::new("slide");
+    let mut v = samples.vision();
+    let mut f = samples.list();
+    let unknown = PetObservation::default();
+    assert_eq!(v.inspect_frame(&f).unwrap(), unknown);
+    paint(&mut f, [608, 856, 112, 20], [0; 3]);
+    samples.stamp(&mut f, "film", 595, 856);
+    assert_eq!(v.inspect_frame(&f).unwrap(), unknown);
+    assert_eq!(v.inspect_frame(&f).unwrap().page, PetPage::List);
+    let mut picker = f.clone();
+    samples.stamp(&mut picker, "picker", 322, 470);
+    for _ in 0..2 {
+        assert_eq!(v.inspect_frame(&picker).unwrap(), unknown);
+    }
+    samples.stamp(&mut f, "home", 80, 1162);
+    blit(&mut f, &asset("work/lobby_work.png"), 628, 470);
+    for _ in 0..2 {
+        assert_eq!(v.inspect_frame(&f).unwrap(), unknown);
+    }
 }
 
 use maa_xxl::pet::vision::SettlementState;
 
-fn button(f:&mut Frame,x:u32,left:&str,right:&str,fill:[u8;3]){
-    paint(f,[x+3,1188,153,46],fill);
-    blit(f,&asset(&format!("guild/claim_{left}_left.png")),x,1186);
-    blit(f,&asset(&format!("guild/claim_{right}_right.png")),x+130,1186);
+fn button(f: &mut Frame, x: u32, left: &str, right: &str, fill: [u8; 3]) {
+    paint(f, [x + 3, 1188, 153, 46], fill);
+    blit(f, &asset(&format!("guild/claim_{left}_left.png")), x, 1186);
+    blit(
+        f,
+        &asset(&format!("guild/claim_{right}_right.png")),
+        x + 130,
+        1186,
+    );
 }
-fn stable(v:&mut PetVision,f:&Frame)->PetObservation {
+fn stable(v: &mut PetVision, f: &Frame) -> PetObservation {
     v.inspect_frame(f).unwrap();
-    let reading=v.inspect_frame(f).unwrap();
-    assert_eq!(reading.page,PetPage::List);
+    let reading = v.inspect_frame(f).unwrap();
+    assert_eq!(reading.page, PetPage::List);
     reading
 }
-const GOLD:[u8;3]=[247,218,64];
-const GRAY:[u8;3]=[129,125,124];
+const GOLD: [u8; 3] = [247, 218, 64];
+const GRAY: [u8; 3] = [129, 125, 124];
 
 #[test]
 fn settlement_requires_matching_edges_and_fill_on_the_right() {
     use SettlementState::*;
-    let samples=Samples::new("settlement");
-    let mut v=samples.vision();
-    for (left,right,fill,expected) in [
-        ("gold","gold",GOLD,Available), ("gray","gray",GRAY,Unavailable),
-        ("gold","gray",GOLD,Unknown),("gray","gold",GRAY,Unknown),
-        ("gold","gold",GRAY,Unknown),("gray","gray",GOLD,Unknown),
-    ]{
-        let mut f=samples.list();
-        button(&mut f,373,left,right,fill);
-        assert_eq!(stable(&mut v,&f).settlement,expected);
+    let samples = Samples::new("settlement");
+    let mut v = samples.vision();
+    for (left, right, fill, expected) in [
+        ("gold", "gold", GOLD, Available),
+        ("gray", "gray", GRAY, Unavailable),
+        ("gold", "gray", GOLD, Unknown),
+        ("gray", "gold", GRAY, Unknown),
+        ("gold", "gold", GRAY, Unknown),
+        ("gray", "gray", GOLD, Unknown),
+    ] {
+        let mut f = samples.list();
+        button(&mut f, 373, left, right, fill);
+        assert_eq!(stable(&mut v, &f).settlement, expected);
     }
-    let mut f=samples.list();
-    button(&mut f,187,"gold","gold",GOLD);
-    assert_eq!(stable(&mut v,&f).settlement,Unknown);
-    button(&mut f,373,"gold","gold",GOLD);
-    assert_eq!(v.inspect_frame(&f).unwrap(),PetObservation::default());
-    assert_eq!(v.inspect_frame(&f).unwrap().settlement,Available);
-    paint(&mut f,[503,1186,30,50],[0;3]);
-    assert_eq!(stable(&mut v,&f).settlement,Unknown);
-    button(&mut f,373,"gray","gray",GRAY);
-    paint(&mut f,[420,1188,65,46],[0;3]);
-    assert_eq!(stable(&mut v,&f).settlement,Unknown);
+    let mut f = samples.list();
+    button(&mut f, 187, "gold", "gold", GOLD);
+    assert_eq!(stable(&mut v, &f).settlement, Unknown);
+    button(&mut f, 373, "gold", "gold", GOLD);
+    assert_eq!(v.inspect_frame(&f).unwrap(), PetObservation::default());
+    assert_eq!(v.inspect_frame(&f).unwrap().settlement, Available);
+    paint(&mut f, [503, 1186, 30, 50], [0; 3]);
+    assert_eq!(stable(&mut v, &f).settlement, Unknown);
+    button(&mut f, 373, "gray", "gray", GRAY);
+    paint(&mut f, [420, 1188, 65, 46], [0; 3]);
+    assert_eq!(stable(&mut v, &f).settlement, Unknown);
+}
+
+use maa_xxl::pet::vision::RoomState;
+impl Samples {
+    fn working(&self, f: &mut Frame, row: usize) {
+        let y = [381, 701, 1022][row];
+        paint(f, [550, y, 156, 48], [195, 25, 206]);
+        self.stamp(f, "enter", 551, y - 4);
+    }
+    fn idle(&self, f: &mut Frame, row: usize) {
+        let y = [298, 619, 940][row];
+        self.stamp(f, "empty", 345, y + 31);
+        paint(f, [304, y + 6, 10, 10], [246, 239, 227]);
+        paint(f, [410, y + 6, 10, 10], [246, 239, 227]);
+    }
+}
+#[test]
+fn all_three_slots_keep_independent_evidence_and_reject_conflicts() {
+    use RoomState::*;
+    let samples = Samples::new("rooms");
+    let mut v = samples.vision();
+    let mut f = samples.list();
+    samples.working(&mut f, 0);
+    samples.idle(&mut f, 1);
+    paint(&mut f, [608, 856, 112, 20], [0; 3]);
+    samples.stamp(&mut f, "locked", 335, 953);
+    assert_eq!(stable(&mut v, &f).rooms, [Cultivating, Idle, NotOpen]);
+    samples.idle(&mut f, 0);
+    samples.working(&mut f, 2);
+    assert_eq!(stable(&mut v, &f).rooms, [Unknown, Idle, Unknown]);
+    paint(&mut f, [410, 625, 10, 10], [0; 3]);
+    assert_eq!(stable(&mut v, &f).rooms, [Unknown; 3]);
+    let mut g = samples.list();
+    samples.idle(&mut g, 0);
+    samples.stamp(&mut g, "locked", 335, 634);
+    samples.working(&mut g, 2);
+    assert_eq!(stable(&mut v, &g).rooms, [Idle, NotOpen, Cultivating]);
+    paint(&mut g, [607, 1022, 99, 48], [0; 3]);
+    assert_eq!(stable(&mut v, &g).rooms, [Idle, NotOpen, Unknown]);
+    let mut h = samples.list();
+    samples.working(&mut h, 1);
+    samples.idle(&mut h, 2);
+    assert_eq!(stable(&mut v, &h).rooms, [Unknown, Cultivating, Idle]);
+}
+
+#[test]
+fn extra_status_labels_are_optional_local_evidence() {
+    use RoomState::*;
+    let samples = Samples::new("labels");
+    let mut base = samples.vision();
+    samples.marker("cleaning", 60, 22, 10);
+    samples.marker("bond_max", 89, 23, 11);
+    let mut v = samples.vision();
+    let mut f = samples.list();
+    samples.stamp(&mut f, "cleaning", 219, 438);
+    samples.stamp(&mut f, "bond_max", 355, 759);
+    assert_eq!(stable(&mut base, &f).rooms, [Unknown; 3]);
+    assert_eq!(stable(&mut v, &f).rooms, [Cleaning, Maxed, Unknown]);
+    samples.stamp(&mut f, "bond_max", 355, 438);
+    samples.stamp(&mut f, "locked", 335, 634);
+    assert_eq!(stable(&mut v, &f).rooms, [Unknown; 3]);
+}
+
+fn enlarge(f: &Frame) -> Frame {
+    let mut out = Frame {
+        width: 1080,
+        height: 1920,
+        bgra: vec![0; 1080 * 1920 * 4],
+    };
+    for y in 0..1920 {
+        for x in 0..1080 {
+            let src = (((2 * y + 1) / 3) * 720 + (2 * x + 1) / 3) * 4;
+            let dest = (y * 1080 + x) * 4;
+            out.bgra[dest..dest + 4].copy_from_slice(&f.bgra[src..src + 4]);
+        }
+    }
+    out
+}
+
+#[test]
+fn resolution_changes_restart_stability_and_preserve_button_and_room_semantics() {
+    let samples = Samples::new("scale");
+    let mut v = samples.vision();
+    let mut f = samples.list();
+    button(&mut f, 373, "gold", "gold", GOLD);
+    samples.working(&mut f, 0);
+    samples.idle(&mut f, 1);
+    samples.stamp(&mut f, "locked", 335, 953);
+    let reference = stable(&mut v, &f);
+    let big = enlarge(&f);
+    assert_eq!(v.inspect_frame(&big).unwrap(), PetObservation::default());
+    assert_eq!(v.inspect_frame(&big).unwrap(), reference);
+    assert_eq!(v.inspect_frame(&f).unwrap(), PetObservation::default());
+    button(&mut f, 373, "gray", "gray", GRAY);
+    assert_eq!(
+        stable(&mut v, &enlarge(&f)).settlement,
+        SettlementState::Unavailable
+    );
+}
+
+#[test]
+fn missing_invalid_and_uniform_templates_cannot_identify_a_page() {
+    let samples = Samples::new("bad");
+    let dir = &samples.0;
+    samples.marker("cleaning", 3, 3, 1);
+    assert!(PetVision::load(dir).is_err());
+    fs::remove_file(dir.join("cleaning.png")).unwrap();
+    let mut flat = Vec::new();
+    png::Encoder::new(&mut flat, 65, 48)
+        .write_header()
+        .unwrap()
+        .write_image_data(&[55; 65 * 48])
+        .unwrap();
+    fs::write(dir.join("link.png"), flat).unwrap();
+    assert!(PetVision::load(dir).is_err());
+    samples.marker("link", 64, 48, 2);
+    assert!(PetVision::load(dir).is_err());
+    fs::write(dir.join("link.png"), b"invalid").unwrap();
+    assert!(PetVision::load(dir).is_err());
+    fs::remove_file(dir.join("link.png")).unwrap();
+    assert!(PetVision::load(dir).is_err());
 }

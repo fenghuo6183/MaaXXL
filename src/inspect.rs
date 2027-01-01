@@ -319,7 +319,7 @@ impl Profile {
     }
 }
 
-fn has_detail(t: &Frame) -> bool {
+pub(crate) fn has_detail(t: &Frame) -> bool {
     let n = (t.width * t.height) as f64;
     (0..3).any(|channel| {
         let (sum, squares) = t
