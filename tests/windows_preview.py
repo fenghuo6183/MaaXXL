@@ -231,7 +231,7 @@ def check_visible_layout(label):
     assert all((i in ids) != daily for i in SETTINGS_NAV), label
     if not daily:
         assert sum(i in ids for i in (SETTINGS_TITLE, WALLPAPER_TITLE, SETTINGS_HELP_TITLE)) == 1, label
-    assert RUN_STATUS in ids and all((i in ids) == visible(TASKS_TITLE) for i in VIEWS)
+    assert RUN_STATUS in ids and not set(ids).intersection(range(305, 314)), label
     rects = {i: client_rect(i) for i in ids}
     for i, (x1, y1, x2, y2) in rects.items():
         assert x1 >= 0 and y1 >= 0 and x2 <= cw + 1 and y2 <= ch + 1, (label, i, rects[i], cw, ch)
@@ -729,7 +729,44 @@ def write_guild_frames(adb):
     guild_popup_frame().resize((1080, 1920), Image.BILINEAR).save(adb.with_name("guild-popup.png"))
 
 RUN_STATUS = 304
-VIEWS = list(range(305, 314))
+
+
+def task_pointer(i, checkbox=False):
+    """Target the visible name or the separate check area within one native row."""
+    cid = TASKS[i]
+    assert visible(cid)
+    x1, y1, x2, y2 = client_rect(cid)
+    x = round(21 * dpi_scale()) if checkbox else (x2 - x1) // 2
+    y = (y2 - y1) // 2
+    target = handle(cid)
+    if not enabled(cid):
+        # Windows routes input over disabled children to their parent.
+        target = window
+        x, y = x + x1, y + y1
+    point = (y << 16) | x
+    U.SendMessageW(target, 0x201, 1, point)
+    U.SendMessageW(target, 0x202, 0, point)
+
+
+def check_daily_rows():
+    assert not any(U.GetDlgItem(window, i) for i in range(305, 314)), "extra row action buttons"
+    assert not any(word in read(i) for i in all_child_ids() if visible(i)
+                   for word in ("查看设置", "查看说明", "雷霆"))
+    initial = [send(i, BM_GETCHECK) for i in TASKS]
+    for i in range(len(TASKS)):
+        task_pointer(i)
+        assert read(PANEL_TITLE) == "任务设置 · " + TASK_NAMES[i]
+        assert [send(j, BM_GETCHECK) for j in TASKS] == initial
+    screenshot("daily-name.png")
+    task_pointer(1, checkbox=True)
+    assert send(CHECK_GUILD, BM_GETCHECK) == 1
+    screenshot("daily-check.png")
+    task_pointer(1)
+    assert send(CHECK_GUILD, BM_GETCHECK) == 1
+    task_pointer(1, checkbox=True)
+    task_pointer(0)
+    assert [send(j, BM_GETCHECK) for j in TASKS] == initial
+    passed("plain task rows: name opens details, only the checkbox toggles selection")
 
 def check_task_views():
     click(NONE)
@@ -738,7 +775,7 @@ def check_task_views():
     click(CHECK_SORTIE)
     expected = [int(i in (CHECK_QUEST, CHECK_SORTIE)) for i in TASKS]
     for i in (6, 0, 3):
-        click(VIEWS[i])
+        task_pointer(i)
         assert read(PANEL_TITLE) == "任务设置 · " + TASK_NAMES[i]
         assert [send(j, BM_GETCHECK) for j in TASKS] == expected
         assert read(LOGIN) == "运行所选任务（2）"
@@ -755,7 +792,7 @@ def check_task_views():
     edit(SORTIE_CHAPTER, "")
     click(SORTIE_MODE_ACTIVITY)
     click(NONE)
-    click(VIEWS[0])
+    task_pointer(0)
     assert not send(CHECK_LOGIN, BM_GETCHECK) and visible(DEVICES)
     screenshot("after-target.png")
     passed("independent task views preserve selection and batch validation precedes execution")
@@ -810,10 +847,19 @@ def check_queue_guard(adb, capture=screenshot):
                 select_device(3)
                 assert send(DEVICES, LB_GETCURSEL) == 1
                 capture("after-market.png")
-                click(VIEWS[0])
+                # A previously visible settings button must never intercept a locked row.
+                click(TAB_SETTINGS)
+                click(TAB_DAILY)
+                task_pointer(0, checkbox=True)
+                assert not send(CHECK_LOGIN, BM_GETCHECK) and "市集" in read(PANEL_TITLE)
+                task_pointer(1)
+                assert "公会" in read(PANEL_TITLE) and not send(CHECK_GUILD, BM_GETCHECK)
+                task_pointer(0)
                 assert visible(DEVICES) and not enabled(DEVICES)
                 assert read(RUN_STATUS) == status and not send(CHECK_LOGIN, BM_GETCHECK)
-                click(VIEWS[7])
+                capture("after-locked-login.png")
+                task_pointer(7)
+                assert "市集" in read(PANEL_TITLE)
                 click(TAB_SETTINGS)
                 edit(PATH, str(folder / "unused.exe"))
                 assert Path(read(PATH)) == adb
@@ -994,7 +1040,7 @@ def test(adb, appdata):
     passed("startup tab texts, login panel, log timestamp and removed recognition controls")
 
     # Native control contract: owner-drawn buttons keep BUTTON semantics; log stays a memo.
-    for i in OWNER_BUTTONS + VIEWS + SETTINGS_NAV + [302, 303]:
+    for i in OWNER_BUTTONS + SETTINGS_NAV + [302, 303]:
         assert class_name(i) == "Button", (i, class_name(i))
         st = style(i)
         assert st & 0xF == 0xB, (i, hex(st))  # BS_OWNERDRAW
@@ -1017,7 +1063,7 @@ def test(adb, appdata):
     rects, cw, ch = check_visible_layout("daily-login")
     for a, b in [(CHECK_LOGIN, PANEL_TITLE)]:
         assert rects[a][2] <= rects[b][0], (rects[a], rects[b])
-    assert rects[TASKS_TITLE][1] < rects[CHECK_LOGIN][1] and rects[TASKS_TITLE][2] <= rects[VIEWS[0]][2]
+    assert rects[TASKS_TITLE][1] < rects[CHECK_LOGIN][1] and rects[TASKS_TITLE][2] <= rects[CHECK_LOGIN][2]
     assert max(rects[i][2] for i in [CHECK_LOGIN, ALL, NONE]) < min(rects[i][0] for i in [PANEL_TITLE, PANEL_DESC, PATH_LABEL, PORT_LABEL, DONE_LABEL])
     assert max(rects[i][2] for i in [PANEL_TITLE, PANEL_DESC, DEVICES, PATH_LABEL, PATH, BROWSE, PORT_LABEL, PORT, CONNECT, REFRESH, DIAGNOSE, DONE_LABEL]) < rects[LOG][0]
     assert rects[PORT][3] <= rects[CONNECT][1], "port row sits above connection buttons"
@@ -1892,6 +1938,7 @@ def main():
                 window = wait(find, "restart window")
                 wait(lambda: enabled(REFRESH) and Path(read(PATH)) == adb, "isolated restart")
 
+            check_daily_rows()
             check_settings_navigation()
             check_wallpaper_recovery(sdk, appdata, restart)
             restart()

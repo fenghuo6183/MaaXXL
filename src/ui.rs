@@ -56,7 +56,8 @@ use windows_sys::{
                 SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
             },
             Input::KeyboardAndMouse::{
-                EnableWindow, GetFocus, GetKeyState, IsWindowEnabled, SetFocus, VK_SHIFT, VK_TAB,
+                EnableWindow, GetFocus, GetKeyState, IsWindowEnabled, SetFocus, VK_RETURN,
+                VK_SHIFT, VK_TAB,
             },
             WindowsAndMessaging::*,
         },
@@ -137,8 +138,9 @@ const WALLPAPER_PATH: usize = 301;
 const WALLPAPER_BROWSE: usize = 302;
 const WALLPAPER_CLEAR: usize = 303;
 const RUN_STATUS: usize = 304;
-const VIEW_FIRST: usize = 305;
-const VIEW_END: usize = VIEW_FIRST + TASK_CONTROLS.len();
+// One tab stop per task. Keep the check and its pointer target separate from the name.
+const TASK_CHECK_WIDTH: i32 = 40;
+const WM_VIEW_TASK: u32 = WM_APP + 1;
 const RUN_ORDER: [usize; 8] = [0, 1, 6, 4, 8, 5, 7, 3];
 const NAV_CONNECTION: usize = 314;
 const NAV_WALLPAPER: usize = 315;
@@ -1340,6 +1342,29 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 app.layout();
                 0
             }
+            WM_VIEW_TASK if app.tab.get() == 0 => {
+                if let Some(index) = task_index(wp) {
+                    app.set_focus_task(index);
+                }
+                0
+            }
+            // A disabled button sends pointer input to its parent. Keep browsing available
+            // during a run without enabling the checkbox or changing the active queue.
+            WM_LBUTTONDOWN if app.tab.get() == 0 && app.pending.borrow().is_some() => {
+                let mut point = POINT {
+                    x: lp as i16 as i32,
+                    y: (lp >> 16) as i16 as i32,
+                };
+                // The hidden settings rail occupies the same coordinates as the task names.
+                let child = ChildWindowFromPointEx(hwnd, point, CWP_SKIPINVISIBLE);
+                if let Some(index) = task_index(GetDlgCtrlID(child) as usize) {
+                    MapWindowPoints(hwnd, child, &mut point, 1);
+                    if point.x >= sp(TASK_CHECK_WIDTH) {
+                        app.set_focus_task(index);
+                    }
+                }
+                0
+            }
             WM_COMMAND => {
                 app.command(wp & 0xffff, (wp >> 16) as u32);
                 0
@@ -1512,7 +1537,7 @@ impl App {
             (
                 SETTINGS_HELP,
                 w!("EDIT"),
-                "1. 在 MuMu 中开启本机 ADB 调试。\r\n2. 保持 ADB 路径为 MuMu 自带的 adb.exe。\r\n3. 端口默认留空，自动匹配正在运行的实例；多开时可手动填写后点击“连接端口”。\r\n4. 在“日常”页用“选择设备”核对实例，用“查看设置”浏览。勾选任务后点击右下角“运行所选任务”，顺序为 登录 → 公会 → 任务 → 打工 → 香肠伯 → 召唤 → 市集 → 出击，任一失败即停；市集付费项按需勾选，召唤与香肠伯仅用每日免费次数；公会只确认每日免费签到收据并领取一次达标档位奖励，不许愿、不捐献、不参与公会战。\r\n5. “仅运行出击”只执行当前出击。请先选择模式与关卡（主线普通刷升级材料、困难刷角色碎片，留空自动选已解锁关卡；支线刷果冻工坊 LV1；活动速通「出包-4」）。\r\n6. 登录遇平台会员登录表单、滑块验证或已登入提示会报错暂停，请先在模拟器中手动登录后重试。\r\n7. 运行时锁定设备和任务设置。清空日常页右侧的日志不影响执行，底栏仍显示本轮进度。",
+                "1. 在 MuMu 中开启本机 ADB 调试。\r\n2. 保持 ADB 路径为 MuMu 自带的 adb.exe。\r\n3. 端口默认留空，自动匹配正在运行的实例；多开时可手动填写后点击“连接端口”。\r\n4. 在“日常”页点“登录”核对设备。点任务名查看详情，点左侧方框勾选。键盘可用回车查看、空格勾选。确认后点击右下角“运行所选任务”，顺序为 登录 → 公会 → 任务 → 打工 → 香肠伯 → 召唤 → 市集 → 出击，任一失败即停；市集付费项按需勾选，召唤与香肠伯仅用每日免费次数；公会只确认每日免费签到收据并领取一次达标档位奖励，不许愿、不捐献、不参与公会战。\r\n5. “仅运行出击”只执行当前出击。请先选择模式与关卡（主线普通刷升级材料、困难刷角色碎片，留空自动选已解锁关卡；支线刷果冻工坊 LV1；活动速通「出包-4」）。\r\n6. 登录遇平台会员登录表单、滑块验证或已登入提示会报错暂停，请先在模拟器中手动登录后重试。\r\n7. 运行时锁定设备和任务设置。清空日常页右侧的日志不影响执行，底栏仍显示本轮进度。",
                 memo,
             ),
             (DETAIL_BODY, w!("EDIT"), "", memo),
@@ -1537,15 +1562,7 @@ impl App {
             (WALLPAPER_BROWSE, w!("BUTTON"), "选择图片", button),
             (WALLPAPER_CLEAR, w!("BUTTON"), "恢复默认", button),
         ];
-        let views = (VIEW_FIRST..VIEW_END).map(|id| {
-            let caption = match id - VIEW_FIRST {
-                0 => "选择设备",
-                2 => "查看说明",
-                _ => "查看设置",
-            };
-            (id, w!("BUTTON"), caption, button)
-        });
-        for (id, class, text, style) in items.into_iter().chain(views) {
+        for (id, class, text, style) in items {
             let child = CreateWindowExW(
                 0,
                 class,
@@ -1596,7 +1613,6 @@ impl App {
             visible[LOG] = true;
             visible[CLEAR] = true;
             visible[TASKS_TITLE] = true;
-            visible[VIEW_FIRST..VIEW_END].fill(true);
             for id in TASK_CONTROLS {
                 visible[id] = true;
             }
@@ -1835,23 +1851,14 @@ impl App {
             },
         );
         let mut row_y = g.rows_y;
-        for (i, id) in TASK_CONTROLS.into_iter().enumerate() {
+        for id in TASK_CONTROLS {
             self.place(
                 id,
                 B4 {
                     x: g.left.x + 10,
                     y: row_y,
-                    w: g.left.w - 100,
+                    w: g.left.w - 20,
                     h: g.row_h,
-                },
-            );
-            self.place(
-                VIEW_FIRST + i,
-                B4 {
-                    x: g.left.right() - 84,
-                    y: row_y + (g.row_h - 32) / 2,
-                    w: 74,
-                    h: 32,
                 },
             );
             row_y += g.row_step;
@@ -2916,9 +2923,7 @@ impl App {
             (if pressed { LOG_BG } else { CARD }, Some(BORDER), INK_2)
         };
         let cy = (rect.top + rect.bottom) / 2;
-        let face = if (VIEW_FIRST..VIEW_END).contains(&id) {
-            self.fonts().small_bold
-        } else if primary {
+        let face = if primary {
             self.fonts().semibold
         } else {
             self.fonts().label_bold
@@ -3552,10 +3557,6 @@ impl App {
     }
 
     unsafe fn command(&self, id: usize, event: u32) {
-        if (VIEW_FIRST..VIEW_END).contains(&id) && event == 0 && self.tab.get() == 0 {
-            self.set_focus_task(id - VIEW_FIRST);
-            return;
-        }
         if self.tab.get() != 0 && event == 0 && SETTINGS_NAV.contains(&id) {
             if self.settings_section.replace(id) != id {
                 self.layout();
@@ -3761,7 +3762,19 @@ impl App {
                         "unauthorized" => "设备未授权，请在模拟器里确认调试授权后刷新。",
                         _ => "设备离线或未就绪，请检查后刷新。",
                     };
-                    self.connection_feedback(&format!("已选择 {}。{hint}", d.serial));
+                    self.set(
+                        CONNECTION_STATUS,
+                        &format!(
+                            "已选择 {}。{}",
+                            d.serial,
+                            if d.state == "device" {
+                                "设备已就绪。"
+                            } else {
+                                hint
+                            }
+                        ),
+                    );
+                    self.append_log(&format!("已选择 {}。{hint}", d.serial));
                 }
                 self.enable_actions();
             }
@@ -4807,6 +4820,21 @@ unsafe fn list_item_text(hwnd: HWND, index: u32) -> String {
 }
 
 unsafe extern "system" fn button_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if matches!(msg, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_KEYDOWN) {
+        let id = GetDlgCtrlID(hwnd) as usize;
+        let view = if msg == WM_KEYDOWN {
+            wp == VK_RETURN as usize
+        } else {
+            lp as i16 as i32 >= sp(TASK_CHECK_WIDTH)
+        };
+        if view && task_index(id).is_some() && IsWindowVisible(hwnd) != 0 {
+            if IsWindowEnabled(hwnd) != 0 {
+                SetFocus(hwnd);
+            }
+            SendMessageW(GetParent(hwnd), WM_VIEW_TASK, id, 0);
+            return 0;
+        }
+    }
     if msg == BM_GETCHECK {
         let id = GetDlgCtrlID(hwnd) as usize;
         return if check_state(id) {
