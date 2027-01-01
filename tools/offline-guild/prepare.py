@@ -18,6 +18,8 @@ def add_guild(source: bytes) -> bytes:
          b"if (!canClaimGuildMission(ctx.state, m, adv.mission.dayKey)) continue;\r\n      "),
         (b"if (type === 2 || type === 6) return keys.nextDayUnix;",
          b"if (type === 8) return keys.nextDayUnix;\r\n    "),
+        (b"rst.refreshTimes = (rst.refreshTimes || 0) + 1;",
+         b"if (typeof guildRotateStore === 'function') guildRotateStore(rst, TABLES.goods);\r\n      "),
     )
     for anchor, before in edits:
         if source.count(anchor) != 1:

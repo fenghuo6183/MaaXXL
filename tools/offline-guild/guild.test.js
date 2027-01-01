@@ -74,6 +74,41 @@ function parse(buf) {
   }
   return out;
 }
+function countFields(buf, want) {
+  let pos = 0, n = 0;
+  while (pos < buf.length) {
+    let tag; [tag, pos] = readVarint(buf, pos);
+    const f = tag >> 3, w = tag & 7;
+    if (w === 0) { let v; [v, pos] = readVarint(buf, pos); }
+    else if (w === 2) { let len; [len, pos] = readVarint(buf, pos); if (f === want) n++; pos += len; }
+    else throw new Error('unexpected wire type ' + w);
+  }
+  return n;
+}
+function fieldBytes(buf, want) {
+  const out = [];
+  let pos = 0;
+  while (pos < buf.length) {
+    let tag; [tag, pos] = readVarint(buf, pos);
+    const f = tag >> 3, w = tag & 7;
+    if (w === 0) { let v; [v, pos] = readVarint(buf, pos); }
+    else if (w === 2) { let len; [len, pos] = readVarint(buf, pos); if (f === want) out.push(buf.slice(pos, pos + len)); pos += len; }
+    else throw new Error('unexpected wire type ' + w);
+  }
+  return out;
+}
+function intFields(buf, want) {
+  const out = [];
+  let pos = 0;
+  while (pos < buf.length) {
+    let tag; [tag, pos] = readVarint(buf, pos);
+    const f = tag >> 3, w = tag & 7;
+    if (w === 0) { let v; [v, pos] = readVarint(buf, pos); if (f === want) out.push(v); }
+    else if (w === 2) { let len; [len, pos] = readVarint(buf, pos); pos += len; }
+    else throw new Error('unexpected wire type ' + w);
+  }
+  return out;
+}
 function decode(ctx) {
   const state = ctx.state;
   return parse(ctx.guildRouteOut);
@@ -117,7 +152,9 @@ test('mock guild reuses persisted state and signs each member once per game day'
   const state = {guild: {id:77, self:10, members:[10,20,30], mock:true, name:'持久公会', mascotId:0}};
   const a = guildRoute({path:'/g/guild/save/77', state, method:'GET', body:[]});
   const b = guildRoute({path:'/g/guild/save/77', state, method:'GET', body:[]});
-  assert.deepEqual(a, b);
+  assert.deepEqual(parse(a)[1], parse(b)[1], 'guild payload is unchanged on the next visit');
+  assert.ok(Array.isArray(parse(a)[2]), 'first visit of the day carries sign-in rewards');
+  assert.equal(parse(b)[2], undefined, 'sign-in rewards are not repeated on the same day');
   const guild = parse(Buffer.from(parse(a)[1]));
   assert.equal(guild[1], 77);
   assert.equal(Buffer.from(guild[3]).toString('utf8'), '持久公会');
@@ -210,4 +247,161 @@ test('claimed guild missions move from in_progress into Mission.Success.Archive'
   const [bits] = readBigVarint(Buffer.from(archive.v), 0);
   assert.equal(bits >> 48n, 250n);
   assert.equal(bits & 1n, 1n);
+});
+
+function packedInts(buf) {
+  const out = []; let pos = 0;
+  while (pos < buf.length) { let v; [v, pos] = readVarint(buf, pos); out.push(v); }
+  return out;
+}
+
+test('entering the guild awards sign-in materials once per day and sends reward + final counts', () => {
+  const state = {};
+  const firstRaw = guildRoute({path:'/g/guild/save/0', state, method:'GET', body:[]});
+  const firstAll = parseAll(Buffer.from(firstRaw));
+  const first = parse(Buffer.from(firstRaw));
+  const guild = parse(Buffer.from(first[1]));
+  assert.equal(guild[17], 1, 'signin_number matches the emitted member list');
+  const rewards = firstAll.filter(x => x.f === 2);
+  assert.equal(rewards.length, 3);
+  const finalItems = firstAll.filter(x => x.f === 3);
+  assert.equal(finalItems.length, 4, 'three sign-in rewards plus daily escape energy');
+  assert.equal(state.adventure.items[29], 150);
+  assert.equal(state.adventure.items[30012], 10);
+  assert.equal(state.adventure.items[21005], 5);
+  assert.equal(state.adventure.items[13], 100);
+  const second = parse(guildRoute({path:'/g/guild/save/0', state, method:'GET', body:[]}));
+  assert.equal(second[2], undefined);
+  assert.equal(state.adventure.items[30012], 10, 'no duplicate award on re-entry');
+  const restored = JSON.parse(JSON.stringify(state));
+  assert.equal(parse(guildRoute({path:'/g/guild/save/0', state:restored, method:'GET', body:[]}))[2], undefined);
+});
+
+test('wish pool can make, inspect and receive a filled wish, then clears it', () => {
+  const state = {};
+  let top = parse(guildRoute({path:'/g/guild/wish', state, method:'GET', body:[]}));
+  assert.equal(top[1], 1);
+  let emptyInfo = parse(Buffer.from(top[2]));
+  assert.equal(emptyInfo[1], 582266753, 'empty self slot keeps the member entry');
+  assert.equal(emptyInfo[2], undefined, 'no item chosen yet');
+  assert.ok(Array.isArray(top[3]), 'pool state is present');
+  const pool = parse(Buffer.from(top[3]));
+  assert.equal(pool[1], 1);
+  let res = parse(guildRoute({path:'/g/guild/wish/post', state, method:'POST', body:guildFieldForTest(1, 10001)}));
+  assert.equal(res[1], 1);
+  top = parse(guildRoute({path:'/g/guild/wish', state, method:'GET', body:[]}));
+  const info = parse(Buffer.from(top[2]));
+  assert.equal(info[1], 582266753);
+  assert.equal(info[2], 10001);
+  assert.deepEqual(packedInts(Buffer.from(info[3])), [3, 3, 3]);
+  res = parse(guildRoute({path:'/g/guild/wish/receive', state, method:'POST', body:[]}));
+  assert.equal(res[1], 1);
+  assert.equal(state.adventure.items[10001], 5);
+  assert.ok(Array.isArray(res[2]) && Array.isArray(res[3]), 'get_items and final_items are both encoded');
+  res = parse(guildRoute({path:'/g/guild/wish/receive', state, method:'POST', body:[]}));
+  assert.notEqual(res[1], 1, 'an empty wish cannot be received twice');
+  top = parse(guildRoute({path:'/g/guild/wish', state, method:'GET', body:[]}));
+  emptyInfo = parse(Buffer.from(top[2]));
+  assert.equal(emptyInfo[1], 582266753, 'self slot stays for the next wish');
+  assert.equal(emptyInfo[2], undefined, 'self wish is gone after receiving');
+});
+
+function guildFieldForTest(no, value) {
+  const out = []; let n = value;
+  const tag = (no << 3) | 0;
+  const enc = (x) => { const r = []; do { let b = x & 0x7f; x >>>= 7; if (x) b |= 0x80; r.push(b); } while (x); return r; };
+  out.push(...enc(tag), ...enc(n)); return out;
+}
+
+test('pool donation consumes stars and raises the pool record', () => {
+  const state = {adventure:{items:{14:999,15:999,16:999}}};
+  guildRoute({path:'/g/guild/save/0', state, method:'GET', body:[]});
+  const body = [0x0a, 0x03, 0x02, 0x03, 0x01]; // field 1 packed [2,3,1]
+  const res = parse(guildRoute({path:'/g/guild/pool/donate', state, method:'POST', body}));
+  assert.equal(res[1], 1);
+  assert.equal(state.adventure.items[14], 997);
+  assert.equal(state.adventure.items[15], 996);
+  assert.equal(state.adventure.items[16], 998);
+  const pool = parse(Buffer.from(res[4]));
+  assert.deepEqual(packedInts(Buffer.from(pool[2])), [2,3,1,0]);
+  assert.equal(state.guild.pool.todayDonatedCount, 1);
+});
+
+test('guild save exposes an unlocked dungeon and floor endpoint returns a valid GridMap', () => {
+  const state = {};
+  const saveRaw = guildRoute({path:'/g/guild/save/0', state, method:'GET', body:[]});
+  const top = parse(Buffer.from(saveRaw));
+  const guild = parse(Buffer.from(top[1]));
+  const dungeon = parse(Buffer.from(guild[22]));
+  assert.equal(dungeon[4], 1, 'dungeon state 1 opens the playable GuildDungeon UI; state 2 is settlement');
+  assert.deepEqual(packedInts(Buffer.from(dungeon[3])), [10101, 10102, 10103]);
+  assert.ok(dungeon[5] > Math.floor(Date.now()/1000));
+  const floor = parse(guildRoute({path:'/g/guild/dungeon/floor/1', state, method:'GET', body:[]}));
+  assert.equal(floor[2], 0, 'dungeon responses use code 0 for success');
+  assert.equal(floor[3], 1);
+  const floorDefault = parse(guildRoute({path:'/g/guild/dungeon/floor/', state, method:'GET', body:[]}));
+  assert.equal(floorDefault[2], 0, 'initial dungeon entry requests floor/ without an index');
+  assert.equal(floorDefault[3], 1);
+  const grid = parse(Buffer.from(floor[1]));
+  assert.equal(grid[1], 10101);
+  assert.equal(grid[2], 5);
+  assert.equal(grid[3], 5);
+  assert.equal(countFields(Buffer.from(floor[1]), 4), 25, 'every grid cell must be present or grid analysis throws on a null cell');
+  const cellBufs = fieldBytes(Buffer.from(floor[1]), 4);
+  const cells = cellBufs.map((raw) => parse(Buffer.from(raw)));
+  const at = (x, y) => cells.find((c) => c[1] === x && c[2] === y);
+  const rawAt = (x, y) => cellBufs[cells.findIndex((c) => c[1] === x && c[2] === y)];
+  assert.equal(at(2, 2)[3], 1, 'entry marker object');
+  assert.equal(at(0, 0)[3], 901, 'reward chest object');
+  assert.equal(at(2, 0)[3], 911, 'second known reward chest object');
+  assert.equal(at(4, 0)[3], 901, 'reward chest object');
+  assert.equal(at(0, 4)[3], 911, 'reward chest object');
+  assert.equal(at(2, 4)[3], 901, 'reward chest object');
+  assert.equal(at(4, 4)[3], 911, 'reward chest object');
+  assert.deepEqual(intFields(rawAt(4, 0), 4), [0]);
+  assert.equal(at(1, 2)[3], 0, 'unused cell stays walkable empty');
+  assert.equal(state.adventure.items[29], 150, 'daily guild entry tops up escape energy');
+  const final = parseAll(Buffer.from(saveRaw)).filter(x => x.f === 3).map(x => parse(Buffer.from(x.v)));
+  assert.ok(final.some((item) => item[1] === 29), 'save response pushes energy to item bag');
+  const stats = parse(guildRoute({path:'/g/guild/dungeon/stats', state, method:'GET', body:[]}));
+  assert.equal(stats[1], 0, 'stats code 0 keeps the panel open');
+});
+
+test('blank shard wishes use their client rarity star requirements', () => {
+  const state = {};
+  guildRoute({path:'/g/guild/save/0', state, method:'GET', body:[]});
+  for (const [id, stars] of [[30001, 5], [30002, 10], [30003, 20], [30004, 50]]) {
+    let res = parse(guildRoute({path:'/g/guild/wish/post', state, method:'POST', body:guildFieldForTest(1, id)}));
+    assert.equal(res[1], 1);
+    let top = parse(guildRoute({path:'/g/guild/wish', state, method:'GET', body:[]}));
+    let info = parse(Buffer.from(top[2]));
+    assert.equal(info[2], id);
+    assert.deepEqual(packedInts(Buffer.from(info[3])), [stars, stars, stars]);
+    res = parse(guildRoute({path:'/g/guild/wish/receive', state, method:'POST', body:[]}));
+    assert.equal(res[1], 1);
+    assert.equal(state.adventure.items[id], 1);
+  }
+});
+
+test('older saves with an unfilled wish are normalized to claimable stars', () => {
+  const state = {guild:{wish:{itemId:30004, stars:[5,5,5,5], todayDonatedCount:0, dayKey:'2027-01-01'}}};
+  guildRoute({path:'/g/guild/wish', state, method:'GET', body:[]});
+  assert.deepEqual(state.guild.wish.stars, [50,50,50]);
+  const res = parse(guildRoute({path:'/g/guild/wish/receive', state, method:'POST', body:[]}));
+  assert.equal(res[1], 1);
+  assert.equal(state.adventure.items[30004], 1);
+});
+
+test('store refresh rotation changes goods within each group without duplicates', () => {
+  const {guildRotateStore} = require('./guild.js');
+  const groups = {'11': Array.from({length:9},(_,i)=>[2000+i,1,1,10]), '12': Array.from({length:12},(_,i)=>[3000+i,1,1,10])};
+  const rst = {storeId:'1', refreshTimes:6, products:[{productId:0,groupId:11,itemId:2000},{productId:1,groupId:11,itemId:2001},{productId:2,groupId:12,itemId:3000}]};
+  guildRotateStore(rst, groups);
+  const a = rst.products.map(p => p.itemId);
+  assert.notEqual(a[0], 2000); assert.notEqual(a[1], 2001); assert.notEqual(a[2], 3000);
+  assert.notEqual(a[0], a[1], 'same-group products do not duplicate');
+  rst.refreshTimes = 7; guildRotateStore(rst, groups);
+  const b = rst.products.map(p => p.itemId);
+  assert.notDeepEqual(b, a, 'another refresh produces another combination');
+  assert.ok(groups['11'].some(g => g[0] === b[0]));
 });
