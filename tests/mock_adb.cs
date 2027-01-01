@@ -251,6 +251,10 @@ class PreviewTest {
         string questActive = Path.Combine(here, "quest_active");
         string workActive = Path.Combine(here, "work_active");
         string guildActive = Path.Combine(here, "guild_active");
+        if (cmd.Contains("force-stop")) {
+            File.AppendAllText(Path.Combine(here, "stop_requests"), cmd + Environment.NewLine);
+            return cmd == "-t 2 shell am force-stop --user 0 com.nightfun.xxlwoofia" ? 0 : 10;
+        }
         switch (cmd) {
             case "devices -l":
                 Console.WriteLine("List of devices attached");

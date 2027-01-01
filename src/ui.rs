@@ -184,6 +184,9 @@ const TASK_SCROLL: usize = 331;
 const REMOVE_TASK: usize = 332;
 const CONTROL_LIMIT: usize = REMOVE_TASK + TASK_CONTROLS.len();
 const NO_TASK: usize = TASK_CONTROLS.len();
+use completion::{Completion, ShutdownCountdown};
+
+mod completion;
 mod daily_list;
 mod targets;
 const TASK_CONTROLS: [usize; 9] = [
@@ -266,7 +269,6 @@ const SAUSAGE_DESC: &str = "从游戏大厅右侧进入香肠伯页面，在活�
 const SAUSAGE_NOTE: &str = "免费体力：默认点击“掷骰拼一波”（免费，+20~180 体力），每日一次；不会点击付费的“直接领香肠”。\r\n领奖核对：点击后先等领奖收据，出现时点击空白处关闭；再核对结算结果页（含“获得体力”紫色条），核对后点击左下角返回并确认关闭页。\r\n已领取或非活动时间：页面出现“目前非活动时间或已完成香肠领取”横幅时直接返回大厅，不重复点击。\r\n返回大厅：结算页返回后若停在中间页，会先点主页按钮，再在主界面页按一次返回键；无法确认大厅时停止并提示人工核对。";
 const GUILD_DESC: &str = "进入公会，确认进入时自动弹出的每日签到收据；再到公会任务页核对并点击一次“一键领取”领取达标档位奖励，最后返回游戏大厅。未加入公会或大厅公会入口无响应时跳过公会任务并继续后续任务，不自动加入、申请或创建公会；不许愿、不捐献、不聊天、不参与公会战。";
 const GUILD_NOTE: &str = "执行方式：从大厅点击公会入口；若自动弹出每日签到收据（暗底靶心、人数、币种与确认键齐全），只点击一次确认键关闭收据（进入公会时自动签到，不消耗资源）；再进入公会任务页核对“一键领取”状态并领取一次。\r\n未加入与离线版：点击大厅公会入口后若仍停留在游戏大厅（未加入公会或离线版公会入口不可用/无响应），或停在公会推荐、搜索、申请页面，不点击加入、申请或创建，记录跳过原因并继续后续任务；请先在游戏中手动加入公会或确认公会页面可正常打开。\r\n免费边界：只做免费签到与达标档位领取；不许愿、不捐献、不聊天、不参与公会战，不点击任何消耗货币/钻石/物品的入口。\r\n状态判定：公会任务页“一键领取”两端为金色角标且按钮为亮色时才点击一次；两端灰色且无亮色填色视为暂无达标档位或今日已领取并跳过；其余状态立即报错且不点击。\r\n结果复核：点击后等待奖励弹窗并关闭，复核按钮转为灰色不可用；点击后未出现预期弹窗或画面不符会立即停止并报错，不会重复点击；完成后返回并停在游戏大厅。";
-const DONE_LABEL_TEXT: &str = "停在此画面：游戏大厅";
 
 fn market_option_label(id: usize) -> &'static str {
     match id {
@@ -961,8 +963,10 @@ enum Request {
     Guild(Device),
     Work(Device),
     Sausage(Device),
+    CloseGame(Device),
 }
 struct ActiveRun {
+    completion: Option<Completion>,
     app: GameApp,
     device: Device,
     path: String,
@@ -994,6 +998,7 @@ fn purchase_labels(options: &MarketOptions) -> Vec<&'static str> {
 
 enum Response {
     TargetLost(String),
+    CloseGame(Device),
     Devices(Discovery, bool),
     Version(Device, Version),
     Apps(Device, Result<Vec<GameApp>, String>),
@@ -1032,7 +1037,8 @@ impl Request {
             | Self::Quest(d)
             | Self::Guild(d)
             | Self::Work(d)
-            | Self::Sausage(d) => Some(d),
+            | Self::Sausage(d)
+            | Self::CloseGame(d) => Some(d),
             _ => None,
         }
     }
@@ -1102,6 +1108,10 @@ impl Request {
 
     fn execute<T: maa_xxl::adb::Transport>(self, adb: &Adb<T>, app: GameApp) -> Outcome {
         match self {
+            Self::CloseGame(device) => {
+                completion::close_game(adb, &device, app)?;
+                Ok(Response::CloseGame(device))
+            }
             Self::Login(device) => {
                 let outcome = login::login_package(adb, &device, app.package)?;
                 Ok(Response::Login(device, outcome))
@@ -1171,6 +1181,7 @@ struct App {
     devices: RefCell<Vec<Device>>,
     picker: targets::Picker,
     manual_path: Cell<bool>,
+    shutdown: ShutdownCountdown,
     pending: RefCell<Option<Receiver<Outcome>>>,
     queue: RefCell<VecDeque<(Request, PathBuf)>>,
     active: RefCell<Option<ActiveRun>>,
@@ -1257,6 +1268,7 @@ pub fn run() -> Result<(), String> {
             devices: RefCell::default(),
             picker: targets::Picker::default(),
             manual_path: Cell::new(false),
+            shutdown: ShutdownCountdown::default(),
             pending: RefCell::default(),
             queue: RefCell::default(),
             active: RefCell::default(),
@@ -1444,6 +1456,10 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             }
             WM_COMMAND => {
                 app.command(wp & 0xffff, (wp >> 16) as u32);
+                0
+            }
+            WM_TIMER if wp == completion::SHUTDOWN_TIMER => {
+                app.tick_shutdown();
                 0
             }
             WM_TIMER if wp == TIMER => {
@@ -1660,7 +1676,7 @@ impl App {
             (TASK_SCROLL, w!("SCROLLBAR"), "任务列表滚动条", WS_TABSTOP | SBS_VERT as u32),
             (ALL, w!("BUTTON"), "全选", button),
             (NONE, w!("BUTTON"), "清空", button),
-            (DONE_LABEL, w!("STATIC"), DONE_LABEL_TEXT, SS_NOPREFIX),
+            (DONE_LABEL, w!("COMBOBOX"), "", dropdown),
             (TASKS_TITLE, w!("STATIC"), "任务列表", 0),
             (PANEL_TITLE, w!("STATIC"), "任务设置 · 登录", 0),
             (PANEL_DESC, w!("STATIC"), LOGIN_DESC, SS_NOPREFIX),
@@ -1670,7 +1686,7 @@ impl App {
             (
                 SETTINGS_HELP,
                 w!("EDIT"),
-                "1. 在 MuMu 中开启本机 ADB 调试。\r\n2. 在“连接设置”中开启自动检测，或手动选择 adb.exe。\r\n3. 选择已启动的 MuMu 或列表中的设备。若装有多个 XXL 应用，请选定一个，再标记大号或小号。标记仅存本机，不会切换账号。关闭自动检测后可手动刷新或填写端口连接。\r\n4. 在“日常”页点“登录”核对设备。点任务名查看详情，点左侧方框勾选。点行尾“×”可从列表移除任务，用列表下方的圆圈加号“添加任务”加回，加回后须重新勾选。列表较长时可用滚轮、滚动条或按住任务名上下滑动。键盘可用回车查看、空格勾选。确认后点击左下角“运行所选任务”，顺序为 登录 → 公会 → 任务 → 打工 → 香肠伯 → 召唤 → 市集 → 出击，任一失败即停；市集付费项按需勾选，召唤与香肠伯仅用每日免费次数；公会已加入时只确认每日免费签到收据并领取一次达标档位奖励，未加入或入口无响应时跳过公会并继续后续任务（不自动加入/申请/创建），不许愿、不捐献、不参与公会战。\r\n5. “仅运行出击”只执行当前出击。请先选择模式与关卡（主线普通刷升级材料、困难刷角色碎片，留空自动选已解锁关卡；支线刷果冻工坊 LV1；活动速通「出包-4」）。\r\n6. 登录遇平台会员登录表单、滑块验证或已登入提示会报错暂停，请先在模拟器中手动登录后重试。\r\n7. 运行时锁定设备和任务设置。清空日常页右侧的日志不影响执行，底栏仍显示本轮进度。",
+                "1. 在 MuMu 中开启本机 ADB 调试。\r\n2. 在“连接设置”中开启自动检测，或手动选择 adb.exe。\r\n3. 选择已启动的 MuMu 或列表中的设备。若装有多个 XXL 应用，请选定一个，再标记大号或小号。标记仅存本机，不会切换账号。关闭自动检测后可手动刷新或填写端口连接。\r\n4. 在“日常”页点“登录”核对设备。点任务名查看详情，点左侧方框勾选。点行尾“×”可从列表移除任务，用列表下方的圆圈加号“添加任务”加回，加回后须重新勾选。列表较长时可用滚轮、滚动条或按住任务名上下滑动。键盘可用回车查看、空格勾选。确认后点击左下角“运行所选任务”，顺序为 登录 → 公会 → 任务 → 打工 → 香肠伯 → 召唤 → 市集 → 出击，任一失败即停；市集付费项按需勾选，召唤与香肠伯仅用每日免费次数；公会已加入时只确认每日免费签到收据并领取一次达标档位奖励，未加入或入口无响应时跳过公会并继续后续任务（不自动加入/申请/创建），不许愿、不捐献、不参与公会战。\r\n5. “仅运行出击”只执行当前出击。请先选择模式与关卡（主线普通刷升级材料、困难刷角色碎片，留空自动选已解锁关卡；支线刷果冻工坊 LV1；活动速通「出包-4」）。\r\n6. 登录遇平台会员登录表单、滑块验证或已登入提示会报错暂停，请先在模拟器中手动登录后重试。\r\n7. 运行时锁定设备和任务设置。清空日常页右侧的日志不影响执行，底栏仍显示本轮进度。\r\n8. 日常列表下方的“完成后”只对本轮“运行所选任务”生效，全部成功后执行一次。默认停在游戏大厅。关闭游戏只针对所选模拟器中的所选应用。熄屏、关机都针对电脑。关机前有 30 秒可点击左下角“取消电脑关机”。",
                 memo,
             ),
             (DETAIL_BODY, w!("EDIT"), "", memo),
@@ -1725,6 +1741,7 @@ impl App {
         self.apply_fonts();
         self.apply_metrics();
         self.init_picker();
+        self.init_completion()?;
         for (i, task) in TASKS.iter().enumerate() {
             self.set(REMOVE_TASK + i, &format!("移除{}", task.name));
         }
@@ -1772,6 +1789,7 @@ impl App {
                 visible[TASK_CONTROLS[index]] = true;
                 visible[REMOVE_TASK + index] = true;
             }
+            visible[DONE_LABEL] = true;
             visible[ALL] = true;
             visible[NONE] = true;
             visible[PANEL_TITLE] = true;
@@ -1779,7 +1797,7 @@ impl App {
             if self.focus_task.get() == 0 {
                 for id in [
                     DEV_LABEL, PATH_LABEL, PATH, BROWSE, PORT_LABEL, PORT, CONNECT, REFRESH,
-                    DIAGNOSE, DONE_LABEL,
+                    DIAGNOSE,
                 ] {
                     visible[id] = true;
                 }
@@ -2328,6 +2346,7 @@ impl App {
         self.layout_daily_list(&g);
         self.place(ALL, g.all);
         self.place(NONE, g.none);
+        self.layout_completion(g.done_box);
         self.place(
             PANEL_TITLE,
             B4 {
@@ -2359,15 +2378,6 @@ impl App {
             self.place(CONNECT, g.connect);
             self.place(REFRESH, g.refresh);
             self.place(DIAGNOSE, g.diagnose);
-            self.place(
-                DONE_LABEL,
-                B4 {
-                    x: g.done_box.x + 81,
-                    y: g.done_box.y + 9,
-                    w: g.done_box.w - 84,
-                    h: 20,
-                },
-            );
         } else {
             let inner = content.inset(10, 10);
             if self.focus_task.get() == 7 {
@@ -2745,7 +2755,7 @@ impl App {
             self.focus_task.get() as u8,
             self.sortie_mode.get() as u8,
             self.sortie_difficulty.get() as u8,
-            self.pending.borrow().is_some() as u8,
+            (self.pending.borrow().is_some() || self.shutdown.active()) as u8,
             checked,
             self.wallpaper_version.get(),
             self.port_focused(),
@@ -2889,7 +2899,7 @@ impl App {
     }
 
     unsafe fn paint_log_card(&self, hdc: HDC, g: &Geometry) {
-        let busy = self.pending.borrow().is_some();
+        let busy = self.pending.borrow().is_some() || self.shutdown.active();
         let chip = RECT {
             left: g.right.right() - 174,
             top: g.report_title_y + 2,
@@ -3033,33 +3043,6 @@ impl App {
                     Some((CARD, 255)),
                     Some((FIELD_BORDER, 255, 1.0)),
                 );
-                gp_round_rect(
-                    gp,
-                    rect_of(g.done_box),
-                    10.0,
-                    Some((ACCENT_SOFT, 255)),
-                    None,
-                );
-                let cy = (g.done_box.y + g.done_box.bottom()) / 2;
-                gp_ellipse(
-                    gp,
-                    RECT {
-                        left: g.done_box.x + 13,
-                        top: cy - 9,
-                        right: g.done_box.x + 31,
-                        bottom: cy + 9,
-                    },
-                    Some((ACCENT, 255)),
-                    None,
-                );
-                gp_check(
-                    gp,
-                    (g.done_box.x + 18) as f32,
-                    (cy - 5) as f32,
-                    9.0,
-                    CARD,
-                    1.8,
-                );
             } else if focus != NO_TASK {
                 gp_round_rect(
                     gp,
@@ -3085,20 +3068,14 @@ impl App {
             self.fonts().small_bold,
             DT_RIGHT | DT_VCENTER | DT_SINGLELINE,
         );
-        if focus != 0 {
-            draw_text(
-                hdc,
-                if focus == NO_TASK {
-                    "点 ＋ 加回任务"
-                } else {
-                    "点名称查看设置，勾选后运行"
-                },
-                rect_of(g.done_box),
-                MUTED,
-                self.fonts().small,
-                DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-            );
-        }
+        draw_text(
+            hdc,
+            "完成后",
+            rect_of(g.done_box),
+            MUTED,
+            self.fonts().label_bold,
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+        );
         if focus == NO_TASK {
             return;
         }
@@ -3117,19 +3094,6 @@ impl App {
         );
         if focus == 0 {
             self.paint_port(hdc, g.port_box);
-            draw_text(
-                hdc,
-                "完成后",
-                RECT {
-                    left: g.done_box.x + 38,
-                    top: g.done_box.y,
-                    right: g.done_box.x + 78,
-                    bottom: g.done_box.bottom(),
-                },
-                MUTED,
-                self.fonts().small_bold,
-                DT_LEFT | DT_VCENTER | DT_SINGLELINE,
-            );
         }
     }
 
@@ -3425,7 +3389,9 @@ impl App {
         let soft =
             matches!(id, CONNECT | SORTIE_ACTION) || mode_selected || diff_selected || pet_selected;
         let ghost = matches!(id, CLEAR);
-        let (bg, border, fg) = if primary && !enabled {
+        let (bg, border, fg) = if primary && self.shutdown.active() {
+            (if pressed { INK } else { WARN }, None, CARD)
+        } else if primary && !enabled {
             (PILL_BG, Some(BORDER), MUTED)
         } else if !enabled {
             (PILL_BG, None, DISABLED_TEXT)
@@ -3455,7 +3421,7 @@ impl App {
             bottom: rect.bottom,
         };
         let mut flags = DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS;
-        if primary || ghost {
+        if (primary && !self.shutdown.active()) || ghost {
             let tw = text_width(hdc, &label, face);
             let icon_w = if primary { 8 } else { 12 };
             let gap = if primary { 8 } else { 6 };
@@ -3929,7 +3895,9 @@ impl App {
     }
 
     unsafe fn update_status(&self, selected: Option<&Device>) {
-        let status = if let Some(run) = self.active.borrow().as_ref() {
+        let status = if let Some(secs) = self.shutdown.remaining(Instant::now()) {
+            format!("日常任务已完成，电脑将在 {secs} 秒后关机。请保存工作，点击左侧按钮可取消。")
+        } else if let Some(run) = self.active.borrow().as_ref() {
             let total = run.tasks.len();
             let current = total - self.queue.borrow().len();
             let waiting = if current == total {
@@ -3990,8 +3958,10 @@ impl App {
     }
 
     unsafe fn enable_actions(&self) {
-        let idle = self.pending.borrow().is_none();
+        let countdown = self.shutdown.active();
+        let idle = self.pending.borrow().is_none() && !countdown;
         self.enable_daily_list(idle);
+        EnableWindow(self.control(DONE_LABEL), idle.into());
         for id in
             MARKET_OPTION_IDS
                 .into_iter()
@@ -4016,10 +3986,14 @@ impl App {
         let on_battle = self.tab.get() == PAGE_BATTLE;
         let count = self.daily.runnable_count(sortie_mode);
         let runnable = count > 0 && (!check_state(CHECK_SORTIE) || sortie_mode.available());
-        self.set(LOGIN, &format!("运行所选任务（{count}）"));
+        if countdown {
+            self.set(LOGIN, "取消电脑关机");
+        } else {
+            self.set(LOGIN, &format!("运行所选任务（{count}）"));
+        }
         EnableWindow(
             self.control(LOGIN),
-            (idle && ready && runnable && on_daily) as i32,
+            (countdown || (idle && ready && runnable && on_daily)) as i32,
         );
         let editing_sortie = (on_daily && focus == 3) || on_battle;
         let editing_pet = on_daily && focus == 2;
@@ -4151,11 +4125,23 @@ impl App {
             return;
         }
         // Disabled controls can still receive queued notifications and programmatic edits.
-        if self.pending.borrow().is_some() && !TABS.contains(&id) && id != CLEAR {
+        if self.shutdown.active() && id == LOGIN && event == 0 {
+            self.cancel_shutdown();
+            return;
+        }
+        if (self.pending.borrow().is_some() || self.shutdown.active())
+            && !TABS.contains(&id)
+            && id != CLEAR
+        {
             if matches!(id, INSTANCE | APPLICATION | ROLE) && event == CBN_SELCHANGE {
                 self.sync_picker();
             }
             if let Some(run) = self.active.borrow().as_ref() {
+                if id == DONE_LABEL && event == CBN_SELCHANGE {
+                    if let Some(action) = run.completion {
+                        self.choose_option(DONE_LABEL, action as usize);
+                    }
+                }
                 if id == PATH && event == EN_CHANGE && self.text(PATH) != run.path {
                     self.set(PATH, &run.path);
                 }
@@ -4399,7 +4385,7 @@ impl App {
                                     self.append_log("请先选择本机 adb.exe 的完整路径。");
                                     self.enable_actions();
                                 } else {
-                                    self.start_batch(requests, path);
+                                    self.start_batch(requests, path, Some(self.completion()));
                                 }
                             }
                             Err(error) => self.append_log(&format!("失败：{error}")),
@@ -4440,7 +4426,12 @@ impl App {
         Ok(requests)
     }
 
-    unsafe fn start_batch(&self, requests: Vec<Request>, path: String) {
+    unsafe fn start_batch(
+        &self,
+        requests: Vec<Request>,
+        path: String,
+        completion: Option<Completion>,
+    ) {
         if requests.is_empty() || self.pending.borrow().is_some() {
             return;
         }
@@ -4467,7 +4458,11 @@ impl App {
             self.target_label(device),
             app.package
         ));
+        if let Some(action) = completion.filter(|c| *c != Completion::Stay) {
+            self.append_log(&format!("全部任务成功后将执行“{}”。", action.label()));
+        }
         self.active.replace(Some(ActiveRun {
+            completion,
             app,
             device: device.clone(),
             path: self.text(PATH),
@@ -4520,7 +4515,7 @@ impl App {
             return;
         }
         if request.task_device().is_some() {
-            self.start_batch(vec![request], path.to_owned());
+            self.start_batch(vec![request], path.to_owned(), None);
         } else {
             self.launch(request, PathBuf::from(path));
         }
@@ -4542,6 +4537,7 @@ impl App {
             _ => 0u8,
         };
         let start_msg = match &request {
+            Request::CloseGame(d) => format!("正在核对 {} 的目标应用并关闭游戏…", d.serial),
             Request::Refresh => "正在刷新设备列表…".to_string(),
             Request::Connect(port) => {
                 format!("正在连接端口 {}…", port.trim())
@@ -4622,7 +4618,7 @@ impl App {
         let (send, receive) = mpsc::channel();
         if SetTimer(self.hwnd, TIMER, 40, None) == 0 {
             self.queue.borrow_mut().clear();
-            self.active.take();
+            self.clear_run();
             self.append_log("无法启动状态检查，请重试。");
             self.enable_actions();
             return;
@@ -4665,13 +4661,15 @@ impl App {
         self.login_shown_secs.set(0);
         self.task_kind.set(0);
         let changed = self.active.borrow().as_ref().is_some_and(|run| {
-            self.selected().as_ref() != Some(&run.device) || self.text(PATH) != run.path
+            self.selected().as_ref() != Some(&run.device)
+                || self.text(PATH) != run.path
+                || self.picker.app.get() != Some(run.app)
         });
         if changed || matches!(outcome, Ok(Response::TargetLost(_))) {
             if let Ok(Response::TargetLost(reason)) = &outcome {
                 self.append_log(reason);
             }
-            self.active.take();
+            self.clear_run();
             self.reset_devices();
             self.set(PORT, "");
             self.connection_feedback(
@@ -4705,6 +4703,12 @@ impl App {
                     self.connection_feedback(&format!(
                         "{} · Android {} · API {} · {hint}",
                         d.serial, v.release, v.api
+                    ));
+                }
+                Ok(Response::CloseGame(d)) if self.selected().as_ref() == Some(&d) => {
+                    self.append_log(&format!(
+                        "已发送关闭游戏请求，仅针对 {} 的所选应用。",
+                        d.serial
                     ));
                 }
                 Ok(Response::Login(d, outcome)) if self.selected().as_ref() == Some(&d) => {
@@ -4933,10 +4937,12 @@ impl App {
             let next = self.queue.borrow_mut().pop_front();
             if let Some((request, program)) = next {
                 self.launch(request, program);
+            } else {
+                self.finish_daily();
             }
         }
         if self.pending.borrow().is_none() {
-            self.active.take();
+            self.clear_run();
         }
         self.discard.set(false);
         self.enable_actions();
