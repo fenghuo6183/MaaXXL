@@ -10,8 +10,8 @@ fn main() -> Result<(), String> {
     let (channel, version, data) = if kind == "resources" {
         (
             Channel::Resources,
-            resources::BUILTIN_VERSION,
-            resources::bundle(resources::BUILTIN_VERSION)?,
+            resources::RELEASE_VERSION,
+            resources::bundle(resources::RELEASE_VERSION)?,
         )
     } else if kind == "program" {
         let exe = args.next().ok_or(usage)?;

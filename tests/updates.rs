@@ -8,16 +8,32 @@ fn checks_each_channel_against_its_own_version_without_guessing() {
         Channel::Program.check("0.9.9", Some(app)),
         Ok(Check::Available(_))
     ));
-    assert!(matches!(
-        Channel::Resources.check("1.0.2", Some(res)),
-        Ok(Check::Current)
-    ));
+    let Ok(Check::Current(current)) = Channel::Resources.check("1.0.2", Some(res)) else {
+        panic!("expected the remote version to be reported as current");
+    };
+    assert_eq!(current.version(), "1.0.1");
     assert!(Channel::Resources.check("0.9.0", Some(app)).is_err());
     assert!(Channel::Program.check("0.9.0", Some(res)).is_err());
     assert!(matches!(
         Channel::Resources.check("1.0.0", None),
         Ok(Check::Unpublished)
     ));
+}
+
+#[test]
+fn published_resource_pack_is_offered_as_an_update_over_builtin_templates() {
+    use maa_xxl::resources;
+    let builtin = semver::Version::parse(resources::BUILTIN_VERSION).unwrap();
+    let release = semver::Version::parse(resources::RELEASE_VERSION).unwrap();
+    assert!(release > builtin);
+    let pack = resources::bundle(resources::RELEASE_VERSION).unwrap();
+    let manifest = Channel::Resources
+        .manifest(resources::RELEASE_VERSION, &pack)
+        .unwrap();
+    let check = Channel::Resources
+        .check(resources::BUILTIN_VERSION, Some(&manifest))
+        .unwrap();
+    assert!(matches!(check, Check::Available(pkg) if pkg.version() == resources::RELEASE_VERSION));
 }
 
 #[test]

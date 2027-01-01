@@ -23,7 +23,7 @@ pub struct Package {
 #[derive(Debug)]
 pub enum Check {
     Unpublished,
-    Current,
+    Current(Package),
     Available(Package),
 }
 
@@ -76,7 +76,7 @@ impl Channel {
         if stable_version(&package.version)? > stable_version(current)? {
             Ok(Check::Available(package))
         } else {
-            Ok(Check::Current)
+            Ok(Check::Current(package))
         }
     }
 
