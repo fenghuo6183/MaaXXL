@@ -1,9 +1,25 @@
 //! The list decides membership only. The existing run order and checkbox state stay separate.
 use super::*;
+use windows_sys::Win32::UI::{
+    Controls::SetScrollInfo,
+    Input::KeyboardAndMouse::{ReleaseCapture, SetCapture},
+};
+
+#[derive(Clone, Copy)]
+struct Drag {
+    task: usize,
+    start_y: i32,
+    start_top: usize,
+    moved: bool,
+}
 
 #[derive(Default)]
 pub(super) struct DailyList {
     removed: Cell<[bool; TASK_CONTROLS.len()]>,
+    top: Cell<usize>,
+    page: Cell<usize>,
+    wheel: Cell<i32>,
+    drag: Cell<Option<Drag>>,
 }
 
 impl DailyList {
@@ -15,13 +31,53 @@ impl DailyList {
         (0..TASK_CONTROLS.len()).filter(|&i| self.includes(i))
     }
 
+    pub(super) fn visible_rows(&self) -> impl Iterator<Item = usize> + '_ {
+        self.indices().skip(self.top.get()).take(self.page.get())
+    }
+
+    pub(super) fn overflow(&self) -> usize {
+        self.indices().count().saturating_sub(self.page.get())
+    }
+
+    pub(super) fn resize(&self, g: &Geometry) {
+        let rows = ((g.all.y - 10 - g.rows_y) / g.row_step).max(1) as usize;
+        self.page.set(rows);
+        self.top.set(self.top.get().min(self.overflow()));
+        if self.overflow() == 0 {
+            self.wheel.set(0);
+        }
+    }
+
+    fn reveal(&self, index: usize) {
+        if let Some(row) = self.indices().position(|i| i == index) {
+            self.top.set(
+                self.top
+                    .get()
+                    .clamp((row + 1).saturating_sub(self.page.get()), row),
+            );
+        }
+    }
+
+    pub(super) fn dragging(&self) -> bool {
+        self.drag.get().is_some()
+    }
+
+    pub(super) fn cancel_drag(&self) {
+        self.drag.set(None);
+    }
+
     pub(super) fn runnable(&self) -> impl Iterator<Item = usize> + '_ {
         RUN_ORDER.into_iter().filter(|&i| self.includes(i))
     }
 
+    // Off-screen rows still participate. Removed and preview-only rows never do.
+    pub(super) fn selected(&self) -> impl Iterator<Item = usize> + '_ {
+        self.runnable().filter(|&i| check_state(TASK_CONTROLS[i]))
+    }
+
     pub(super) fn runnable_count(&self, mode: SortieMode) -> usize {
-        self.runnable()
-            .filter(|&i| check_state(TASK_CONTROLS[i]) && (i != 3 || mode.available()))
+        self.selected()
+            .filter(|&i| TASK_CONTROLS[i] != CHECK_SORTIE || mode.available())
             .count()
     }
 
@@ -74,6 +130,7 @@ impl App {
             return;
         }
         self.daily.set_removed(index, false);
+        self.daily.reveal(index);
         self.refresh_add_task();
         self.set_focus_task(index);
         self.append_log(&format!("已添加“{}”，尚未勾选。", TASKS[index].name));
@@ -100,10 +157,101 @@ impl App {
             self.focus_task.get()
         };
         self.set_focus_task(focus);
+        if focus == NO_TASK {
+            SetFocus(self.control(ADD_TASK));
+        }
         self.append_log(&format!(
             "已移除“{}”，可从“添加任务”加回。",
             TASKS[index].name
         ));
+    }
+
+    unsafe fn scroll_to(&self, top: i32) {
+        let top = top.clamp(0, self.daily.overflow() as i32) as usize;
+        if self.daily.top.replace(top) != top {
+            self.layout();
+        }
+    }
+
+    pub(super) unsafe fn scroll_tasks(&self, wp: WPARAM) {
+        if self.tab.get() != PAGE_DAILY {
+            return;
+        }
+        let pos = self.daily.top.get() as i32;
+        let page = self.daily.page.get() as i32;
+        self.scroll_to(match (wp & 0xffff) as i32 {
+            SB_LINEUP => pos - 1,
+            SB_LINEDOWN => pos + 1,
+            SB_PAGEUP => pos - page,
+            SB_PAGEDOWN => pos + page,
+            SB_TOP => 0,
+            SB_BOTTOM => self.daily.overflow() as i32,
+            SB_THUMBPOSITION | SB_THUMBTRACK => ((wp >> 16) & 0xffff) as i32,
+            _ => return,
+        });
+    }
+
+    pub(super) unsafe fn daily_wheel(&self, wp: WPARAM, lp: LPARAM) -> bool {
+        if self.tab.get() != PAGE_DAILY || self.daily.overflow() == 0 {
+            return false;
+        }
+        let mut pt = POINT {
+            x: lp as i16 as i32,
+            y: (lp >> 16) as i16 as i32,
+        };
+        ScreenToClient(self.hwnd, &mut pt);
+        let (w, h) = self.client_size();
+        let g = Geometry::new(w, h);
+        if !(sp(g.left.x)..sp(g.left.right())).contains(&pt.x)
+            || !(sp(g.rows_y)..sp(g.all.y)).contains(&pt.y)
+        {
+            return false;
+        }
+        let delta = self.daily.wheel.get() + (wp >> 16) as i16 as i32;
+        self.daily.wheel.set(delta % WHEEL_DELTA as i32);
+        self.scroll_to(self.daily.top.get() as i32 - delta / WHEEL_DELTA as i32);
+        true
+    }
+
+    pub(super) unsafe fn press_task_name(&self, index: usize, y: i32) {
+        if !self.daily.visible_rows().any(|i| i == index) {
+            return;
+        }
+        // Enter and lists without overflow need no disambiguation between tap and pan.
+        if y == 0 || self.daily.overflow() == 0 {
+            self.set_focus_task(index);
+            return;
+        }
+        SetCapture(self.hwnd);
+        self.daily.drag.set(Some(Drag {
+            task: index,
+            start_y: y,
+            start_top: self.daily.top.get(),
+            moved: false,
+        }));
+    }
+
+    pub(super) unsafe fn move_task_pointer(&self, y: i32, released: bool) {
+        let Some(mut drag) = self.daily.drag.get() else {
+            return;
+        };
+        let delta = drag.start_y - y;
+        if delta.abs() > sp(6) {
+            drag.moved = true;
+            self.daily.drag.set(Some(drag));
+        }
+        if drag.moved {
+            let (w, h) = self.client_size();
+            let step = sp(Geometry::new(w, h).row_step);
+            self.scroll_to(drag.start_top as i32 + (delta as f32 / step as f32).round() as i32);
+        }
+        if released {
+            self.daily.cancel_drag();
+            ReleaseCapture();
+            if !drag.moved {
+                self.set_focus_task(drag.task);
+            }
+        }
     }
 
     pub(super) unsafe fn layout_daily_list(&self, g: &Geometry) {
@@ -125,21 +273,46 @@ impl App {
                 h: 280,
             },
         );
-        for (row, index) in self.daily.indices().enumerate() {
+        let scroll_width = if self.daily.overflow() > 0 {
+            let scroll = self.control(TASK_SCROLL);
+            self.place(
+                TASK_SCROLL,
+                B4 {
+                    x: g.left.right() - 24,
+                    y: g.rows_y,
+                    w: 16,
+                    h: g.row_step * self.daily.page.get() as i32 - 6,
+                },
+            );
+            let info = SCROLLINFO {
+                cbSize: mem::size_of::<SCROLLINFO>() as u32,
+                fMask: SIF_RANGE | SIF_PAGE | SIF_POS,
+                nMin: 0,
+                nMax: self.daily.indices().count() as i32 - 1,
+                nPage: self.daily.page.get() as u32,
+                nPos: self.daily.top.get() as i32,
+                nTrackPos: 0,
+            };
+            SetScrollInfo(scroll, SB_CTL, &info, 1);
+            18
+        } else {
+            0
+        };
+        for (row, index) in self.daily.visible_rows().enumerate() {
             let y = g.rows_y + row as i32 * g.row_step;
             self.place(
                 TASK_CONTROLS[index],
                 B4 {
                     x: g.left.x + 10,
                     y,
-                    w: g.left.w - 68,
+                    w: g.left.w - 68 - scroll_width,
                     h: g.row_h,
                 },
             );
             self.place(
                 REMOVE_TASK + index,
                 B4 {
-                    x: g.left.right() - 54,
+                    x: g.left.right() - 54 - scroll_width,
                     y,
                     w: 44,
                     h: g.row_h,

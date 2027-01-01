@@ -806,10 +806,13 @@ def task_pointer(i, checkbox=False):
         x, y = x + x1, y + y1
     point = (y << 16) | x
     U.SendMessageW(target, 0x201, 1, point)
+    if not checkbox and visible(TASK_SCROLL) and target != window:
+        # A scrollable row captures pointer movement on its parent.
+        target, point = window, ((y + y1) << 16) | (x + x1)
     U.SendMessageW(target, 0x202, 0, point)
 
 
-ADD_TASK = 330
+ADD_TASK, TASK_SCROLL = 330, 331
 REMOVE_TASK = list(range(332, 341))
 
 
@@ -836,12 +839,106 @@ def check_daily_membership():
     check_visible_layout("daily-one-removed")
     screenshot("daily-removed.png")
     click(NONE)
-    add_task("登录")
+    send(ADD_TASK, 0x14F, 1)  # CB_SHOWDROPDOWN
+    assert send(ADD_TASK, 0x157)
+    for key in (0x28, 0x0D):  # down then Enter in the real drop-down
+        send(ADD_TASK, 0x100, key)
+        send(ADD_TASK, 0x101, key)
+    assert not send(ADD_TASK, 0x157)
     assert visible(CHECK_LOGIN) and not send(CHECK_LOGIN, BM_GETCHECK)
     assert not enabled(ADD_TASK) and read(PANEL_TITLE) == "任务设置 · 登录"
+    assert send(ADD_TASK, 0x147) == 0  # CB_GETCURSEL, back to the prompt
     assert client_rect(CHECK_LOGIN)[1] < client_rect(CHECK_GUILD)[1]
     task_pointer(0, checkbox=True)
     passed("daily list: removing unchecks and excludes from select-all, adding restores one unchecked row")
+
+
+def check_daily_empty():
+    task_pointer(7)
+    click(OPT_SILVER_20)
+    for i in reversed(range(len(TASKS))):
+        click(REMOVE_TASK[i])
+    assert not any(visible(i) for i in TASKS + REMOVE_TASK + [DEVICES, DETAIL_BODY])
+    assert "为空" in read(PANEL_TITLE) and "添加任务" in read(PANEL_DESC)
+    assert visible(ADD_TASK) and enabled(ADD_TASK) and send(ADD_TASK, 0x146) == 10
+    assert not any(enabled(i) for i in (ALL, NONE, LOGIN))
+    assert not any(send(i, BM_GETCHECK) for i in TASKS + MARKET_OPTIONS)
+    check_visible_layout("daily-empty")
+    screenshot("daily-empty.png")
+    click(TAB_SETTINGS)
+    assert not any(visible(i) for i in REMOVE_TASK + [ADD_TASK, TASK_SCROLL])
+    click(TAB_DAILY)
+    add_task("培欲")
+    assert visible(CHECK_PET) and not enabled(ALL) and visible(PET_DAILY_ROUND)
+    for i in reversed(range(len(TASKS))):
+        if i != 2:
+            add_task(TASK_NAMES[i])
+    assert not any(send(i, BM_GETCHECK) for i in TASKS + MARKET_OPTIONS)
+    assert not enabled(ADD_TASK) and send(ADD_TASK, 0x146) == 1
+    task_pointer(0, checkbox=True)
+    passed("empty list recovers via add, preview stays non-runnable and paid options stay off")
+
+
+def check_daily_scroll():
+    scale = dpi_scale()
+    bounds = W.RECT()
+    assert U.GetWindowRect(window, C.byref(bounds))
+    def resize(w, h):
+        assert U.SetWindowPos(window, 0, 0, 0, w, h, 0x16)
+    resize(round(1080 * scale), round(700 * scale))
+    assert visible(TASK_SCROLL) and visible(CHECK_LOGIN) and not visible(CHECK_SAUSAGE)
+    task_pointer(1)
+    assert "公会" in read(PANEL_TITLE)
+    task_pointer(0)
+    assert "登录" in read(PANEL_TITLE)
+    screenshot("daily-scroll-top.png")
+    check_visible_layout("daily-scroll-top")
+    before = [send(i, BM_GETCHECK) for i in TASKS]
+    def wheel(cid, delta):
+        rect = W.RECT()
+        assert U.GetWindowRect(handle(cid), C.byref(rect))
+        point = (((rect.top + rect.bottom) // 2) << 16) | (((rect.left + rect.right) // 2) & 0xffff)
+        U.SendMessageW(window, 0x20A, (delta & 0xffff) << 16, point)
+    wheel(LOG, -360)
+    assert visible(CHECK_LOGIN)
+    wheel(CHECK_GUILD, -60)
+    assert visible(CHECK_LOGIN)
+    wheel(CHECK_GUILD, -60)
+    assert not visible(CHECK_LOGIN)
+    wheel(CHECK_WORK, -360)
+    assert visible(CHECK_SAUSAGE) and visible(REMOVE_TASK[-1])
+    assert "登录" in read(RUN_STATUS) and read(LOGIN).endswith("（1）")
+    check_visible_layout("daily-scroll-bottom")
+    screenshot("daily-scroll-bottom.png")
+    wheel(CHECK_WORK, 360)
+    assert visible(CHECK_LOGIN)
+    # Drag a name. After mouse-down the main window has capture.
+    def drag(cid, dy):
+        x1, y1, x2, y2 = client_rect(cid)
+        x, y = (x2 - x1) // 2, (y2 - y1) // 2
+        send(cid, 0x201, 1, (y << 16) | x)
+        dest = ((y1 + y + round(dy * scale)) << 16) | (x1 + x)
+        U.SendMessageW(window, 0x200, 1, dest)
+        U.SendMessageW(window, 0x202, 0, dest)
+    drag(CHECK_WORK, -130)
+    assert visible(CHECK_SAUSAGE) and "登录" in read(PANEL_TITLE)
+    drag(CHECK_WORK, 130)
+    assert visible(CHECK_LOGIN) and [send(i, BM_GETCHECK) for i in TASKS] == before
+    send(TASK_SCROLL, 0x100, 0x28)  # arrow down on the native scrollbar
+    send(TASK_SCROLL, 0x101, 0x28)
+    assert not visible(CHECK_LOGIN)
+    U.SendMessageW(window, 0x115, 7, handle(TASK_SCROLL))  # SB_BOTTOM
+    assert visible(CHECK_SAUSAGE)
+    click(REMOVE_TASK[-1])
+    assert visible(CHECK_MARKET) and not visible(CHECK_SAUSAGE)
+    add_task("香肠伯")
+    assert visible(CHECK_SAUSAGE) and "香肠伯" in read(PANEL_TITLE)
+    U.SendMessageW(window, 0x115, 6, handle(TASK_SCROLL))  # SB_TOP
+    assert visible(CHECK_LOGIN)
+    resize(bounds.right - bounds.left, bounds.bottom - bounds.top)
+    assert all(visible(i) for i in TASKS + REMOVE_TASK) and not visible(TASK_SCROLL)
+    task_pointer(0)
+    passed("daily list scroll: wheel routing, partial deltas, name drag, scrollbar, bounds and resize")
 
 
 def check_daily_rows():
@@ -949,7 +1046,7 @@ def check_queue_guard(adb, capture=screenshot):
     """Use a bounded barrier in the mock, never a real ADB endpoint."""
     folder = adb.parent
     assert Path(read(PATH)) == adb
-    locked = TASKS + MARKET_OPTIONS + PET_PANEL + [INSTANCE, APPLICATION, ROLE, ALL, NONE, PATH, BROWSE, DEVICES, PORT, CONNECT,
+    locked = TASKS + REMOVE_TASK + MARKET_OPTIONS + PET_PANEL + [ADD_TASK, INSTANCE, APPLICATION, ROLE, ALL, NONE, PATH, BROWSE, DEVICES, PORT, CONNECT,
                                        REFRESH, DIAGNOSE, SORTIE_ACTION]
     click(NONE)
     click(CHECK_QUEST)
@@ -983,13 +1080,13 @@ def check_queue_guard(adb, capture=screenshot):
                 # Simulate a stale selection with no notification, then deliver the original result.
                 assert send(DEVICES, LB_SETCURSEL, 3) == 3
             else:
-                for i in (CHECK_MARKET, OPT_SILVER_20, NONE, ALL):
+                for i in (CHECK_MARKET, OPT_SILVER_20, NONE, ALL, REMOVE_TASK[7]):
                     send(i, BM_CLICK)
                     send(i, 0x100, 0x20)
                     send(i, 0x101, 0x20)
                     send(i, 0xF1, 0)
                     U.SendMessageW(window, 0x111, i, handle(i))
-                assert send(CHECK_MARKET, BM_GETCHECK) == send(OPT_SILVER_20, BM_GETCHECK) == 1
+                assert visible(CHECK_MARKET) and send(CHECK_MARKET, BM_GETCHECK) == send(OPT_SILVER_20, BM_GETCHECK) == 1
                 assert "已关闭" not in read(LOG) and "已取消勾选" not in read(LOG)
                 select_device(3)
                 assert send(DEVICES, LB_GETCURSEL) == 1
@@ -2067,6 +2164,10 @@ def test(adb, appdata):
     click(CHECK_GUILD)
     assert send(CHECK_GUILD, BM_GETCHECK) == 1
     assert read(PANEL_TITLE) == "任务设置 · 公会"
+    click(CHECK_LOGIN)
+    click(REMOVE_TASK[0])
+    send(CHECK_LOGIN, 0xF1, 1)  # stale BM_SETCHECK for a removed task
+    assert not send(CHECK_LOGIN, BM_GETCHECK) and "公会 → 任务 → 市集" in read(RUN_STATUS)
     click(CLEAR)
     wait(lambda: read(LOG) == "", "log cleared for queue order run")
     click(LOGIN)
@@ -2085,7 +2186,8 @@ def test(adb, appdata):
     assert not (clear / "unknown_tap").exists()
     assert "任务队列已停止" not in queue_log and "取消队列" not in queue_log
     screenshot("ui-queue-order.png")
-    passed("multi-task queue runs checked guild, quest, market in order regardless of focus")
+    add_task("登录")
+    passed("multi-task queue excludes removed login and runs checked guild, quest, market in order")
 
     # 队列失败即停：登录失败后不再执行后续市集。
     click(NONE)
@@ -2316,6 +2418,8 @@ def main():
             check_auto_detect(adb, pref, restart)
             check_daily_rows()
             check_daily_membership()
+            check_daily_empty()
+            check_daily_scroll()
             check_settings_navigation()
             check_wallpaper_recovery(sdk, appdata, restart)
             task_pointer(2)

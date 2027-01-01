@@ -180,6 +180,7 @@ const ROLE: usize = 327;
 const APP_LABEL: usize = 328;
 const ROLE_LABEL: usize = 329;
 const ADD_TASK: usize = 330;
+const TASK_SCROLL: usize = 331;
 const REMOVE_TASK: usize = 332;
 const CONTROL_LIMIT: usize = REMOVE_TASK + TASK_CONTROLS.len();
 const NO_TASK: usize = TASK_CONTROLS.len();
@@ -422,20 +423,6 @@ fn task_index(id: usize) -> Option<usize> {
         CHECK_QUEST => Some(6),
         CHECK_MARKET => Some(7),
         CHECK_SAUSAGE => Some(8),
-        _ => None,
-    }
-}
-
-fn task_check_id(index: usize) -> Option<usize> {
-    match index {
-        0 => Some(CHECK_LOGIN),
-        1 => Some(CHECK_GUILD),
-        3 => Some(CHECK_SORTIE),
-        4 => Some(CHECK_WORK),
-        5 => Some(CHECK_SUMMON),
-        6 => Some(CHECK_QUEST),
-        7 => Some(CHECK_MARKET),
-        8 => Some(CHECK_SAUSAGE),
         _ => None,
     }
 }
@@ -727,7 +714,7 @@ impl Geometry {
         let all_y = bottom - 12 - 34;
         let rows = TASK_CONTROLS.len() as i32;
         let avail = all_y - 10 - rows_y;
-        let row_step = (avail / rows).clamp(37, 60);
+        let row_step = (avail / rows).clamp(46, 60);
         let row_h = (row_step - 6).max(34);
         let bw = (left.w - 24 - 8) / 2;
         let all = B4 {
@@ -1341,6 +1328,10 @@ pub fn run() -> Result<(), String> {
                 0 => break Ok(()),
                 _ => {}
             }
+            // A focused edit may handle the wheel itself even when the pointer is over the list.
+            if msg.message == WM_MOUSEWHEEL && app.daily_wheel(msg.wParam, msg.lParam) {
+                continue;
+            }
             if msg.message == WM_KEYDOWN {
                 if msg.wParam == VK_TAB as usize {
                     // Multiline EDIT controls claim Tab even when read-only.
@@ -1439,9 +1430,22 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 app.layout();
                 0
             }
-            WM_VIEW_TASK if app.tab.get() == 0 => {
+            WM_MOUSEWHEEL if app.daily_wheel(wp, lp) => 0,
+            WM_VSCROLL if lp as HWND == app.control(TASK_SCROLL) => {
+                app.scroll_tasks(wp);
+                0
+            }
+            WM_MOUSEMOVE | WM_LBUTTONUP if app.daily.dragging() => {
+                app.move_task_pointer((lp >> 16) as i16 as i32, msg == WM_LBUTTONUP);
+                0
+            }
+            WM_CAPTURECHANGED | WM_CANCELMODE => {
+                app.daily.cancel_drag();
+                DefWindowProcW(hwnd, msg, wp, lp)
+            }
+            WM_VIEW_TASK if app.tab.get() == PAGE_DAILY => {
                 if let Some(index) = task_index(wp) {
-                    app.set_focus_task(index);
+                    app.press_task_name(index, lp as i32);
                 }
                 0
             }
@@ -1455,9 +1459,10 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 // The hidden settings rail occupies the same coordinates as the task names.
                 let child = ChildWindowFromPointEx(hwnd, point, CWP_SKIPINVISIBLE);
                 if let Some(index) = task_index(GetDlgCtrlID(child) as usize) {
+                    let y = point.y;
                     MapWindowPoints(hwnd, child, &mut point, 1);
                     if point.x >= sp(TASK_CHECK_WIDTH) {
-                        app.set_focus_task(index);
+                        app.press_task_name(index, y);
                     }
                 }
                 0
@@ -1675,6 +1680,7 @@ impl App {
             (OPT_COIN_SILVER, w!("BUTTON"), "金币 银酒铃", button),
             (OPT_COIN_GOLD, w!("BUTTON"), "金币 金酒铃", button),
             (ADD_TASK, w!("COMBOBOX"), "", dropdown),
+            (TASK_SCROLL, w!("SCROLLBAR"), "任务列表滚动条", WS_TABSTOP | SBS_VERT as u32),
             (ALL, w!("BUTTON"), "全选", button),
             (NONE, w!("BUTTON"), "清空", button),
             (DONE_LABEL, w!("STATIC"), DONE_LABEL_TEXT, SS_NOPREFIX),
@@ -1687,7 +1693,7 @@ impl App {
             (
                 SETTINGS_HELP,
                 w!("EDIT"),
-                "1. 在 MuMu 中开启本机 ADB 调试。\r\n2. 在“连接设置”中开启自动检测，或手动选择 adb.exe。\r\n3. 选择已启动的 MuMu 或列表中的设备。若装有多个 XXL 应用，请选定一个，再标记大号或小号。标记仅存本机，不会切换账号。关闭自动检测后可手动刷新或填写端口连接。\r\n4. 在“日常”页点“登录”核对设备。点任务名查看详情，点左侧方框勾选。键盘可用回车查看、空格勾选。确认后点击右下角“运行所选任务”，顺序为 登录 → 公会 → 任务 → 打工 → 香肠伯 → 召唤 → 市集 → 出击，任一失败即停；市集付费项按需勾选，召唤与香肠伯仅用每日免费次数；公会已加入时只确认每日免费签到收据并领取一次达标档位奖励，未加入或入口无响应时跳过公会并继续后续任务（不自动加入/申请/创建），不许愿、不捐献、不参与公会战。\r\n5. “仅运行出击”只执行当前出击。请先选择模式与关卡（主线普通刷升级材料、困难刷角色碎片，留空自动选已解锁关卡；支线刷果冻工坊 LV1；活动速通「出包-4」）。\r\n6. 登录遇平台会员登录表单、滑块验证或已登入提示会报错暂停，请先在模拟器中手动登录后重试。\r\n7. 运行时锁定设备和任务设置。清空日常页右侧的日志不影响执行，底栏仍显示本轮进度。",
+                "1. 在 MuMu 中开启本机 ADB 调试。\r\n2. 在“连接设置”中开启自动检测，或手动选择 adb.exe。\r\n3. 选择已启动的 MuMu 或列表中的设备。若装有多个 XXL 应用，请选定一个，再标记大号或小号。标记仅存本机，不会切换账号。关闭自动检测后可手动刷新或填写端口连接。\r\n4. 在“日常”页点“登录”核对设备。点任务名查看详情，点左侧方框勾选。点行尾“移除”可从列表移除任务，用“添加任务”加回，加回后须重新勾选。列表较长时可用滚轮、滚动条或按住任务名上下滑动。键盘可用回车查看、空格勾选。确认后点击右下角“运行所选任务”，顺序为 登录 → 公会 → 任务 → 打工 → 香肠伯 → 召唤 → 市集 → 出击，任一失败即停；市集付费项按需勾选，召唤与香肠伯仅用每日免费次数；公会已加入时只确认每日免费签到收据并领取一次达标档位奖励，未加入或入口无响应时跳过公会并继续后续任务（不自动加入/申请/创建），不许愿、不捐献、不参与公会战。\r\n5. “仅运行出击”只执行当前出击。请先选择模式与关卡（主线普通刷升级材料、困难刷角色碎片，留空自动选已解锁关卡；支线刷果冻工坊 LV1；活动速通「出包-4」）。\r\n6. 登录遇平台会员登录表单、滑块验证或已登入提示会报错暂停，请先在模拟器中手动登录后重试。\r\n7. 运行时锁定设备和任务设置。清空日常页右侧的日志不影响执行，底栏仍显示本轮进度。",
                 memo,
             ),
             (DETAIL_BODY, w!("EDIT"), "", memo),
@@ -1783,7 +1789,8 @@ impl App {
             visible[CLEAR] = true;
             visible[TASKS_TITLE] = true;
             visible[ADD_TASK] = true;
-            for index in self.daily.indices() {
+            visible[TASK_SCROLL] = self.daily.overflow() > 0;
+            for index in self.daily.visible_rows() {
                 visible[TASK_CONTROLS[index]] = true;
                 visible[REMOVE_TASK + index] = true;
             }
@@ -2024,16 +2031,22 @@ impl App {
         self.enable_actions();
     }
 
-    unsafe fn layout(&self) {
+    unsafe fn client_size(&self) -> (i32, i32) {
         let mut rc = mem::zeroed::<RECT>();
         GetClientRect(self.hwnd, &mut rc);
         set_ui_scale(self.scale.get());
         let s = self.scale.get();
         let w = ((rc.right as f32 / s).round() as i32).max(1040);
         let h = ((rc.bottom as f32 / s).round() as i32).max(640);
+        (w, h)
+    }
+
+    unsafe fn layout(&self) {
+        let (w, h) = self.client_size();
+        let geo = Geometry::new(w, h);
+        self.daily.resize(&geo);
         self.apply_visibility();
         self.place_topbar();
-        let geo = Geometry::new(w, h);
         self.place(LOGIN, geo.login);
         self.place(
             RUN_STATUS,
@@ -2754,7 +2767,7 @@ impl App {
         GetClientRect(self.hwnd, &mut rc);
         let cw = rc.right.max(1);
         let ch = rc.bottom.max(1);
-        let checked = TASK_CONTROLS.iter().filter(|&&id| check_state(id)).count() as u8;
+        let checked = self.daily.selected().count() as u8;
         let key = (
             match self.tab.get() {
                 PAGE_DAILY => 0,
@@ -3079,7 +3092,7 @@ impl App {
             }
             GdipDeleteGraphics(gp);
         }
-        let checked = TASK_CONTROLS.iter().filter(|&&id| check_state(id)).count();
+        let checked = self.daily.selected().count();
         draw_text(
             hdc,
             &format!("已选 {checked}"),
@@ -3971,8 +3984,7 @@ impl App {
         } else {
             let names = self
                 .daily
-                .runnable()
-                .filter(|&i| task_check_id(i).is_some_and(check_state))
+                .selected()
                 .map(|i| TASKS[i].name)
                 .collect::<Vec<_>>();
             let target = selected
@@ -4227,31 +4239,14 @@ impl App {
                 self.remove_task(id - REMOVE_TASK);
             }
             (id, 0) if id == CHECK_LOGIN || CHECK_TASKS.contains(&id) => {
-                if !task_index(id).is_some_and(|i| self.daily.includes(i)) {
+                let Some(index) = task_index(id).filter(|&i| self.daily.includes(i)) else {
                     return;
-                }
-                if id == CHECK_LOGIN
-                    || id == CHECK_GUILD
-                    || id == CHECK_SORTIE
-                    || id == CHECK_SUMMON
-                    || id == CHECK_QUEST
-                    || id == CHECK_WORK
-                    || id == CHECK_MARKET
-                    || id == CHECK_SAUSAGE
-                {
+                };
+                if RUN_ORDER.contains(&index) {
                     let checked = !check_state(id);
                     set_check_state(id, checked);
                     InvalidateRect(self.control(id), ptr::null(), 1);
-                    let name = match id {
-                        CHECK_LOGIN => "登录",
-                        CHECK_GUILD => "公会",
-                        CHECK_SORTIE => "出击",
-                        CHECK_SUMMON => "召唤",
-                        CHECK_QUEST => "任务",
-                        CHECK_WORK => "打工",
-                        CHECK_SAUSAGE => "香肠伯",
-                        _ => "市集",
-                    };
+                    let name = TASKS[index].name;
                     let text = if checked {
                         format!("已勾选“{name}”。")
                     } else if self.daily.runnable_count(self.sortie_mode.get()) > 0 {
@@ -4261,7 +4256,7 @@ impl App {
                     };
                     self.append_log(&text);
                 }
-                self.set_focus_task(task_index(id).unwrap_or(0));
+                self.set_focus_task(index);
             }
             (ALL | NONE, 0) => {
                 let mut names = Vec::new();
@@ -4442,13 +4437,7 @@ impl App {
 
     unsafe fn build_checked_requests(&self, device: &Device) -> Result<Vec<Request>, String> {
         let mut requests = Vec::new();
-        for index in self.daily.runnable() {
-            let Some(check) = task_check_id(index) else {
-                continue;
-            };
-            if !check_state(check) {
-                continue;
-            }
+        for index in self.daily.selected() {
             match index {
                 0 => requests.push(Request::Login(device.clone())),
                 3 => {
@@ -5579,7 +5568,17 @@ unsafe extern "system" fn button_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             if IsWindowEnabled(hwnd) != 0 {
                 SetFocus(hwnd);
             }
-            SendMessageW(GetParent(hwnd), WM_VIEW_TASK, id, 0);
+            let mut point = POINT {
+                x: 0,
+                y: (lp >> 16) as i16 as i32,
+            };
+            let y = if msg == WM_KEYDOWN {
+                0
+            } else {
+                MapWindowPoints(hwnd, GetParent(hwnd), &mut point, 1);
+                point.y as LPARAM
+            };
+            SendMessageW(GetParent(hwnd), WM_VIEW_TASK, id, y);
             return 0;
         }
     }
