@@ -20,9 +20,17 @@ function guildRoute(ctx) {
       return null;
   }
 }
+// The profile's ledger can be newer than the selected guild's attendance
+// after a guild change and clock rollback. Never reopen a settled day.
+function isClosedGuildDay(state, day) {
+  var mission = state.adventure && state.adventure.mission;
+  return !!(mission && mission.guildDay && mission.guildDay > day);
+}
+
 // The standalone host commits this data along with adventure.mission and items.
 // Only members with a recorded visit count toward the attendance thresholds.
 function guildDay(state, day) {
+  if (isClosedGuildDay(state, day)) return null;
   var group = state.guild;
   if (!group || !Array.isArray(group.members) ||
       group.members.indexOf(group.self) === -1 || !/^\d{4}-\d\d-\d\d$/.test(day)) return null;
@@ -55,8 +63,8 @@ function guildCount(state, day) {
 }
 
 function syncGuildMissions(state, mission, tasks, day) {
-  var entry = guildDay(state, day);
-  if (!entry || (mission.guildDay && mission.guildDay > day)) return;
+  if (mission.guildDay && mission.guildDay > day) return;
+  if (!guildDay(state, day)) return;
   var count = guildCount(state, day);
   for (var i = 0; i < tasks.length; ++i) {
     var task = tasks[i];
@@ -70,6 +78,7 @@ function syncGuildMissions(state, mission, tasks, day) {
 // The host's existing claim ledger handles repeats and awards items atomically.
 function canClaimGuildMission(state, task, day) {
   if (task[1] !== 8) return true;
+  if (isClosedGuildDay(state, day)) return false;
   return task[4] === 301 && task[6] > 0 && guildCount(state, day) >= task[6];
 }
 
