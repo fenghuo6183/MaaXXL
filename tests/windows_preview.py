@@ -88,9 +88,14 @@ SORTIE_TARGETS = [SORTIE_TARGET_CAPTION, SORTIE_CHAPTER, SORTIE_STAGE]
 SORTIE_PANEL = SORTIE_MODES + [SORTIE_ACTION] + SORTIE_DIFFS + SORTIE_TARGETS
 MARKET_LABELS = ["20%OFF 银酒铃", "50%OFF 银酒铃", "20%OFF 金酒铃",
                  "50%OFF 金酒铃", "金币 银酒铃", "金币 金酒铃"]
+NAV_CONNECTION, NAV_WALLPAPER, NAV_HELP = 314, 315, 316
+SETTINGS_NAV = [NAV_CONNECTION, NAV_WALLPAPER, NAV_HELP]
+CONNECTION_STATUS = 318
+WALLPAPER_TITLE = 319
+
 OWNER_BUTTONS = [TAB_DAILY, TAB_SETTINGS, CONNECT, REFRESH, DIAGNOSE, CLEAR,
                  BROWSE, LOGIN, ALL, NONE] + TASKS + MARKET_OPTIONS + SORTIE_MODES + [SORTIE_ACTION] + SORTIE_DIFFS
-REMOVED = [105, 107, 110, 113, 122, 123, 124, 125, 126, 144, 149]
+REMOVED = [105, 107, 110, 113, 122, 123, 124, 125, 126, 144, 149, 154, 155, 156, 157, 158]
 LB_GETCURSEL, LB_GETTEXT, LB_GETTEXTLEN, LB_GETCOUNT = range(0x188, 0x18c)
 BM_GETCHECK, BM_CLICK = 0xF0, 0xF5
 LB_SETCURSEL = 0x186
@@ -218,7 +223,15 @@ def all_child_ids():
 
 def check_visible_layout(label):
     cw, ch = client_size()
-    ids = [i for i in range(100, 180) if U.GetDlgItem(window, i) and visible(i)]
+    ids = [i for i in all_child_ids() if visible(i)]
+    wallpaper_ids = set(range(300, 304))
+    daily = TASKS_TITLE in ids
+    assert set(ids) & wallpaper_ids == (wallpaper_ids if WALLPAPER_TITLE in ids else set()), label
+    assert all((i in ids) == daily for i in (REPORT_TITLE, LOG, CLEAR)), label
+    assert all((i in ids) != daily for i in SETTINGS_NAV), label
+    if not daily:
+        assert sum(i in ids for i in (SETTINGS_TITLE, WALLPAPER_TITLE, SETTINGS_HELP_TITLE)) == 1, label
+    assert RUN_STATUS in ids and not set(ids).intersection(range(305, 314)), label
     rects = {i: client_rect(i) for i in ids}
     for i, (x1, y1, x2, y2) in rects.items():
         assert x1 >= 0 and y1 >= 0 and x2 <= cw + 1 and y2 <= ch + 1, (label, i, rects[i], cw, ch)
@@ -237,7 +250,15 @@ def screenshot(name):
     time.sleep(0.08)
     assert U.RedrawWindow(window, None, None, 0x185)  # invalidate, erase, children, now
     C.windll.dwmapi.DwmFlush()
-    image = ImageGrab.grab(window=window)
+    def read_client():
+        try:
+            return ImageGrab.grab(window=window)
+        except OSError:
+            if not U.IsWindow(window) or not U.IsWindowVisible(window):
+                raise
+            C.windll.dwmapi.DwmFlush()
+            return None
+    image = wait(read_client, f"native screenshot {name}", 3)
     image.save(ART / name)
     colors = image.convert("RGB").getcolors(4_000_000) or []
     assert len(colors) > 20, (name, len(colors))
@@ -268,6 +289,10 @@ def choose(button, path):
     assert enabled(button)
     U.PostMessageW(handle(button), BM_CLICK, 0, 0)
     dialog = wait(find_dialog, "file dialog")
+    if path is None:
+        U.PostMessageW(dialog, 0x10, 0, 0)
+        wait(lambda: not U.IsWindow(dialog), "file selection cancelled", 5)
+        return
     def find_edit():
         edits = []
         @callback
@@ -284,6 +309,7 @@ def choose(button, path):
     assert U.SendMessageW(field, 12, 0, C.addressof(name))
     U.PostMessageW(U.GetDlgItem(dialog, 1), BM_CLICK, 0, 0)
     wait(lambda: not U.IsWindow(dialog), "file selected", 5)
+    wait(lambda: U.IsWindowEnabled(window), "dialog released window")
 
 def base_cover(template_dir):
     canvas = Image.new("RGB", (1080, 1920), (15, 22, 30))
@@ -705,6 +731,293 @@ def write_guild_frames(adb):
     guild_quests_frame(False).resize((1080, 1920), Image.BILINEAR).save(adb.with_name("guild-quests-claimed.png"))
     guild_popup_frame().resize((1080, 1920), Image.BILINEAR).save(adb.with_name("guild-popup.png"))
 
+RUN_STATUS = 304
+
+
+def task_pointer(i, checkbox=False):
+    """Target the visible name or the separate check area within one native row."""
+    cid = TASKS[i]
+    assert visible(cid)
+    x1, y1, x2, y2 = client_rect(cid)
+    x = round(21 * dpi_scale()) if checkbox else (x2 - x1) // 2
+    y = (y2 - y1) // 2
+    target = handle(cid)
+    if not enabled(cid):
+        # Windows routes input over disabled children to their parent.
+        target = window
+        x, y = x + x1, y + y1
+    point = (y << 16) | x
+    U.SendMessageW(target, 0x201, 1, point)
+    U.SendMessageW(target, 0x202, 0, point)
+
+
+def check_daily_rows():
+    assert not any(U.GetDlgItem(window, i) for i in range(305, 314)), "extra row action buttons"
+    assert not any(word in read(i) for i in all_child_ids() if visible(i)
+                   for word in ("查看设置", "查看说明", "雷霆"))
+    initial = [send(i, BM_GETCHECK) for i in TASKS]
+    for i in range(len(TASKS)):
+        task_pointer(i)
+        assert read(PANEL_TITLE) == "任务设置 · " + TASK_NAMES[i]
+        assert [send(j, BM_GETCHECK) for j in TASKS] == initial
+    screenshot("daily-name.png")
+    task_pointer(1, checkbox=True)
+    assert send(CHECK_GUILD, BM_GETCHECK) == 1
+    screenshot("daily-check.png")
+    task_pointer(1)
+    assert send(CHECK_GUILD, BM_GETCHECK) == 1
+    task_pointer(1, checkbox=True)
+    task_pointer(0)
+    assert [send(j, BM_GETCHECK) for j in TASKS] == initial
+    passed("plain task rows: name opens details, only the checkbox toggles selection")
+
+def check_task_views():
+    click(NONE)
+    assert not enabled(LOGIN) and read(LOGIN) == "运行所选任务（0）"
+    click(CHECK_QUEST)
+    click(CHECK_SORTIE)
+    expected = [int(i in (CHECK_QUEST, CHECK_SORTIE)) for i in TASKS]
+    for i in (6, 0, 3):
+        task_pointer(i)
+        assert read(PANEL_TITLE) == "任务设置 · " + TASK_NAMES[i]
+        assert [send(j, BM_GETCHECK) for j in TASKS] == expected
+        assert read(LOGIN) == "运行所选任务（2）"
+        assert "任务 → 出击" in read(RUN_STATUS)
+    assert read(SORTIE_ACTION) == "仅运行出击"
+    screenshot("after-view.png")
+    click(SORTIE_MODE_STORY)
+    edit(SORTIE_CHAPTER, "2")
+    edit(SORTIE_STAGE, "")
+    click(CLEAR)
+    click(LOGIN)
+    assert "需要同时填写" in read(LOG) and "运行任务“" not in read(LOG) and enabled(LOGIN)
+    screenshot("after-invalid.png")
+    edit(SORTIE_CHAPTER, "")
+    click(SORTIE_MODE_ACTIVITY)
+    click(NONE)
+    task_pointer(0)
+    assert not send(CHECK_LOGIN, BM_GETCHECK) and visible(DEVICES)
+    screenshot("after-target.png")
+    passed("independent task views preserve selection and batch validation precedes execution")
+
+
+def check_queue_guard(adb, capture=screenshot):
+    """Use a bounded barrier in the mock, never a real ADB endpoint."""
+    folder = adb.parent
+    assert Path(read(PATH)) == adb
+    locked = TASKS + MARKET_OPTIONS + [ALL, NONE, PATH, BROWSE, DEVICES, PORT, CONNECT,
+                                       REFRESH, DIAGNOSE, SORTIE_ACTION]
+    click(NONE)
+    click(CHECK_QUEST)
+    click(CHECK_MARKET)
+    assert all(not send(i, BM_GETCHECK) for i in MARKET_OPTIONS)
+    click(OPT_SILVER_20)
+    assert "任务 → 市集" in read(RUN_STATUS)
+    for scenario in ("disconnected", "replaced", "late", "complete"):
+        if send(DEVICES, LB_GETCURSEL) != 1:
+            click(REFRESH)
+            wait(lambda: enabled(REFRESH) and send(DEVICES, LB_GETCOUNT) == 4, "restore devices")
+            assert send(DEVICES, LB_GETCURSEL) == -1 and not enabled(LOGIN)
+            select_device(1)
+        for name in ("quest_taps", "quest_state", "quest_returned", "quest_popup",
+                     "market_taps", "unknown_tap", "capture_started"):
+            (folder / name).unlink(missing_ok=True)
+        (folder / "quest_active").touch()
+        (folder / "title_tapped").touch()
+        hold = folder / "hold_capture"
+        hold.touch()
+        click(CLEAR)
+        click(LOGIN)
+        try:
+            wait(lambda: (folder / "capture_started").exists(), "capture barrier")
+            assert not any(map(enabled, locked)), [i for i in locked if enabled(i)]
+            status = read(RUN_STATUS)
+            assert all(x in status for x in ("16384", "1/2", "任务", "购买设置 1 项", "待执行  市集")), status
+            if scenario in ("disconnected", "replaced"):
+                (folder / scenario).touch()
+            elif scenario == "late":
+                # Simulate a stale selection with no notification, then deliver the original result.
+                assert send(DEVICES, LB_SETCURSEL, 3) == 3
+            else:
+                for i in (CHECK_MARKET, OPT_SILVER_20, NONE, ALL):
+                    send(i, BM_CLICK)
+                    send(i, 0x100, 0x20)
+                    send(i, 0x101, 0x20)
+                    send(i, 0xF1, 0)
+                    U.SendMessageW(window, 0x111, i, handle(i))
+                assert send(CHECK_MARKET, BM_GETCHECK) == send(OPT_SILVER_20, BM_GETCHECK) == 1
+                assert "已关闭" not in read(LOG) and "已取消勾选" not in read(LOG)
+                select_device(3)
+                assert send(DEVICES, LB_GETCURSEL) == 1
+                capture("after-market.png")
+                # A previously visible settings button must never intercept a locked row.
+                click(TAB_SETTINGS)
+                click(TAB_DAILY)
+                task_pointer(0, checkbox=True)
+                assert not send(CHECK_LOGIN, BM_GETCHECK) and "市集" in read(PANEL_TITLE)
+                task_pointer(1)
+                assert "公会" in read(PANEL_TITLE) and not send(CHECK_GUILD, BM_GETCHECK)
+                task_pointer(0)
+                assert visible(DEVICES) and not enabled(DEVICES)
+                assert read(RUN_STATUS) == status and not send(CHECK_LOGIN, BM_GETCHECK)
+                capture("after-locked-login.png")
+                task_pointer(7)
+                assert "市集" in read(PANEL_TITLE)
+                click(TAB_SETTINGS)
+                edit(PATH, str(folder / "unused.exe"))
+                assert Path(read(PATH)) == adb
+                assert visible(DEVICES) and not any(enabled(i) for i in (PATH, PORT, DEVICES, BROWSE, CONNECT, REFRESH))
+                assert read(RUN_STATUS) == status and visible(RUN_STATUS) and not visible(CLEAR)
+                original = read(LOG)
+                U.SendMessageW(window, 0x111, CLEAR, handle(CLEAR))
+                assert original and read(LOG) == original
+                capture("after-device.png")
+                click(NAV_WALLPAPER)
+                assert visible(302) and not enabled(302) and not visible(LOG)
+                click(NAV_HELP)
+                assert visible(SETTINGS_HELP) and read(RUN_STATUS) == status
+                click(NAV_CONNECTION)
+                click(TAB_DAILY)
+                assert visible(LOG) and read(LOG) == original
+                click(CLEAR)
+                assert not read(LOG) and read(RUN_STATUS) == status and visible(RUN_STATUS)
+        finally:
+            hold.unlink(missing_ok=True)
+        if scenario == "complete":
+            wait(lambda: "2/2" in read(RUN_STATUS), "second task", 35)
+            assert "付费项：20%OFF 银酒铃" in read(LOG)
+            capture("after-next.png")
+        wait(lambda: enabled(REFRESH), scenario, 75)
+        restored = TASKS + MARKET_OPTIONS + [PATH, DEVICES, BROWSE, ALL, NONE]
+        wait(lambda: all(enabled(i) for i in restored), "restore all editable controls", 3)
+        assert "本轮已锁定" not in read(RUN_STATUS)
+        if scenario != "complete":
+            (folder / scenario).unlink(missing_ok=True)
+            assert "当前项结果待核对" in read(LOG) and "运行任务“市集”" not in read(LOG), read(LOG)
+            assert not (folder / "market_taps").exists() and send(DEVICES, LB_GETCOUNT) == 0
+            assert not enabled(LOGIN)
+            capture(f"after-{scenario}.png")
+        else:
+            assert "市集流程完成" in read(LOG) and "购买付费铃铛 1 件" in read(LOG), read(LOG)
+            assert (folder / "market_taps").is_file() and not (folder / "unknown_tap").exists()
+            capture("after-result.png")
+            click(OPT_SILVER_20)
+            assert "购买设置 0 项" in read(RUN_STATUS)
+        passed("queue guard: " + scenario)
+    # A missing mock process is a real launch failure in the isolated temporary SDK.
+    assert adb.parent.name == "platform-tools" and adb.parent.parent.is_relative_to(ROOT / "local")
+    offline = adb.with_suffix(".offline")
+    adb.rename(offline)
+    try:
+        click(CLEAR)
+        click(LOGIN)
+        wait(lambda: "当前项结果待核对" in read(LOG) and enabled(REFRESH), "failed launch")
+        assert not enabled(LOGIN) and "运行任务“市集”" not in read(LOG)
+        assert all(enabled(i) for i in restored)
+        capture("after-start-failure.png")
+    finally:
+        offline.rename(adb)
+    passed("missing mock executable restores controls and cancels pending work")
+    click(NONE)
+
+
+def assert_help_end_visible():
+    assert visible(SETTINGS_HELP) and "7. 运行时锁定" in read(SETTINGS_HELP)
+    send(SETTINGS_HELP, 0x115, 7)  # WM_VSCROLL, SB_BOTTOM
+    # Wide layouts may already fit the whole document. Check the last character itself.
+    last = send(SETTINGS_HELP, 0x0E) - 1  # WM_GETTEXTLENGTH
+    pos = send(SETTINGS_HELP, 0xD6, last)  # EM_POSFROMCHAR
+    assert pos != -1
+    x, y = pos & 0xFFFF, (pos >> 16) & 0xFFFF
+    left, top, right, bottom = client_rect(SETTINGS_HELP)
+    assert x < right - left and y + round(14 * dpi_scale()) <= bottom - top, (x, y, right-left, bottom-top)
+
+
+def check_settings_navigation():
+    original = read(LOG)
+    assert original and visible(LOG)
+    assert all(not visible(i) for i in SETTINGS_NAV)
+    screenshot("nav-daily-before.png")
+    click(TAB_SETTINGS)
+    screenshot("nav-connection.png")
+    assert not any(visible(i) for i in (REPORT_TITLE, CLEAR, LOG)), "settings must hide the log"
+    assert visible(PATH) and not visible(301) and not visible(SETTINGS_HELP)
+    assert [read(i) for i in SETTINGS_NAV] == ["连接设置", "界面壁纸", "使用说明"]
+    for button, content in [(NAV_WALLPAPER, 301), (NAV_HELP, SETTINGS_HELP), (NAV_CONNECTION, PATH)]:
+        click(button)
+        assert all(visible(i) and enabled(i) for i in SETTINGS_NAV)
+        assert [i for i in (PATH, 301, SETTINGS_HELP) if visible(i)] == [content]
+        assert not any(visible(i) for i in (REPORT_TITLE, CLEAR, LOG))
+        check_visible_layout(f"category-{button}")
+        assert client_rect(button)[2] < client_rect(content)[0]
+        screenshot(f"nav-{button}.png")
+    click(TAB_DAILY)
+    assert visible(LOG) and visible(REPORT_TITLE) and visible(CLEAR) and read(LOG) == original
+    screenshot("nav-daily-after.png")
+    passed("settings navigation separates connection, wallpaper and help and preserves the daily log")
+
+
+def check_wallpaper_recovery(sdk, appdata, restart):
+    """The test owns this SDK, its synthetic files and its private LOCALAPPDATA."""
+    config = appdata / "MaaXXL" / "wallpaper.txt"
+    assert not config.exists()
+    pic = sdk / "sample.png"
+    Image.new("RGB", (240, 140), "black").save(pic)
+    bad = sdk / "damaged.png"
+    bad.write_bytes(b"invalid")
+    click(TAB_SETTINGS)
+    click(NAV_WALLPAPER)
+    assert visible(300) and visible(302) and not visible(LOG)
+    choose(302, None)
+    assert not read(301) and not enabled(303)
+    choose(302, pic)
+    wait(lambda: enabled(303) and "已设置并保存" in read(LOG), "picture persisted")
+    assert Path(config.read_text(encoding="utf-8")) == pic
+    screenshot("after-dark.png")
+    choose(302, bad)
+    wait(lambda: "已保留原壁纸" in read(LOG), "bad image retained previous wallpaper")
+    assert str(pic) not in read(LOG) and str(bad) not in read(LOG)
+    assert Path(read(301)) == pic and "已保留原壁纸" in read(300)
+    screenshot("after-bad.png")
+    restart()
+    click(TAB_SETTINGS)
+    click(NAV_WALLPAPER)
+    assert visible(300) and visible(302) and not visible(LOG)
+    assert Path(read(301)) == pic and enabled(303)
+    restart(lambda: pic.rename(sdk / "moved.png"))
+    click(TAB_SETTINGS)
+    click(NAV_WALLPAPER)
+    assert visible(300) and visible(302) and not visible(LOG)
+    assert "原图片不可用" in read(300) and enabled(303) and read(302) == "重新选择"
+    assert str(pic) not in read(LOG)
+    screenshot("after-missing.png")
+    click(303)
+    assert not enabled(303) and not config.exists() and not read(301)
+    restart()
+    click(TAB_SETTINGS)
+    click(NAV_WALLPAPER)
+    assert visible(300) and visible(302) and not visible(LOG)
+    assert not read(301) and "原图片不可用" not in read(LOG)
+    screenshot("after-default.png")
+    passed("wallpaper cancel, invalid image, restart, missing image, restore and restart")
+
+    # A directory in the file slot makes both write and delete fail without changing ACLs.
+    config.mkdir()
+    choose(302, sdk / "moved.png")
+    wait(lambda: "本次有效，未能保存" in read(LOG), "write failure")
+    assert "本次有效，未能保存" in read(300)
+    assert config.is_dir() and enabled(303) and read(301) and "已设置并保存" not in read(LOG)
+    screenshot("after-write.png")
+    click(303)
+    assert "未能清除" in read(300) and "未能清除" in read(LOG) and enabled(303) and read(301)
+    screenshot("after-delete.png")
+    config.rmdir()
+    click(303)
+    assert not read(301) and not enabled(303)
+    passed("wallpaper failed persistence, failed deletion and retry")
+    click(TAB_DAILY)
+
+
 def test(adb, appdata):
     # Initial state: startup fill of the isolated ADB path, default daily tab.
     log_has("已载入 ADB：")
@@ -713,7 +1026,7 @@ def test(adb, appdata):
     assert visible(LOGIN) and not enabled(LOGIN)
     assert ctrl_text(HEADER) == "MaaXXL"
     assert ctrl_text(TAB_DAILY) == "日常" and ctrl_text(TAB_SETTINGS) == "设置"
-    assert ctrl_text(LOGIN) == "运行任务"
+    assert ctrl_text(LOGIN) == "运行所选任务（1）"
     assert ctrl_text(TASKS_TITLE) == "任务列表" and ctrl_text(REPORT_TITLE) == "运行日志"
     assert ctrl_text(PANEL_TITLE) == "任务设置 · 登录"
     assert "TAP TO START" in ctrl_text(PANEL_DESC)
@@ -730,7 +1043,7 @@ def test(adb, appdata):
     passed("startup tab texts, login panel, log timestamp and removed recognition controls")
 
     # Native control contract: owner-drawn buttons keep BUTTON semantics; log stays a memo.
-    for i in OWNER_BUTTONS:
+    for i in OWNER_BUTTONS + SETTINGS_NAV + [302, 303]:
         assert class_name(i) == "Button", (i, class_name(i))
         st = style(i)
         assert st & 0xF == 0xB, (i, hex(st))  # BS_OWNERDRAW
@@ -829,22 +1142,26 @@ def test(adb, appdata):
     click(CHECK_GUILD)
     before_log = read(LOG)
     click(TAB_SETTINGS)
-    assert visible(SETTINGS_TITLE) and visible(SETTINGS_HELP) and ctrl_text(SETTINGS_TITLE) == "连接设置"
+    assert visible(SETTINGS_TITLE) and not visible(SETTINGS_HELP) and ctrl_text(SETTINGS_TITLE) == "连接设置"
     settings_help = ctrl_text(SETTINGS_HELP)
-    assert "在“日常”页勾选任务（可多选）后点击“运行任务”" in settings_help
+    assert "点击右下角“运行所选任务”" in settings_help and "仅运行出击" in settings_help
+    assert class_name(SETTINGS_HELP) == "Edit" and style(SETTINGS_HELP) & 0x800
     assert "顺序为 登录 → 公会 → 任务 → 打工 → 香肠伯 → 召唤 → 市集 → 出击" in settings_help
     assert "公会已加入时只确认每日免费签到收据并领取一次达标档位奖励，未加入或入口无响应时跳过公会并继续后续任务（不自动加入/申请/创建），不许愿、不捐献、不参与公会战。" in settings_help
-    for i in TASKS + MARKET_OPTIONS + SORTIE_PANEL + [ALL, NONE, TASKS_TITLE, PANEL_TITLE, PANEL_DESC, DETAIL_BODY, DEV_LABEL, DEVICES]:
+    for i in TASKS + MARKET_OPTIONS + SORTIE_PANEL + [ALL, NONE, TASKS_TITLE, PANEL_TITLE, PANEL_DESC, DETAIL_BODY]:
         assert not visible(i), (i, "should be hidden on settings tab")
     assert visible(LOGIN) and not enabled(LOGIN), "run task stays visible but disabled on settings"
     for i in [PATH_LABEL, PATH, BROWSE, PORT_LABEL, PORT, CONNECT, REFRESH, DIAGNOSE]:
         assert visible(i), (i, "shared connection controls")
-    assert visible(LOG) and read(LOG) == before_log
+    assert not visible(LOG) and read(LOG) == before_log and visible(DEVICES) and visible(DEV_LABEL)
     rects, _, _ = check_visible_layout("settings")
-    assert rects[SETTINGS_TITLE][0] < rects[LOG][0] and rects[PATH][2] < rects[LOG][0]
-    assert rects[SETTINGS_HELP_TITLE][1] > rects[SETTINGS_TITLE][1]
+    assert rects[SETTINGS_TITLE][0] > rects[NAV_CONNECTION][2]
     screenshot("ui-settings.png")
+    click(NAV_HELP)
+    assert visible(SETTINGS_HELP) and not visible(DEVICES) and not visible(PATH)
+    click(NAV_CONNECTION)
     click(TAB_DAILY)
+    assert visible(LOG) and read(LOG) == before_log
     assert read(PANEL_TITLE) == "任务设置 · 公会" and visible(DETAIL_BODY) and visible(LOGIN) and not enabled(LOGIN)
     click(CHECK_LOGIN)
     assert read(PANEL_TITLE) == "任务设置 · 登录" and visible(LOGIN)
@@ -915,7 +1232,7 @@ def test(adb, appdata):
     click(LOGIN)
     wait(lambda: not enabled(REFRESH), "login running", 4)
     assert not enabled(ALL) and not enabled(NONE) and not enabled(CONNECT) and not enabled(LOGIN)
-    assert enabled(CHECK_GUILD) and enabled(CLEAR), "tasks and clear remain responsive while waiting"
+    assert not any(map(enabled, TASKS + MARKET_OPTIONS)) and enabled(CLEAR)
     log_has("登录流程完成：已进入 XXL 游戏大厅（1080×1920）。", 15)
     log_has("本次启动：XXL 正式版（com.nightfun.xxlwoofia）。")
     log_has("更新确认点击 0 次，点击 TAP TO START 1 次，弹窗点击 0 次，弹窗返回 0 次。")
@@ -1247,7 +1564,7 @@ def test(adb, appdata):
         assert needle in detail, needle
     for i, label in zip(SORTIE_MODES, SORTIE_LABELS):
         assert visible(i) and enabled(i) and ctrl_text(i) == label, (i, ctrl_text(i))
-    assert visible(SORTIE_ACTION) and ctrl_text(SORTIE_ACTION) == "出发"
+    assert visible(SORTIE_ACTION) and ctrl_text(SORTIE_ACTION) == "仅运行出击"
     for i in SORTIE_DIFFS + SORTIE_TARGETS:
         assert not visible(i), (i, "story controls hidden in activity mode")
     check_visible_layout("daily-sortie-activity")
@@ -1492,6 +1809,12 @@ def test(adb, appdata):
     (clear / "loginform").unlink()
     passed("multi-task queue stops immediately after a failure and skips remaining checked tasks")
 
+    check_task_views()
+    check_queue_guard(adb)
+    click(REFRESH)
+    wait(lambda: enabled(REFRESH) and send(DEVICES, LB_GETCOUNT) == 4, "fresh target")
+    select_device(1)
+
     # Restore the initial login focus before the remaining shared panel checks.
     for i in MARKET_OPTIONS:
         if send(i, BM_GETCHECK) == 1:
@@ -1518,15 +1841,24 @@ def test(adb, appdata):
     log_has("端口已连接，发现 4 台本机设备。")
     assert send(DEVICES, LB_GETCOUNT) == 4 and send(DEVICES, LB_GETCURSEL) == -1
     assert read(PORT) == "16384" and not enabled(DIAGNOSE)
+    assert "端口已连接，发现 4 台本机设备" in read(CONNECTION_STATUS)
+    screenshot("settings-connected.png")
     wait(lambda: enabled(REFRESH) and enabled(CONNECT), "connect idle")
-    click(TAB_DAILY)
     select_device(1)
+    assert enabled(DIAGNOSE) and "已选择" in read(CONNECTION_STATUS)
+    click(TAB_DAILY)
+    assert send(DEVICES, LB_GETCURSEL) == 1
+    click(TAB_SETTINGS)
     edit(PORT, "65536")
     click(CONNECT)
     log_has("失败：请输入 1 到 65535 的本机端口号。")
     assert send(DEVICES, LB_GETCOUNT) == 0 and send(DEVICES, LB_GETCURSEL) == -1
     assert visible(DEV_EMPTY) and not enabled(DIAGNOSE) and not enabled(LOGIN)
     wait(lambda: enabled(REFRESH), "bad port idle")
+    assert visible(CONNECTION_STATUS) and "1 到 65535" in read(CONNECTION_STATUS)
+    screenshot("settings-invalid-port.png")
+    click(TAB_DAILY)
+    assert visible(DEV_EMPTY) and visible(LOG)
     passed("settings connect succeeds on 16384 and invalid port is rejected with cleared selection")
 
     (clear / "empty").touch()
@@ -1548,10 +1880,10 @@ def test(adb, appdata):
     log_has("ADB 路径已更改，请确认后刷新设备列表。")
     edit(PATH, f'"{adb}"')
     log_has("ADB 路径已更改，请确认后刷新设备列表。")
+    click(CLEAR)
     click(REFRESH)
-    log_has("已刷新，发现 4 台本机设备。")
-    assert send(DEVICES, LB_GETCOUNT) == 4
-    wait(lambda: enabled(REFRESH), "quoted path refresh idle")
+    wait(lambda: enabled(REFRESH) and send(DEVICES, LB_GETCOUNT) == 4, "quoted path refresh idle")
+    assert "已刷新，发现 4 台本机设备。" in read(LOG)
     passed("path edit invalidates devices; file dialog selects mock adb; quoted path works")
 
     # Resize to minimum and wide; controls stay inside client and never overlap.
@@ -1564,11 +1896,30 @@ def test(adb, appdata):
         assert rects[LOGIN][1] < ch and rects[LOGIN][2] <= cw + 1 and rects[LOG][3] > ch - round(110 * scale)
         assert rects[LOGIN][1] > rects[LOG][3], "run task button stays below the log card at minimum size"
         screenshot("ui-min.png")
+        click(TAB_SETTINGS)
+        check_visible_layout("settings-min")
+        click(NAV_WALLPAPER)
+        check_visible_layout("wallpaper-min")
+        click(NAV_HELP)
+        check_visible_layout("help-min")
+        assert_help_end_visible()
+        screenshot("ui-settings-end.png")
+        click(TAB_DAILY)
         assert U.SetWindowPos(window, 0, 0, 0, round(1400 * scale), round(900 * scale), 0x16)
         wait(lambda: client_size()[0] > round(1360 * scale), "wide resize", 3)
         time.sleep(0.2)
         check_visible_layout("daily-wide")
         screenshot("ui-wide.png")
+        click(TAB_SETTINGS)
+        click(NAV_CONNECTION)
+        check_visible_layout("settings-wide")
+        click(NAV_WALLPAPER)
+        check_visible_layout("wallpaper-wide")
+        click(NAV_HELP)
+        check_visible_layout("help-wide")
+        assert_help_end_visible()
+        screenshot("ui-settings-wide.png")
+        click(TAB_DAILY)
     finally:
         pass
     passed("minimum and wide resize keep three columns, bounds and non-overlap")
@@ -1610,11 +1961,29 @@ def main():
         passed("Windows x64 app and compiled ADB fixture")
         appdata = sdk / "appdata"
         appdata.mkdir()
-        fixture_env = {**os.environ, "ANDROID_SDK_ROOT": str(sdk), "LOCALAPPDATA": str(appdata)}
+        fixture_env = {**os.environ, "ANDROID_SDK_ROOT": str(sdk), "ANDROID_HOME": str(sdk),
+                       "LOCALAPPDATA": str(appdata),
+                       "PATH": str(adb.parent) + os.pathsep + str(Path(os.environ["WINDIR"]) / "System32")}
         proc = subprocess.Popen([str(EXE)], env=fixture_env)
         window = None
         try:
             window = wait(find, "main window")
+            def restart(between=None):
+                global window, proc
+                wait(lambda: enabled(REFRESH), "idle before restart")
+                U.PostMessageW(window, 0x10, 0, 0)
+                assert proc.wait(timeout=8) == 0
+                window = None
+                if between:
+                    between()
+                proc = subprocess.Popen([str(EXE)], env=fixture_env)
+                window = wait(find, "restart window")
+                wait(lambda: enabled(REFRESH) and Path(read(PATH)) == adb, "isolated restart")
+
+            check_daily_rows()
+            check_settings_navigation()
+            check_wallpaper_recovery(sdk, appdata, restart)
+            restart()
             test(adb, appdata)
         except Exception:
             try:

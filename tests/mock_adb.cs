@@ -256,7 +256,9 @@ class PreviewTest {
                 Console.WriteLine("List of devices attached");
                 if (File.Exists(Path.Combine(here, "empty"))) break;
                 Console.WriteLine("emulator-5554 offline transport_id:1");
-                Console.WriteLine("127.0.0.1:16384 device model:Test_Emulator transport_id:2");
+                if (!File.Exists(Path.Combine(here, "disconnected")))
+                    Console.WriteLine("127.0.0.1:16384 device model:Test_Emulator transport_id:" +
+                        (File.Exists(Path.Combine(here, "replaced")) ? "99" : "2"));
                 Console.WriteLine("127.0.0.1:15555 unauthorized transport_id:3");
                 Console.WriteLine("127.0.0.1:15556 device model:Android_9 transport_id:4");
                 break;
@@ -269,6 +271,12 @@ class PreviewTest {
             case "-s 127.0.0.1:16384 shell getprop ro.build.version.sdk": Console.WriteLine("35"); break;
             case "-s 127.0.0.1:16384 shell getprop ro.build.version.release": Console.WriteLine("15"); break;
             case "-s 127.0.0.1:16384 exec-out screencap -p":
+                string hold = Path.Combine(here, "hold_capture");
+                if (File.Exists(hold)) {
+                    File.WriteAllText(Path.Combine(here, "capture_started"), "");
+                    for (int i = 0; i < 300 && File.Exists(hold); ++i)
+                        System.Threading.Thread.Sleep(20);
+                }
                 if (File.Exists(Path.Combine(here, "slow"))) {
                     File.WriteAllText(Path.Combine(here, "started"), "");
                     System.Threading.Thread.Sleep(1200);
