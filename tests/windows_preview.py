@@ -827,6 +827,10 @@ def add_task(name):
 
 def check_daily_membership():
     assert visible(ADD_TASK) and not enabled(ADD_TASK)
+    add, select, clear = map(client_rect, (ADD_TASK, ALL, NONE))
+    assert add[2] < select[0] and select[2] < clear[0]
+    assert add[2] - add[0] <= round(40 * dpi_scale()) and read(ADD_TASK) == "添加任务"
+    assert max(abs(add[edge] - select[edge]) for edge in (1, 3)) <= 1, (add, select)
     assert all(visible(i) and enabled(i) for i in REMOVE_TASK)
     click(REMOVE_TASK[0])
     assert not visible(CHECK_LOGIN) and not visible(REMOVE_TASK[0])
@@ -939,6 +943,59 @@ def check_daily_scroll():
     assert all(visible(i) for i in TASKS + REMOVE_TASK) and not visible(TASK_SCROLL)
     task_pointer(0)
     passed("daily list scroll: wheel routing, partial deltas, name drag, scrollbar, bounds and resize")
+
+
+def check_task_text():
+    # WM_GETFONT returns a process-local handle. Use the same YaHei UI size
+    # as the application's regular font and wrap inside the actual child width.
+    scale = dpi_scale()
+    gdi = C.windll.gdi32
+    gdi.CreateFontW.restype = W.HANDLE
+    gdi.SelectObject.argtypes = [W.HDC, W.HANDLE]
+    gdi.SelectObject.restype = W.HANDLE
+    gdi.DeleteObject.argtypes = [W.HANDLE]
+    U.GetDC.restype = W.HDC
+    U.ReleaseDC.argtypes = [W.HWND, W.HDC]
+    U.DrawTextW.argtypes = [W.HDC, W.LPCWSTR, C.c_int, C.POINTER(W.RECT), W.UINT]
+    font = gdi.CreateFontW(-int(13 * scale + 0.5), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0,
+                           "Microsoft YaHei UI")
+    dc = U.GetDC(None)
+    old = gdi.SelectObject(dc, font)
+    assert font and dc and old
+    original = W.RECT()
+    assert U.GetWindowRect(window, C.byref(original))
+    def resize(w, h):
+        assert U.SetWindowPos(window, 0, 0, 0, w, h, 0x16)
+    w, h = original.right - original.left, original.bottom - original.top
+    try:
+        line = U.DrawTextW(dc, "字", -1, C.byref(W.RECT()), 0x400)
+        for i, name in enumerate(TASK_NAMES):
+            task_pointer(i)
+            for width, height in [(w, h), (round(1080 * scale), round(700 * scale))]:
+                resize(width, height)
+                rects, _, _ = check_visible_layout("task text " + name)
+                assert read(PANEL_TITLE) == "任务设置 · " + name
+                x1, y1, x2, y2 = rects[PANEL_DESC]
+                rect = W.RECT(0, 0, x2 - x1, 0)
+                # DT_CALCRECT | DT_NOPREFIX | DT_WORDBREAK | DT_EDITCONTROL
+                need = U.DrawTextW(dc, read(PANEL_DESC), -1, C.byref(rect), 0x2410)
+                assert 0 < need <= y2 - y1, (name, "clipped description", need, y2 - y1)
+                if DETAIL_BODY in rects:
+                    if i != 7:  # Longer help can scroll. Market instructions must fit above the options.
+                        send(DETAIL_BODY, 0x115, 7)  # WM_VSCROLL, SB_BOTTOM
+                    last = send(DETAIL_BODY, 0xD6, send(DETAIL_BODY, 0x0E) - 1)
+                    x, y = C.c_short(last).value, C.c_short(last >> 16).value
+                    left, top, right, bottom = rects[DETAIL_BODY]
+                    assert 0 <= x < right - left and 0 <= y <= bottom - top - line, (name, "last line", x, y)
+                    send(DETAIL_BODY, 0x115, 6)  # SB_TOP
+            resize(w, h)
+    finally:
+        gdi.SelectObject(dc, old)
+        gdi.DeleteObject(font)
+        U.ReleaseDC(None, dc)
+        resize(w, h)
+    task_pointer(0)
+    passed("all daily descriptions fit at default and minimum size, final detail lines reachable")
 
 
 def check_daily_rows():
@@ -1318,7 +1375,8 @@ def check_four_tabs():
     assert rects[TAB_DAILY][0] < rects[TAB_BATTLE][0] < rects[TAB_TOOLS][0] < rects[TAB_SETTINGS][0]
     boxes = [rects[i] for i, _ in labels]
     gaps = [b[0] - a[2] for a, b in zip(boxes, boxes[1:])]
-    assert all(g > 0 for g in gaps) and len(set(gaps)) == 1, gaps
+    assert min(gaps) > 0 and max(gaps) - min(gaps) <= 1, gaps
+    assert len({r[2] - r[0] for r in boxes}) == 1 and boxes[-1][2] > cw * 0.95
     assert visible(LOG) and not visible(BATTLE_TITLE) and not visible(TOOLS_TITLE)
 
     # 自动战斗: reuses the sortie controls and only runs the sortie request.
@@ -1418,17 +1476,21 @@ def test(adb, appdata):
     for a, b in [(CHECK_LOGIN, PANEL_TITLE)]:
         assert rects[a][2] <= rects[b][0], (rects[a], rects[b])
     assert rects[TASKS_TITLE][1] < rects[CHECK_LOGIN][1] and rects[TASKS_TITLE][2] <= rects[CHECK_LOGIN][2]
-    assert max(rects[i][2] for i in [CHECK_LOGIN, ALL, NONE]) < min(rects[i][0] for i in [PANEL_TITLE, PANEL_DESC, PATH_LABEL, PORT_LABEL, DONE_LABEL])
+    left = [CHECK_LOGIN, ADD_TASK, ALL, NONE, DONE_LABEL, LOGIN]
+    middle = [PANEL_TITLE, PANEL_DESC, PATH_LABEL, PORT_LABEL, DEVICES]
+    assert max(rects[i][2] for i in left) < min(rects[i][0] for i in middle)
+    assert rects[LOGIN][0] <= rects[DONE_LABEL][0] < rects[DONE_LABEL][2] <= rects[LOGIN][2] + 1
     assert max(rects[i][2] for i in [PANEL_TITLE, PANEL_DESC, DEVICES, PATH_LABEL, PATH, BROWSE, PORT_LABEL, PORT, CONNECT, REFRESH, DIAGNOSE, DONE_LABEL]) < rects[LOG][0]
     assert rects[PORT][3] <= rects[CONNECT][1], "port row sits above connection buttons"
     scale = dpi_scale()
-    assert rects[LOG][0] > rects[TAB_SETTINGS][0] and rects[LOG][3] > ch - round(110 * scale)
+    assert rects[LOG][0] < rects[TAB_SETTINGS][2] and rects[LOG][3] > ch - round(110 * scale)
     ys = [rects[i][1] for i in TASKS]
     gaps = [b - a for a, b in zip(ys, ys[1:])]
     assert ys == sorted(ys) and len(set(ys)) == len(TASKS) and max(gaps) - min(gaps) <= 1, (ys, gaps, cw, ch)
-    assert rects[HEADER][3] <= rects[TAB_DAILY][1], "tabs sit on their own row below the title"
+    assert not visible(HEADER) and rects[TAB_DAILY][1] <= round(8 * scale), "one navigation row below the native title"
     assert rects[LOGIN][1] >= rects[TAB_DAILY][3], "run task button sits in the bottom bar"
-    assert rects[LOGIN][2] > rects[LOG][0] and rects[LOGIN][1] > rects[LOG][3], "run task button sits below the log card"
+    assert rects[LOGIN][2] < rects[PANEL_TITLE][0] and rects[LOGIN][1] > rects[LOG][3]
+    assert rects[ALL][3] < rects[DONE_LABEL][1] < rects[LOGIN][1], "task actions, completion and run"
     assert rects[LOGIN][3] > ch - round(80 * scale) and rects[LOGIN][3] <= ch, "run task button lives in the footer bar"
     assert rects[TAB_DAILY][3] < rects[TASKS_TITLE][1] and rects[TAB_SETTINGS][3] < rects[TASKS_TITLE][1]
     assert visible(DEV_EMPTY) and ctrl_text(DEV_EMPTY) == "未发现设备，点击“刷新”重试" and not visible(DETAIL_BODY)
@@ -1498,7 +1560,7 @@ def test(adb, appdata):
     click(TAB_SETTINGS)
     assert visible(SETTINGS_TITLE) and not visible(SETTINGS_HELP) and ctrl_text(SETTINGS_TITLE) == "连接设置"
     settings_help = ctrl_text(SETTINGS_HELP)
-    assert "点击右下角“运行所选任务”" in settings_help and "仅运行出击" in settings_help
+    assert "点击左下角“运行所选任务”" in settings_help and "仅运行出击" in settings_help
     assert class_name(SETTINGS_HELP) == "Edit" and style(SETTINGS_HELP) & 0x800
     assert "顺序为 登录 → 公会 → 任务 → 打工 → 香肠伯 → 召唤 → 市集 → 出击" in settings_help
     assert "公会已加入时只确认每日免费签到收据并领取一次达标档位奖励，未加入或入口无响应时跳过公会并继续后续任务（不自动加入/申请/创建），不许愿、不捐献、不参与公会战。" in settings_help
@@ -2416,6 +2478,7 @@ def main():
                 wait(lambda: enabled(REFRESH) and Path(read(PATH)) == adb, "isolated restart")
 
             check_auto_detect(adb, pref, restart)
+            check_task_text()
             check_daily_rows()
             check_daily_membership()
             check_daily_empty()
