@@ -268,6 +268,44 @@ def select_device(index):
     assert send(DEVICES, LB_SETCURSEL, index) == index
     U.SendMessageW(window, 0x111, DEVICES | (1 << 16), handle(DEVICES))
 
+def check_port_alignment():
+    # The native combo decides its closed height after WM_SETFONT.
+    # It must line up with the other controls in the address row.
+    _, top, _, bottom = client_rect(PORT)
+    _, y1, _, y2 = client_rect(CONNECT)
+    assert abs((top + bottom) - (y1 + y2)) <= 2, ("port not centered", top, bottom, y1, y2)
+
+def check_port_choices():
+    # Exercise the real drop-down and keep editing independent of device selection.
+    assert send(PORT, 0x146) == 3  # CB_GETCOUNT
+    assert send(PORT, 0x154) >= round(28 * dpi_scale())  # CB_GETITEMHEIGHT
+    class ComboInfo(C.Structure):
+        _fields_ = [("size", W.DWORD), ("item", W.RECT), ("button", W.RECT),
+                    ("state", W.DWORD), ("combo", W.HWND), ("edit", W.HWND), ("list", W.HWND)]
+    info = ComboInfo()
+    info.size = C.sizeof(info)
+    assert U.GetComboBoxInfo(W.HWND(handle(PORT)), C.byref(info))
+    button = info.button
+    point = ((button.top + button.bottom) // 2 << 16) | ((button.left + button.right) // 2)
+    send(PORT, 0x201, 1, point)  # WM_LBUTTONDOWN on the actual combo arrow
+    send(PORT, 0x202, 0, point)
+    try:
+        assert send(PORT, 0x157)  # CB_GETDROPPEDSTATE
+        for index, port in enumerate(("15555", "15556", "16384")):
+            assert send(PORT, 0x14E, index) == index  # CB_SETCURSEL
+            assert read(PORT) == port
+        for key in (0x26, 0x0D):  # Up, Enter
+            assert U.PostMessageW(info.edit, 0x100, key, 0)
+            assert U.PostMessageW(info.edit, 0x101, key, 0)
+        wait(lambda: read(PORT) == "15556" and not send(PORT, 0x157), "confirm a port by keyboard")
+    finally:
+        send(PORT, 0x14F, 0)
+    edit(PORT, "23456")
+    assert read(PORT) == "23456" and not send(PORT, 0x157)
+    assert send(DEVICES, LB_GETCURSEL) == -1 and not enabled(LOGIN)
+    edit(PORT, "")
+    passed("native port choices, custom input and independent device selection")
+
 def list_text(index):
     length = send(DEVICES, LB_GETTEXTLEN, index)
     buf = C.create_unicode_buffer(length + 1)
@@ -1057,7 +1095,8 @@ def test(adb, appdata):
     assert class_name(DEVICES) == "ListBox"
     dev_style = style(DEVICES)
     assert dev_style & 0x1 and dev_style & 0x10 and dev_style & 0x40 and dev_style & 0x10000
-    assert class_name(PATH) == "Edit" and class_name(PORT) == "Edit"
+    assert class_name(PATH) == "Edit" and class_name(PORT) == "ComboBox"
+    assert style(PORT) & 3 == 2 and style(PORT) & 0x10000  # editable CBS_DROPDOWN, WS_TABSTOP
     for i, expected in [(SETTINGS_TITLE, "连接设置"), (SETTINGS_HELP_TITLE, "使用说明")]:
         assert ctrl_text(i) == expected
     passed("native control classes, owner-draw styles, tab stops and log memo semantics")
@@ -1156,6 +1195,7 @@ def test(adb, appdata):
     assert not visible(LOG) and read(LOG) == before_log and visible(DEVICES) and visible(DEV_LABEL)
     rects, _, _ = check_visible_layout("settings")
     assert rects[SETTINGS_TITLE][0] > rects[NAV_CONNECTION][2]
+    check_port_alignment()
     screenshot("ui-settings.png")
     click(NAV_HELP)
     assert visible(SETTINGS_HELP) and not visible(DEVICES) and not visible(PATH)
@@ -1186,6 +1226,7 @@ def test(adb, appdata):
     wait(lambda: enabled(REFRESH) and enabled(CONNECT), "refresh idle")
     assert visible(DEVICES) and not visible(DEV_EMPTY)
     passed("refresh lists four local devices without implicit selection")
+    check_port_choices()
 
     # Offline / unauthorized / old Android diagnostics, selected port update.
     select_device(0)
