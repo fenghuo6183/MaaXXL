@@ -101,6 +101,6 @@ Copy-Item -LiteralPath "$env:CARGO_TARGET_DIR\release\maa-xxl.exe" -Destination 
 - 登录流程不做账号密码或滑块自动登录：遇到平台会员登录表单、滑块验证或「已登入」提示会直接报错并暂停，请先在模拟器中手动登录后重试。
 - 界面壁纸选择后只记录图片路径到当前用户的 `%LOCALAPPDATA%\MaaXXL\wallpaper.txt`，不复制或上传图片；图片失效或点「恢复默认」后自动回到纯色背景。
 - 本项目不修改游戏存档、不绕过游戏校验；识别失败或还没接入的模式都会停下或禁用，不会偷偷退回固定坐标点击。
-- 本仓库原创代码与文档采用 [GNU Affero General Public License v3.0 only](LICENSE)（AGPL-3.0-only）开源，允许包括商业使用在内的使用与修改；分发、修改后再分发或通过网络向用户提供服务时，须遵守许可证要求提供对应源码，并保留 [LICENSE](LICENSE) 与 [NOTICE](NOTICE) 中的版权、许可和出处声明（MaaXXL，https://github.com/fenghuo6183/MaaXXL）。
-- 游戏素材、第三方参考项目与商标等权利仍归各自权利人，不在本许可证授权范围内；其来源与许可说明见素材库。
+- 本版本的原创代码与文档未附开源许可证。版权和项目出处见 [NOTICE](NOTICE)。
+- 游戏素材、第三方参考项目与商标等权利仍归各自权利人，其来源与许可说明见素材库。
 - 这是非官方的个人项目，和 XXL 官方没有关联。
