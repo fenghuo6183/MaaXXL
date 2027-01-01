@@ -2,7 +2,7 @@
 use maa_xxl::{
     adb::Frame,
     inspect::open_png,
-    pet::vision::{PetObservation, PetPage, PetVision},
+    pet::vision::{PetObservation, PetPage, PetVision, RoomAccess, RoomState},
 };
 use std::{
     fs,
@@ -239,7 +239,6 @@ fn settlement_requires_matching_edges_and_fill_on_the_right() {
     assert_eq!(stable(&mut v, &f).settlement, Unknown);
 }
 
-use maa_xxl::pet::vision::RoomState;
 impl Samples {
     fn working(&self, f: &mut Frame, row: usize) {
         let y = [381, 701, 1022][row];
@@ -283,20 +282,90 @@ fn all_three_slots_keep_independent_evidence_and_reject_conflicts() {
 }
 
 #[test]
+fn third_room_access_requires_fresh_evidence_after_each_change() {
+    use RoomAccess::{Locked, Open};
+    use RoomState::{Cleaning, Cultivating, Idle, Maxed, NotOpen};
+
+    let samples = Samples::new("third-access");
+    samples.marker("cleaning", 60, 22, 10);
+    samples.marker("bond_max", 89, 23, 11);
+    let mut v = samples.vision();
+    let mut base = samples.list();
+    samples.idle(&mut base, 0);
+    samples.working(&mut base, 1);
+
+    let mut locked = base.clone();
+    paint(&mut locked, [590, 833, 130, 43], [0; 3]);
+    samples.stamp(&mut locked, "locked", 335, 960);
+    let mut idle = base.clone();
+    samples.idle(&mut idle, 2);
+    let mut active = base.clone();
+    samples.working(&mut active, 2);
+    let mut cleaning = base.clone();
+    samples.stamp(&mut cleaning, "cleaning", 219, 1080);
+    let mut maxed = base.clone();
+    samples.stamp(&mut maxed, "bond_max", 355, 1080);
+    let mut conflict = locked.clone();
+    samples.working(&mut conflict, 2);
+
+    for large in [false, true] {
+        for (sample, state, access) in [
+            (&locked, NotOpen, Locked),
+            (&idle, Idle, Open),
+            (&active, Cultivating, Open),
+            (&cleaning, Cleaning, Open),
+            (&maxed, Maxed, Open),
+            (&base, RoomState::Unknown, RoomAccess::Unknown),
+            (&conflict, RoomState::Unknown, RoomAccess::Unknown),
+            (&active, Cultivating, Open),
+            (&locked, NotOpen, Locked),
+        ] {
+            let scaled;
+            let f = if large {
+                scaled = enlarge(sample);
+                &scaled
+            } else {
+                sample
+            };
+            let first = v.inspect_frame(f).unwrap();
+            assert_eq!(first, PetObservation::default());
+            assert_eq!(first.rooms[2].access(), RoomAccess::Unknown);
+            let next = v.inspect_frame(f).unwrap();
+            assert_eq!(next.page, PetPage::List);
+            assert_eq!(next.rooms, [Idle, Cultivating, state]);
+            assert_eq!(next.rooms.map(RoomState::access), [Open, Open, access]);
+        }
+    }
+}
+
+#[test]
 fn only_the_back_arrows_small_horizontal_animation_can_move_between_frames() {
     let samples = Samples::new("back-motion");
     let mut v = samples.vision();
     let mut frame = samples.list();
+    samples.working(&mut frame, 2);
     for (x, y, page) in [
         (4, 1195, PetPage::Unknown),
+        (8, 1195, PetPage::List),
+        (2, 1195, PetPage::List),
+        (8, 1195, PetPage::List),
+        (3, 1195, PetPage::List),
         (8, 1195, PetPage::List),
         (13, 1195, PetPage::Unknown),
         (13, 1196, PetPage::Unknown),
         (13, 1196, PetPage::List),
+        (8, 1196, PetPage::Unknown),
+        (2, 1196, PetPage::Unknown),
     ] {
         paint(&mut frame, [0, 1174, 87, 76], [0; 3]);
         blit(&mut frame, &asset("guild/nav_back.png"), x, y);
-        assert_eq!(v.inspect_frame(&frame).unwrap().page, page);
+        let result = v.inspect_frame(&frame).unwrap();
+        assert_eq!(result.page, page, "back arrow at ({x}, {y})");
+        if page == PetPage::List {
+            assert_eq!(result.rooms[2], RoomState::Cultivating);
+        } else {
+            assert_eq!(result, PetObservation::default());
+        }
     }
 }
 

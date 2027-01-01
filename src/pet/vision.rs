@@ -184,6 +184,26 @@ pub enum RoomState {
     Maxed,
 }
 
+/// Access observed on the list, independent of account type and PLAY balance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RoomAccess {
+    Unknown,
+    Locked,
+    Open,
+}
+
+impl RoomState {
+    /// An open room may still be idle or unavailable for a daily round.
+    /// A film strip without a positive room marker is inconclusive.
+    pub const fn access(self) -> RoomAccess {
+        match self {
+            Self::Unknown => RoomAccess::Unknown,
+            Self::NotOpen => RoomAccess::Locked,
+            Self::Idle | Self::Cultivating | Self::Cleaning | Self::Maxed => RoomAccess::Open,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SettlementState {
     #[default]
@@ -233,9 +253,12 @@ struct ListEvidence {
 
 impl ListEvidence {
     fn stable_with(&self, other: &Self) -> bool {
-        // The back arrow animates horizontally even on a settled list.
-        self.back.0.abs_diff(other.back.0) <= 4
-            && self.back.1 == other.back.1
+        // On native captures the arrow cycles from x=2 to x=8 at y=1195
+        // while the room strips and locks stay put. Keep the old bound elsewhere.
+        let in_cycle = |point: Point| matches!(point, (2..=8, 1195));
+        self.back.1 == other.back.1
+            && (self.back.0.abs_diff(other.back.0) <= 4
+                || (in_cycle(self.back) && in_cycle(other.back)))
             && self.title == other.title
             && self.width == other.width
             && self.films == other.films
