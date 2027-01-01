@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="432" height="48" viewBox="0 0 432 48">
+  <title>MaaXXL · Classic</title>
+  <defs>
+    <symbol id="maaxxl" viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round">
+      <polygon points="1,20 5.25,4.5 8.75,4.5 12,10.9 16.4,4.5 21.1,4.5 11.45,18.5 7.55,10.3 4.95,20" fill="currentColor"/>
+      <polygon points="14.05,20 20.15,11.15 23.25,20 19.4,20 18.9,17.95 17.45,20" fill="currentColor"/>
+    </symbol>
+    <symbol id="daily" viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round">
+      <polyline points="2,6 4,8 8,3.5" fill="none" stroke="currentColor" stroke-width="2"/>
+      <polyline points="12,6 22,6" fill="none" stroke="currentColor" stroke-width="2"/>
+      <polyline points="2,15 4,17 8,12.5" fill="none" stroke="currentColor" stroke-width="2"/>
+      <polyline points="12,15 22,15" fill="none" stroke="currentColor" stroke-width="2"/>
+    </symbol>
+    <symbol id="settings" viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round">
+      <polyline points="3,6 10,6" fill="none" stroke="currentColor" stroke-width="2"/>
+      <polyline points="16,6 21,6" fill="none" stroke="currentColor" stroke-width="2"/>
+      <circle cx="13" cy="6" r="2.8" fill="none" stroke="currentColor" stroke-width="1.85"/>
+      <polyline points="3,17 6,17" fill="none" stroke="currentColor" stroke-width="2"/>
+      <polyline points="12,17 21,17" fill="none" stroke="currentColor" stroke-width="2"/>
+      <circle cx="9" cy="17" r="2.8" fill="none" stroke="currentColor" stroke-width="1.85"/>
+    </symbol>
+    <symbol id="tick" viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round">
+      <polyline points="4.25,12.2 9.5,17.4 20.1,6.5" fill="none" stroke="currentColor" stroke-width="2.65"/>
+    </symbol>
+    <symbol id="play" viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round">
+      <polygon points="6,3.3 21,12 6,20.7" fill="currentColor"/>
+    </symbol>
+    <symbol id="play-outline" viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round">
+      <polyline points="5.7,3.65 20,12 5.7,20.35 5.7,3.65" fill="none" stroke="currentColor" stroke-width="1.95"/>
+    </symbol>
+    <symbol id="clear-log" viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round">
+      <polyline points="3,7 21,7" fill="none" stroke="currentColor" stroke-width="2"/>
+      <polyline points="9,4 15,4" fill="none" stroke="currentColor" stroke-width="2"/>
+      <polyline points="5,7 6.6,20.5 17.4,20.5 19,7" fill="none" stroke="currentColor" stroke-width="1.7"/>
+      <polyline points="10,10.5 10,17" fill="none" stroke="currentColor" stroke-width="1.55"/>
+      <polyline points="14,10.5 14,17" fill="none" stroke="currentColor" stroke-width="1.55"/>
+    </symbol>
+    <symbol id="available" viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="12" cy="12" r="9.5" fill="none" stroke="currentColor" stroke-width="1.9"/>
+      <polyline points="7.4,12 10.7,15.3 16.6,8.8" fill="none" stroke="currentColor" stroke-width="2.1"/>
+    </symbol>
+    <symbol id="route" viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="5" cy="6" r="2.5" fill="none" stroke="currentColor" stroke-width="1.9"/>
+      <circle cx="19" cy="18" r="2.5" fill="none" stroke="currentColor" stroke-width="1.9"/>
+      <polyline points="7.6,6 13,6 13,12 10,12 10,18 16.25,18" fill="none" stroke="currentColor" stroke-width="1.9"/>
+    </symbol>
+  </defs>
+  <use href="#maaxxl" x="8" y="8" width="32" height="32" color="#0B508B"/>
+  <use href="#daily" x="56" y="8" width="32" height="32" color="#0B508B"/>
+  <use href="#settings" x="104" y="8" width="32" height="32" color="#0B508B"/>
+  <use href="#tick" x="152" y="8" width="32" height="32" color="#0B508B"/>
+  <use href="#play" x="200" y="8" width="32" height="32" color="#0B508B"/>
+  <use href="#play-outline" x="248" y="8" width="32" height="32" color="#0B508B"/>
+  <use href="#clear-log" x="296" y="8" width="32" height="32" color="#0B508B"/>
+  <use href="#available" x="344" y="8" width="32" height="32" color="#0B508B"/>
+  <use href="#route" x="392" y="8" width="32" height="32" color="#0B508B"/>
+</svg>
