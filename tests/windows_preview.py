@@ -809,6 +809,41 @@ def task_pointer(i, checkbox=False):
     U.SendMessageW(target, 0x202, 0, point)
 
 
+ADD_TASK = 330
+REMOVE_TASK = list(range(332, 341))
+
+
+def add_task(name):
+    assert visible(ADD_TASK) and enabled(ADD_TASK)
+    label = C.create_unicode_buffer(name)
+    index = send(ADD_TASK, 0x158, -1, C.addressof(label))  # CB_FINDSTRINGEXACT
+    assert index > 0, (name, index)
+    assert send(ADD_TASK, 0x14E, index) == index
+    U.SendMessageW(window, 0x111, ADD_TASK | (9 << 16), handle(ADD_TASK))  # CBN_SELENDOK
+
+
+def check_daily_membership():
+    assert visible(ADD_TASK) and not enabled(ADD_TASK)
+    assert all(visible(i) and enabled(i) for i in REMOVE_TASK)
+    click(REMOVE_TASK[0])
+    assert not visible(CHECK_LOGIN) and not visible(REMOVE_TASK[0])
+    assert read(PANEL_TITLE) == "任务设置 · 公会"
+    assert not send(CHECK_LOGIN, BM_GETCHECK) and "（0）" in read(LOGIN)
+    assert send(ADD_TASK, 0x146) == 2  # placeholder plus one absent task
+    click(ALL)
+    assert not send(CHECK_LOGIN, BM_GETCHECK) and "（7）" in read(LOGIN)
+    assert "登录" not in read(RUN_STATUS).split("执行顺序")[-1]
+    check_visible_layout("daily-one-removed")
+    screenshot("daily-removed.png")
+    click(NONE)
+    add_task("登录")
+    assert visible(CHECK_LOGIN) and not send(CHECK_LOGIN, BM_GETCHECK)
+    assert not enabled(ADD_TASK) and read(PANEL_TITLE) == "任务设置 · 登录"
+    assert client_rect(CHECK_LOGIN)[1] < client_rect(CHECK_GUILD)[1]
+    task_pointer(0, checkbox=True)
+    passed("daily list: removing unchecks and excludes from select-all, adding restores one unchecked row")
+
+
 def check_daily_rows():
     assert not any(U.GetDlgItem(window, i) for i in range(305, 314)), "extra row action buttons"
     assert not any(word in read(i) for i in all_child_ids() if visible(i)
@@ -2280,6 +2315,7 @@ def main():
 
             check_auto_detect(adb, pref, restart)
             check_daily_rows()
+            check_daily_membership()
             check_settings_navigation()
             check_wallpaper_recovery(sdk, appdata, restart)
             task_pointer(2)

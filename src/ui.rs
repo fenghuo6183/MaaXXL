@@ -179,7 +179,11 @@ const APPLICATION: usize = 326;
 const ROLE: usize = 327;
 const APP_LABEL: usize = 328;
 const ROLE_LABEL: usize = 329;
-const CONTROL_LIMIT: usize = 330;
+const ADD_TASK: usize = 330;
+const REMOVE_TASK: usize = 332;
+const CONTROL_LIMIT: usize = REMOVE_TASK + TASK_CONTROLS.len();
+const NO_TASK: usize = TASK_CONTROLS.len();
+mod daily_list;
 mod targets;
 const TASK_CONTROLS: [usize; 9] = [
     CHECK_LOGIN,
@@ -434,13 +438,6 @@ fn task_check_id(index: usize) -> Option<usize> {
         8 => Some(CHECK_SAUSAGE),
         _ => None,
     }
-}
-
-fn runnable_count(mode: SortieMode) -> usize {
-    RUN_ORDER
-        .into_iter()
-        .filter(|&i| task_check_id(i).is_some_and(check_state) && (i != 3 || mode.available()))
-        .count()
 }
 
 fn detail_text(task: &Task) -> String {
@@ -1206,6 +1203,7 @@ struct App {
     tab: Cell<u8>,
     settings_section: Cell<usize>,
     focus_task: Cell<usize>,
+    daily: daily_list::DailyList,
     sortie_mode: Cell<SortieMode>,
     sortie_difficulty: Cell<StoryDifficulty>,
     devices: RefCell<Vec<Device>>,
@@ -1291,6 +1289,7 @@ pub fn run() -> Result<(), String> {
             tab: Cell::new(0),
             settings_section: Cell::new(NAV_CONNECTION),
             focus_task: Cell::new(0),
+            daily: daily_list::DailyList::default(),
             sortie_mode: Cell::new(SortieMode::Activity),
             sortie_difficulty: Cell::new(StoryDifficulty::Normal),
             devices: RefCell::default(),
@@ -1675,6 +1674,7 @@ impl App {
             (OPT_GOLD_50, w!("BUTTON"), "50%OFF 金酒铃", button),
             (OPT_COIN_SILVER, w!("BUTTON"), "金币 银酒铃", button),
             (OPT_COIN_GOLD, w!("BUTTON"), "金币 金酒铃", button),
+            (ADD_TASK, w!("COMBOBOX"), "", dropdown),
             (ALL, w!("BUTTON"), "全选", button),
             (NONE, w!("BUTTON"), "清空", button),
             (DONE_LABEL, w!("STATIC"), DONE_LABEL_TEXT, SS_NOPREFIX),
@@ -1716,7 +1716,8 @@ impl App {
             (WALLPAPER_BROWSE, w!("BUTTON"), "选择图片", button),
             (WALLPAPER_CLEAR, w!("BUTTON"), "恢复默认", button),
         ];
-        for (id, class, text, style) in items {
+        let remove = (REMOVE_TASK..CONTROL_LIMIT).map(|id| (id, w!("BUTTON"), "移除", button));
+        for (id, class, text, style) in items.into_iter().chain(remove) {
             let child = CreateWindowExW(
                 0,
                 class,
@@ -1741,6 +1742,10 @@ impl App {
         self.apply_fonts();
         self.apply_metrics();
         self.init_picker();
+        for (i, task) in TASKS.iter().enumerate() {
+            self.set(REMOVE_TASK + i, &format!("移除{}", task.name));
+        }
+        self.refresh_add_task();
         SendMessageW(self.control(CHECK_LOGIN), BM_SETCHECK, BST_CHECKED, 0);
         let auto = load_auto_detect();
         set_check_state(AUTO_DETECT, auto);
@@ -1777,8 +1782,10 @@ impl App {
             visible[LOG] = true;
             visible[CLEAR] = true;
             visible[TASKS_TITLE] = true;
-            for id in TASK_CONTROLS {
-                visible[id] = true;
+            visible[ADD_TASK] = true;
+            for index in self.daily.indices() {
+                visible[TASK_CONTROLS[index]] = true;
+                visible[REMOVE_TASK + index] = true;
             }
             visible[ALL] = true;
             visible[NONE] = true;
@@ -1793,7 +1800,7 @@ impl App {
                 }
                 visible[DEVICES] = true;
                 visible[DEV_EMPTY] = self.devices.borrow().is_empty();
-            } else {
+            } else if self.focus_task.get() != NO_TASK {
                 visible[DETAIL_BODY] = true;
                 if self.focus_task.get() == 7 {
                     for id in MARKET_OPTION_IDS {
@@ -1971,7 +1978,18 @@ impl App {
     }
 
     unsafe fn set_focus_task(&self, index: usize) {
-        if index >= TASKS.len() {
+        if index == NO_TASK {
+            self.focus_task.set(NO_TASK);
+            self.set(PANEL_TITLE, "任务列表为空");
+            self.set(
+                PANEL_DESC,
+                "在左侧“添加任务”中选择任务，再勾选本次要运行的项目。",
+            );
+            self.layout();
+            self.enable_actions();
+            return;
+        }
+        if !self.daily.includes(index) {
             return;
         }
         self.focus_task.set(index);
@@ -2311,28 +2329,7 @@ impl App {
 
     unsafe fn layout_daily(&self, w: i32, h: i32) {
         let g = Geometry::new(w, h);
-        self.place(
-            TASKS_TITLE,
-            B4 {
-                x: g.left.x + 18,
-                y: g.tasks_title_y,
-                w: g.left.w - 36 - 56,
-                h: 26,
-            },
-        );
-        let mut row_y = g.rows_y;
-        for id in TASK_CONTROLS {
-            self.place(
-                id,
-                B4 {
-                    x: g.left.x + 10,
-                    y: row_y,
-                    w: g.left.w - 20,
-                    h: g.row_h,
-                },
-            );
-            row_y += g.row_step;
-        }
+        self.layout_daily_list(&g);
         self.place(ALL, g.all);
         self.place(NONE, g.none);
         self.place(
@@ -3025,8 +3022,10 @@ impl App {
         if !gp.is_null() {
             gp_card(gp, rect_of(g.left));
             gp_card(gp, rect_of(g.middle));
-            let chip_bg = if supported { ACCENT_SOFT } else { PILL_BG };
-            gp_round_rect(gp, chip, 12.0, Some((chip_bg, 255)), None);
+            if focus != NO_TASK {
+                let chip_bg = if supported { ACCENT_SOFT } else { PILL_BG };
+                gp_round_rect(gp, chip, 12.0, Some((chip_bg, 255)), None);
+            }
             if focus == 0 {
                 gp_round_rect(
                     gp,
@@ -3069,7 +3068,7 @@ impl App {
                     CARD,
                     1.8,
                 );
-            } else {
+            } else if focus != NO_TASK {
                 gp_round_rect(
                     gp,
                     rect_of(g.detail_box),
@@ -3085,15 +3084,18 @@ impl App {
             hdc,
             &format!("已选 {checked}"),
             RECT {
-                left: g.left.right() - 18 - 60,
+                left: g.left.x + 95,
                 top: g.tasks_title_y,
-                right: g.left.right() - 18,
+                right: g.left.right() - 111,
                 bottom: g.tasks_title_y + 26,
             },
             MUTED,
             self.fonts().small_bold,
             DT_RIGHT | DT_VCENTER | DT_SINGLELINE,
         );
+        if focus == NO_TASK {
+            return;
+        }
         let (fg, label) = if supported {
             (ACCENT_DARK, "已接入")
         } else {
@@ -3316,6 +3318,23 @@ impl App {
             self.draw_settings_nav(ds, id);
         } else if id == CHECK_LOGIN || CHECK_TASKS.contains(&id) {
             self.draw_check_item(ds, id);
+        } else if (REMOVE_TASK..CONTROL_LIMIT).contains(&id) {
+            let enabled = ds.itemState & ODS_DISABLED_RAW == 0;
+            let color = if !enabled {
+                DISABLED_TEXT
+            } else if ds.itemState & ODS_SELECTED_RAW != 0 {
+                ACCENT_DEEP
+            } else {
+                MUTED
+            };
+            draw_text(
+                ds.hDC,
+                "移除",
+                ds.rcItem,
+                color,
+                self.fonts().small,
+                DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+            );
         } else if id == AUTO_DETECT || MARKET_OPTION_IDS.contains(&id) {
             self.draw_checkbox(ds, id);
         } else {
@@ -3950,8 +3969,9 @@ impl App {
                 .unwrap_or_else(|| "请先选择就绪设备".into());
             format!("{target}    设备工具\r\n刷新、连接并诊断本机 MuMu 实例")
         } else {
-            let names = RUN_ORDER
-                .into_iter()
+            let names = self
+                .daily
+                .runnable()
                 .filter(|&i| task_check_id(i).is_some_and(check_state))
                 .map(|i| TASKS[i].name)
                 .collect::<Vec<_>>();
@@ -3981,16 +4001,12 @@ impl App {
 
     unsafe fn enable_actions(&self) {
         let idle = self.pending.borrow().is_none();
-        for id in TASK_CONTROLS.into_iter().chain(MARKET_OPTION_IDS).chain([
-            ALL,
-            NONE,
-            CONNECT,
-            PORT,
-            PATH,
-            BROWSE,
-            DEVICES,
-            AUTO_DETECT,
-        ]) {
+        self.enable_daily_list(idle);
+        for id in
+            MARKET_OPTION_IDS
+                .into_iter()
+                .chain([CONNECT, PORT, PATH, BROWSE, DEVICES, AUTO_DETECT])
+        {
             EnableWindow(self.control(id), idle as i32);
         }
         EnableWindow(self.control(WALLPAPER_BROWSE), idle as i32);
@@ -4008,7 +4024,7 @@ impl App {
         let sortie_mode = self.sortie_mode.get();
         let on_daily = self.tab.get() == PAGE_DAILY;
         let on_battle = self.tab.get() == PAGE_BATTLE;
-        let count = runnable_count(sortie_mode);
+        let count = self.daily.runnable_count(sortie_mode);
         let runnable = count > 0 && (!check_state(CHECK_SORTIE) || sortie_mode.available());
         self.set(LOGIN, &format!("运行所选任务（{count}）"));
         EnableWindow(
@@ -4204,7 +4220,16 @@ impl App {
                 self.append_log(&text);
                 self.enable_actions();
             }
+            (ADD_TASK, CBN_SELENDOK) if self.tab.get() == PAGE_DAILY => self.add_task(),
+            (id, 0)
+                if (REMOVE_TASK..CONTROL_LIMIT).contains(&id) && self.tab.get() == PAGE_DAILY =>
+            {
+                self.remove_task(id - REMOVE_TASK);
+            }
             (id, 0) if id == CHECK_LOGIN || CHECK_TASKS.contains(&id) => {
+                if !task_index(id).is_some_and(|i| self.daily.includes(i)) {
+                    return;
+                }
                 if id == CHECK_LOGIN
                     || id == CHECK_GUILD
                     || id == CHECK_SORTIE
@@ -4229,7 +4254,7 @@ impl App {
                     };
                     let text = if checked {
                         format!("已勾选“{name}”。")
-                    } else if runnable_count(self.sortie_mode.get()) > 0 {
+                    } else if self.daily.runnable_count(self.sortie_mode.get()) > 0 {
                         format!("已取消勾选“{name}”；其他已勾选任务仍会继续执行。")
                     } else {
                         format!("已取消勾选“{name}”；运行任务已禁用。")
@@ -4238,40 +4263,18 @@ impl App {
                 }
                 self.set_focus_task(task_index(id).unwrap_or(0));
             }
-            (ALL, 0) => {
-                for id in [
-                    CHECK_LOGIN,
-                    CHECK_GUILD,
-                    CHECK_SORTIE,
-                    CHECK_WORK,
-                    CHECK_SUMMON,
-                    CHECK_QUEST,
-                    CHECK_MARKET,
-                    CHECK_SAUSAGE,
-                ] {
-                    set_check_state(id, true);
-                    InvalidateRect(self.control(id), ptr::null(), 1);
+            (ALL | NONE, 0) => {
+                let mut names = Vec::new();
+                for index in self.daily.runnable() {
+                    let check = TASK_CONTROLS[index];
+                    set_check_state(check, id == ALL);
+                    names.push(TASKS[index].name);
                 }
-                self.append_log(
-                    "已全选可执行任务（登录、公会、任务、打工、香肠伯、召唤、市集、出击）。",
-                );
-                self.enable_actions();
-            }
-            (NONE, 0) => {
-                for id in [
-                    CHECK_LOGIN,
-                    CHECK_GUILD,
-                    CHECK_SORTIE,
-                    CHECK_WORK,
-                    CHECK_SUMMON,
-                    CHECK_QUEST,
-                    CHECK_MARKET,
-                    CHECK_SAUSAGE,
-                ] {
-                    set_check_state(id, false);
-                    InvalidateRect(self.control(id), ptr::null(), 1);
+                if id == ALL && !names.is_empty() {
+                    self.append_log(&format!("已全选可执行任务（{}）。", names.join("、")));
+                } else if id == NONE {
+                    self.append_log("已清空任务勾选。");
                 }
-                self.append_log("已清空任务勾选。");
                 self.enable_actions();
             }
             (id, 0) if mode_from_control(id).is_some() => {
@@ -4439,7 +4442,7 @@ impl App {
 
     unsafe fn build_checked_requests(&self, device: &Device) -> Result<Vec<Request>, String> {
         let mut requests = Vec::new();
-        for index in RUN_ORDER {
+        for index in self.daily.runnable() {
             let Some(check) = task_check_id(index) else {
                 continue;
             };
