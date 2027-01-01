@@ -7,6 +7,7 @@ pub mod market;
 pub mod pet;
 pub mod ports;
 pub mod quest;
+pub mod queue_order;
 pub mod sausage;
 pub mod sortie;
 pub mod story;
