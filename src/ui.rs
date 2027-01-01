@@ -57,7 +57,7 @@ use windows_sys::{
                 SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
             },
             Input::KeyboardAndMouse::{
-                EnableWindow, GetKeyState, IsWindowEnabled, SetFocus, VK_SHIFT, VK_TAB,
+                EnableWindow, GetFocus, GetKeyState, IsWindowEnabled, SetFocus, VK_SHIFT, VK_TAB,
             },
             WindowsAndMessaging::*,
         },
@@ -192,7 +192,7 @@ const BG: u32 = rgb(242, 245, 242);
 const CARD: u32 = rgb(255, 255, 255);
 const INK: u32 = rgb(19, 28, 23);
 const INK_2: u32 = rgb(76, 90, 83);
-const MUTED: u32 = rgb(94, 109, 101);
+const MUTED: u32 = rgb(76, 90, 83);
 const FAINT: u32 = rgb(180, 191, 185);
 const ACCENT: u32 = rgb(14, 107, 76);
 const ACCENT_DARK: u32 = rgb(11, 91, 64);
@@ -210,8 +210,8 @@ const WARN_DOT: u32 = rgb(208, 138, 22);
 const WARN_SOFT: u32 = rgb(251, 240, 217);
 // Glass composition over the Pine Mist canvas / user wallpaper.
 const GLASS_VEIL: u8 = 108;
-const GLASS_BAR: u8 = 198;
-const GLASS_CARD: u8 = 196;
+const GLASS_BAR: u8 = 216;
+const GLASS_CARD: u8 = 216;
 const GLASS_BORDER: u8 = 205;
 
 const LOGIN_DESC: &str = "打开 XXL，等待开场动画结束；如出现版本更新确认，只点击确认更新，然后点击标题画面 TAP TO START 进入游戏大厅并停在大厅；若弹出「主页推荐」公告（底部有「今日不再显示」），未勾选时先点复选框，再点左下角返回按钮关闭弹窗；若填写并保存了账号密码，遇到平台会员登录表单或滑块验证时会自动用账号密码登录；未填写账号密码或出现已登入提示时直接报错并暂停。";
@@ -672,8 +672,8 @@ impl Geometry {
         let rows_y = top + 54;
         let all_y = bottom - 12 - 34;
         let rows = TASK_CONTROLS.len() as i32;
-        let avail = (all_y - 10 - rows_y).max(rows * 40);
-        let row_step = (avail / rows).clamp(40, 60);
+        let avail = all_y - 10 - rows_y;
+        let row_step = (avail / rows).clamp(37, 60);
         let row_h = (row_step - 6).max(34);
         let bw = (left.w - 24 - 8) / 2;
         let all = B4 {
@@ -776,8 +776,8 @@ impl Geometry {
             w: 84,
             h: 36,
         };
-        let dev_label_y = top + 98;
-        let dev_box_y = top + 120;
+        let dev_box_y = (top + 120).min(path_label_y - 10 - 46);
+        let dev_label_y = dev_box_y - 22;
         let dev_box_h = (path_label_y - 10 - dev_box_y).max(24);
         let dev_box = B4 {
             x: middle.x + 22,
@@ -1166,6 +1166,7 @@ struct App {
     log_lines: RefCell<Vec<String>>,
     wallpaper: RefCell<Option<Wallpaper>>,
     wallpaper_version: Cell<u32>,
+    wallpaper_saved: Cell<bool>,
     scene: RefCell<Option<SceneCache>>,
 }
 
@@ -1247,6 +1248,7 @@ pub fn run() -> Result<(), String> {
             log_lines: RefCell::default(),
             wallpaper: RefCell::default(),
             wallpaper_version: Cell::new(0),
+            wallpaper_saved: Cell::new(false),
             scene: RefCell::default(),
         };
         if let Err(e) = app.create_controls() {
@@ -1294,7 +1296,10 @@ pub fn run() -> Result<(), String> {
             if msg.message == WM_KEYDOWN {
                 if msg.wParam == VK_TAB as usize {
                     // Multiline EDIT controls claim Tab even when read-only.
-                    if msg.hwnd == app.control(LOG) || msg.hwnd == app.control(DETAIL_BODY) {
+                    if [LOG, DETAIL_BODY, SETTINGS_HELP]
+                        .iter()
+                        .any(|&id| msg.hwnd == app.control(id))
+                    {
                         let backward = GetKeyState(VK_SHIFT as i32) < 0;
                         let next = GetNextDlgTabItem(hwnd, msg.hwnd, backward.into());
                         if !next.is_null() {
@@ -1562,9 +1567,9 @@ impl App {
             (SETTINGS_HELP_TITLE, w!("STATIC"), "使用说明", 0),
             (
                 SETTINGS_HELP,
-                w!("STATIC"),
-                "1. 在 MuMu 中开启本机 ADB 调试。\r\n2. 保持 ADB 路径为 MuMu 自带的 adb.exe。\r\n3. 端口默认留空，自动匹配正在运行的实例；多开时可手动填写后点击“连接端口”。\r\n4. 在“日常”页勾选任务（可多选）后点击“运行任务”，顺序为 登录 → 公会 → 任务 → 打工 → 香肠伯 → 召唤 → 市集 → 出击，任一失败即停；市集付费项按需勾选，召唤与香肠伯仅用每日免费次数；公会只确认每日免费签到收据并领取一次达标档位奖励，不许愿、不捐献、不参与公会战。\r\n5. 出击需在任务设置中选择模式与关卡（主线普通刷升级材料、困难刷角色碎片，留空自动选已解锁关卡；支线刷果冻工坊 LV1；活动速通「出包-4」）。\r\n6. “登录”下可保存账号密码（Windows DPAPI 加密，仅当前用户可解），遇滑块验证或已登入提示会暂停。\r\n7. 过程与结果记录在右侧“运行日志”中，可随时清空。",
-                SS_NOPREFIX,
+                w!("EDIT"),
+                "1. 在 MuMu 中开启本机 ADB 调试。\r\n2. 保持 ADB 路径为 MuMu 自带的 adb.exe。\r\n3. 端口默认留空，自动匹配正在运行的实例；多开时可手动填写后点击“连接端口”。\r\n4. 在“日常”页用“选择设备”核对实例，用“查看设置”浏览。勾选任务后点击右下角“运行所选任务”，顺序为 登录 → 公会 → 任务 → 打工 → 香肠伯 → 召唤 → 市集 → 出击，任一失败即停；市集付费项按需勾选，召唤与香肠伯仅用每日免费次数；公会只确认每日免费签到收据并领取一次达标档位奖励，不许愿、不捐献、不参与公会战。\r\n5. “仅运行出击”只执行当前出击。请先选择模式与关卡（主线普通刷升级材料、困难刷角色碎片，留空自动选已解锁关卡；支线刷果冻工坊 LV1；活动速通「出包-4」）。\r\n6. “登录”下可保存账号密码（Windows DPAPI 加密，仅当前用户可解），遇滑块验证或已登入提示会暂停。\r\n7. 运行时锁定设备和任务设置。清空右侧日志不影响执行，底栏仍显示本轮进度。",
+                memo,
             ),
             (DETAIL_BODY, w!("EDIT"), "", memo),
             (
@@ -2169,7 +2174,7 @@ impl App {
             B4 {
                 x: card.x + 24,
                 y: card.y + 224,
-                w: 200,
+                w: card.w - 48,
                 h: 20,
             },
         );
@@ -2761,9 +2766,7 @@ impl App {
         let id = ds.CtlID as usize;
         if id == DEVICES {
             self.draw_list_item(ds);
-            return;
-        }
-        if matches!(id, TAB_DAILY | TAB_SETTINGS) {
+        } else if matches!(id, TAB_DAILY | TAB_SETTINGS) {
             self.draw_tab_item(ds, id);
         } else if id == CHECK_LOGIN || CHECK_TASKS.contains(&id) {
             self.draw_check_item(ds, id);
@@ -2771,6 +2774,27 @@ impl App {
             self.draw_market_option(ds, id);
         } else {
             self.draw_button_item(ds, id);
+        }
+        // Keep keyboard focus distinct from both the viewed row and its check mark.
+        if ds.hwndItem == GetFocus() && (id != DEVICES || ds.itemState & 0x0010 != 0) {
+            let gp = gfx(ds.hDC);
+            if !gp.is_null() {
+                let r = ds.rcItem;
+                let color = if id == LOGIN { CARD } else { rgb(31, 69, 135) };
+                gp_round_rect(
+                    gp,
+                    RECT {
+                        left: r.left + 2,
+                        top: r.top + 2,
+                        right: r.right - 2,
+                        bottom: r.bottom - 2,
+                    },
+                    7.0,
+                    None,
+                    Some((color, 255, 2.0)),
+                );
+                GdipDeleteGraphics(gp);
+            }
         }
     }
 
@@ -3217,51 +3241,72 @@ impl App {
     }
 
     unsafe fn init_wallpaper(&self) {
-        let path = load_wallpaper_config();
-        if path.is_empty() {
-            self.set(WALLPAPER_PATH, "");
+        let Some(file) = wallpaper_config_path() else {
             return;
-        }
-        if let Some(w) = load_wallpaper_bitmap(&path) {
-            *self.wallpaper.borrow_mut() = Some(w);
+        };
+        let text = match std::fs::read_to_string(file) {
+            Ok(value) => value.trim().to_owned(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+            Err(_) => String::new(),
+        };
+        self.wallpaper_saved.set(true);
+        self.set(WALLPAPER_PATH, &text);
+        if let Some(wall) = load_wallpaper_bitmap(&text) {
+            self.wallpaper.replace(Some(wall));
             self.wallpaper_version.set(1);
+        } else {
+            self.set(WALLPAPER_LABEL, "界面壁纸 · 原图片不可用，当前显示默认背景");
+            self.set(WALLPAPER_BROWSE, "重新选择");
+            self.append_log("原图片不可用，已显示默认背景。请重新选择图片或恢复默认。");
         }
-        self.set(WALLPAPER_PATH, &path);
+        self.enable_actions();
     }
 
     unsafe fn set_wallpaper(&self, path: Option<PathBuf>) {
-        match path {
-            Some(path) => {
-                let text = path.to_string_lossy().to_string();
-                if let Some(w) = load_wallpaper_bitmap(&text) {
-                    if let Some(old) = self.wallpaper.borrow_mut().take() {
-                        if !old.bitmap.is_null() {
-                            GdipDisposeImage(old.bitmap);
-                        }
-                    }
-                    *self.wallpaper.borrow_mut() = Some(w);
-                    self.wallpaper_version
-                        .set(self.wallpaper_version.get().wrapping_add(1));
-                    self.set(WALLPAPER_PATH, &text);
-                    save_wallpaper_config(&text);
-                    self.append_log(&format!("已设置界面壁纸：{text}"));
-                } else {
-                    self.append_log(&format!("无法读取所选图片，已保留原壁纸：{text}"));
-                }
-            }
-            None => {
-                if let Some(old) = self.wallpaper.borrow_mut().take() {
-                    if !old.bitmap.is_null() {
-                        GdipDisposeImage(old.bitmap);
-                    }
-                }
-                self.wallpaper_version
-                    .set(self.wallpaper_version.get().wrapping_add(1));
-                self.set(WALLPAPER_PATH, "");
-                save_wallpaper_config("");
-                self.append_log("已恢复默认背景。");
-            }
+        let text = path
+            .as_deref()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let new_wallpaper = if path.is_some() {
+            let Some(wall) = load_wallpaper_bitmap(&text) else {
+                self.append_log("无法读取所选图片，已保留原壁纸。");
+                return;
+            };
+            Some(wall)
+        } else {
+            None
+        };
+        let saved = save_wallpaper_config(&text).is_ok();
+        if !saved && path.is_none() {
+            self.set(WALLPAPER_LABEL, "界面壁纸 · 未能清除保存记录，请重试");
+            self.append_log("未能清除壁纸记录，已保留当前背景。请重试“恢复默认”。");
+            return;
         }
+        if saved {
+            self.wallpaper_saved.set(path.is_some());
+        }
+        if let Some(old) = self.wallpaper.replace(new_wallpaper) {
+            GdipDisposeImage(old.bitmap);
+        }
+        self.wallpaper_version
+            .set(self.wallpaper_version.get().wrapping_add(1));
+        self.set(WALLPAPER_PATH, &text);
+        self.set(WALLPAPER_BROWSE, "选择图片");
+        self.set(
+            WALLPAPER_LABEL,
+            if saved {
+                "界面壁纸"
+            } else {
+                "界面壁纸 · 本次有效，未能保存"
+            },
+        );
+        self.append_log(if !saved {
+            "壁纸本次有效，未能保存。请检查配置目录后重新选择。"
+        } else if path.is_some() {
+            "已设置并保存界面壁纸。"
+        } else {
+            "已恢复默认背景。"
+        });
         self.enable_actions();
         let _ = RedrawWindow(
             self.hwnd,
@@ -3341,7 +3386,7 @@ impl App {
         EnableWindow(self.control(WALLPAPER_BROWSE), idle as i32);
         EnableWindow(
             self.control(WALLPAPER_CLEAR),
-            (idle && self.wallpaper.borrow().is_some()) as i32,
+            (idle && (self.wallpaper_saved.get() || self.wallpaper.borrow().is_some())) as i32,
         );
         let selected = self.selected();
         self.update_status(selected.as_ref());
@@ -4309,25 +4354,31 @@ fn wallpaper_config_path() -> Option<PathBuf> {
     Some(PathBuf::from(base).join("MaaXXL").join("wallpaper.txt"))
 }
 
-fn load_wallpaper_config() -> String {
-    wallpaper_config_path()
-        .and_then(|p| std::fs::read_to_string(p).ok())
-        .map(|s| s.trim().to_string())
-        .unwrap_or_default()
-}
-
-fn save_wallpaper_config(path: &str) {
-    let Some(file) = wallpaper_config_path() else {
-        return;
+fn save_wallpaper_config(path: &str) -> std::io::Result<()> {
+    use std::{
+        fs,
+        io::{Error, ErrorKind, Write},
     };
+    let file = wallpaper_config_path().ok_or_else(|| Error::other("找不到配置目录"))?;
     if path.is_empty() {
-        let _ = std::fs::remove_file(&file);
-        return;
+        return match fs::remove_file(file) {
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+            result => result,
+        };
     }
     if let Some(dir) = file.parent() {
-        let _ = std::fs::create_dir_all(dir);
-        let _ = std::fs::write(&file, path);
+        fs::create_dir_all(dir)?;
     }
+    // Only replace an existing preference after a complete write.
+    let temp = file.with_extension(format!("{}.tmp", std::process::id()));
+    let mut out = fs::File::create_new(&temp)?;
+    let result = out.write_all(path.as_bytes()).and_then(|_| out.sync_all());
+    drop(out);
+    let result = result.and_then(|_| fs::rename(&temp, file));
+    if result.is_err() {
+        let _ = fs::remove_file(temp);
+    }
+    result
 }
 
 unsafe fn load_wallpaper_bitmap(path: &str) -> Option<Wallpaper> {
