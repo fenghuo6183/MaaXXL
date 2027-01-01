@@ -143,6 +143,8 @@ const WALLPAPER_PATH: usize = 301;
 const WALLPAPER_BROWSE: usize = 302;
 const WALLPAPER_CLEAR: usize = 303;
 const RUN_STATUS: usize = 304;
+const VIEW_FIRST: usize = 305;
+const VIEW_END: usize = VIEW_FIRST + TASK_CONTROLS.len();
 const RUN_ORDER: [usize; 8] = [0, 1, 6, 4, 8, 5, 7, 3];
 const CONTROL_LIMIT: usize = 320;
 const TASK_CONTROLS: [usize; 9] = [
@@ -371,15 +373,11 @@ fn task_check_id(index: usize) -> Option<usize> {
     }
 }
 
-fn has_runnable_checked(sortie_mode: SortieMode) -> bool {
-    check_state(CHECK_LOGIN)
-        || check_state(CHECK_GUILD)
-        || check_state(CHECK_QUEST)
-        || check_state(CHECK_MARKET)
-        || check_state(CHECK_WORK)
-        || check_state(CHECK_SUMMON)
-        || check_state(CHECK_SAUSAGE)
-        || (check_state(CHECK_SORTIE) && sortie_mode.available())
+fn runnable_count(mode: SortieMode) -> usize {
+    RUN_ORDER
+        .into_iter()
+        .filter(|&i| task_check_id(i).is_some_and(check_state) && (i != 3 || mode.available()))
+        .count()
 }
 
 fn detail_text(task: &Task) -> String {
@@ -462,7 +460,7 @@ fn sortie_detail(mode: SortieMode, difficulty: StoryDifficulty, target_desc: &st
         };
         text.push_str("状态：已接入\r\n\r\n");
         text.push_str(path);
-        text.push_str("\r\n\r\n操作\r\n  点击下方“出发”立即执行；或在任务列表勾选“出击”后点击底部“运行任务”。");
+        text.push_str("\r\n\r\n操作\r\n  点击“仅运行出击”只执行当前出击设置。要与其他任务一起运行，请勾选“出击”后点击底部“运行所选任务”。");
     } else {
         text.push_str(&format!(
             "状态：尚未接入\r\n\r\n{}\r\n\r\n请改选“主线”“支线”或“活动”后执行。",
@@ -645,9 +643,9 @@ impl Geometry {
         let footer_y = h - 60;
         let bottom = footer_y - 14;
         let login = B4 {
-            x: w - 24 - 140,
+            x: w - 24 - 192,
             y: footer_y + 10,
-            w: 140,
+            w: 192,
             h: 40,
         };
         let left_w = (((w as f32) * 0.21) as i32).clamp(244, 288);
@@ -1535,7 +1533,7 @@ impl App {
             (PATH_LABEL, w!("STATIC"), "ADB 路径", 0),
             (PORT_LABEL, w!("STATIC"), "连接地址", 0),
             (REPORT_TITLE, w!("STATIC"), "运行日志", 0),
-            (LOGIN, w!("BUTTON"), "运行任务", button),
+            (LOGIN, w!("BUTTON"), "运行所选任务（0）", button),
             (TAB_DAILY, w!("BUTTON"), "日常", button),
             (TAB_SETTINGS, w!("BUTTON"), "设置", button),
             (CHECK_LOGIN, w!("BUTTON"), "登录", button),
@@ -1579,7 +1577,7 @@ impl App {
             (SORTIE_MODE_SIDE, w!("BUTTON"), "支线", button),
             (SORTIE_MODE_ACTIVITY, w!("BUTTON"), "活动", button),
             (SORTIE_MODE_CHALLENGE, w!("BUTTON"), "挑战", button),
-            (SORTIE_ACTION, w!("BUTTON"), "出发", button),
+            (SORTIE_ACTION, w!("BUTTON"), "仅运行出击", button),
             (SORTIE_DIFF_NORMAL, w!("BUTTON"), "普通 · 升级材料", button),
             (SORTIE_DIFF_HARD, w!("BUTTON"), "困难 · 角色碎片", button),
             (SORTIE_TARGET_CAPTION, w!("STATIC"), "指定关卡：左为章节，右为关卡（都留空自动）", SS_NOPREFIX),
@@ -1590,7 +1588,15 @@ impl App {
             (WALLPAPER_BROWSE, w!("BUTTON"), "选择图片", button),
             (WALLPAPER_CLEAR, w!("BUTTON"), "恢复默认", button),
         ];
-        for (id, class, text, style) in items {
+        let views = (VIEW_FIRST..VIEW_END).map(|id| {
+            let caption = match id - VIEW_FIRST {
+                0 => "选择设备",
+                2 => "查看说明",
+                _ => "查看设置",
+            };
+            (id, w!("BUTTON"), caption, button)
+        });
+        for (id, class, text, style) in items.into_iter().chain(views) {
             let child = CreateWindowExW(
                 0,
                 class,
@@ -1641,6 +1647,7 @@ impl App {
         visible[CLEAR] = true;
         if self.tab.get() == 0 {
             visible[TASKS_TITLE] = true;
+            visible[VIEW_FIRST..VIEW_END].fill(true);
             for id in TASK_CONTROLS {
                 visible[id] = true;
             }
@@ -1879,14 +1886,23 @@ impl App {
             },
         );
         let mut row_y = g.rows_y;
-        for id in TASK_CONTROLS {
+        for (i, id) in TASK_CONTROLS.into_iter().enumerate() {
             self.place(
                 id,
                 B4 {
                     x: g.left.x + 10,
                     y: row_y,
-                    w: g.left.w - 20,
+                    w: g.left.w - 100,
                     h: g.row_h,
+                },
+            );
+            self.place(
+                VIEW_FIRST + i,
+                B4 {
+                    x: g.left.right() - 84,
+                    y: row_y + (g.row_h - 32) / 2,
+                    w: 74,
+                    h: 32,
                 },
             );
             row_y += g.row_step;
@@ -2813,10 +2829,11 @@ impl App {
         let enabled = (ds.itemState & ODS_DISABLED_RAW) == 0;
         let pressed = (ds.itemState & ODS_SELECTED_RAW) != 0;
         let label = self.text(id);
-        let primary = id == LOGIN || id == SORTIE_ACTION;
+        let primary = id == LOGIN;
         let mode_selected = mode_from_control(id) == Some(self.sortie_mode.get());
         let diff_selected = diff_from_control(id) == Some(self.sortie_difficulty.get());
-        let soft = matches!(id, ALL | CONNECT | SAVE) || mode_selected || diff_selected;
+        let soft =
+            matches!(id, ALL | CONNECT | SAVE | SORTIE_ACTION) || mode_selected || diff_selected;
         let ghost = matches!(id, CLEAR);
         let (bg, border, fg) = if primary && !enabled {
             (ACCENT_SOFT, Some(ACCENT_LINE), rgb(150, 202, 178))
@@ -2834,7 +2851,9 @@ impl App {
             (if pressed { LOG_BG } else { CARD }, Some(BORDER), INK_2)
         };
         let cy = (rect.top + rect.bottom) / 2;
-        let face = if primary {
+        let face = if (VIEW_FIRST..VIEW_END).contains(&id) {
+            self.fonts().small_bold
+        } else if primary {
             self.fonts().semibold
         } else {
             self.fonts().label_bold
@@ -2917,23 +2936,7 @@ impl App {
         let focused = task_index(id) == Some(self.focus_task.get());
         let full = self.text(id);
         let (base, badge) = full.split_once(" · ").unwrap_or((full.as_str(), ""));
-        let badge_text = if supported { "已接入" } else { badge };
-        let badge_face = self.fonts().small_bold;
-        let bw = if badge_text.is_empty() {
-            0
-        } else if supported {
-            (text_width(hdc, badge_text, badge_face) + 18).clamp(46, 72)
-        } else {
-            text_width(hdc, badge_text, badge_face) + 4
-        };
-        let bx = rect.right - 12 - bw;
-        let pill = RECT {
-            left: bx,
-            top: (rect.top + rect.bottom) / 2 - 11,
-            right: bx + bw,
-            bottom: (rect.top + rect.bottom) / 2 + 11,
-        };
-        let text_right = if bw > 0 { bx - 6 } else { rect.right - 10 };
+        let text_right = rect.right - if supported { 6 } else { 52 };
         let fg = if !enabled {
             MUTED
         } else if focused {
@@ -2968,9 +2971,6 @@ impl App {
                 let edge = if focused { ACCENT } else { FAINT };
                 gp_round_rect(gp, cb, 5.0, Some((CARD, 255)), Some((edge, 255, 1.3)));
             }
-            if supported && bw > 0 {
-                gp_round_rect(gp, pill, 11.0, Some((ACCENT_SOFT, 255)), None);
-            }
             GdipDeleteGraphics(gp);
         }
         let face = if focused || checked {
@@ -2991,31 +2991,19 @@ impl App {
             face,
             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
         );
-        if bw > 0 {
-            if supported {
-                draw_text(
-                    hdc,
-                    badge_text,
-                    pill,
-                    ACCENT_DARK,
-                    badge_face,
-                    DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-                );
-            } else {
-                draw_text(
-                    hdc,
-                    badge_text,
-                    RECT {
-                        left: bx,
-                        top: rect.top,
-                        right: bx + bw,
-                        bottom: rect.bottom,
-                    },
-                    MUTED,
-                    badge_face,
-                    DT_RIGHT | DT_VCENTER | DT_SINGLELINE,
-                );
-            }
+        if !supported {
+            draw_text(
+                hdc,
+                badge,
+                RECT {
+                    left: text_right,
+                    right: rect.right - 4,
+                    ..rect
+                },
+                MUTED,
+                self.fonts().small,
+                DT_RIGHT | DT_VCENTER | DT_SINGLELINE,
+            );
         }
     }
 
@@ -3328,7 +3316,9 @@ impl App {
             } else {
                 0
             };
-            let order = if names.is_empty() {
+            let order = if check_state(CHECK_SORTIE) && !self.sortie_mode.get().available() {
+                "挑战尚未接入，请更换出击模式或取消勾选出击".into()
+            } else if names.is_empty() {
                 "请勾选要运行的任务".into()
             } else {
                 names.join(" → ")
@@ -3360,7 +3350,9 @@ impl App {
         let focus = self.focus_task.get();
         let sortie_mode = self.sortie_mode.get();
         let on_daily = self.tab.get() == 0;
-        let runnable = has_runnable_checked(sortie_mode);
+        let count = runnable_count(sortie_mode);
+        let runnable = count > 0 && (!check_state(CHECK_SORTIE) || sortie_mode.available());
+        self.set(LOGIN, &format!("运行所选任务（{count}）"));
         EnableWindow(
             self.control(LOGIN),
             (idle && ready && runnable && on_daily) as i32,
@@ -3462,6 +3454,10 @@ impl App {
     }
 
     unsafe fn command(&self, id: usize, event: u32) {
+        if (VIEW_FIRST..VIEW_END).contains(&id) && event == 0 && self.tab.get() == 0 {
+            self.set_focus_task(id - VIEW_FIRST);
+            return;
+        }
         // Disabled controls can still receive queued notifications and programmatic edits.
         if self.pending.borrow().is_some() && !matches!(id, TAB_DAILY | TAB_SETTINGS | CLEAR) {
             if let Some(run) = self.active.borrow().as_ref() {
@@ -3519,7 +3515,7 @@ impl App {
                     };
                     let text = if checked {
                         format!("已勾选“{name}”。")
-                    } else if has_runnable_checked(self.sortie_mode.get()) {
+                    } else if runnable_count(self.sortie_mode.get()) > 0 {
                         format!("已取消勾选“{name}”；其他已勾选任务仍会继续执行。")
                     } else {
                         format!("已取消勾选“{name}”；运行任务已禁用。")
@@ -3610,7 +3606,7 @@ impl App {
                     self.refresh_sortie_detail();
                 }
             }
-            (SORTIE_ACTION, 0) => {
+            (SORTIE_ACTION, 0) if self.tab.get() == 0 && self.focus_task.get() == 3 => {
                 if let Some(d) = self.selected() {
                     if d.state == "device" {
                         let mode = self.sortie_mode.get();
@@ -3666,7 +3662,7 @@ impl App {
                     self.start(Request::Diagnose(d));
                 }
             }
-            (LOGIN, 0) => {
+            (LOGIN, 0) if self.tab.get() == 0 => {
                 if let Some(d) = self.selected() {
                     if d.state == "device" {
                         match self.build_checked_requests(&d) {
