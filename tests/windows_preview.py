@@ -95,6 +95,7 @@ NAV_CONNECTION, NAV_WALLPAPER, NAV_HELP = 314, 315, 316
 SETTINGS_NAV = [NAV_CONNECTION, NAV_WALLPAPER, NAV_HELP]
 CONNECTION_STATUS = 318
 WALLPAPER_TITLE = 319
+AUTO_DETECT = 320
 
 OWNER_BUTTONS = [TAB_DAILY, TAB_BATTLE, TAB_TOOLS, TAB_SETTINGS, CONNECT, REFRESH, DIAGNOSE, CLEAR,
                  BROWSE, LOGIN, ALL, NONE] + TASKS + MARKET_OPTIONS + SORTIE_MODES + [SORTIE_ACTION] + SORTIE_DIFFS
@@ -999,6 +1000,50 @@ def check_settings_navigation():
     assert visible(LOG) and visible(REPORT_TITLE) and visible(CLEAR) and read(LOG) == original
     screenshot("nav-daily-after.png")
     passed("settings navigation separates connection, wallpaper and help and preserves the daily log")
+
+
+def check_auto_detect(adb, pref, restart):
+    """Use an isolated SDK. Never auto-connect this suite to an installed emulator."""
+    assert Path(read(PATH)) == adb and not visible(AUTO_DETECT)
+    assert send(DEVICES, LB_GETCOUNT) == 0 and "正在刷新" not in read(LOG)
+    click(TAB_SETTINGS)
+    assert visible(AUTO_DETECT) and not send(AUTO_DETECT, BM_GETCHECK)
+    assert "自动检测已关闭" in read(CONNECTION_STATUS)
+    edit(PATH, f'"{adb}"')
+    edit(PORT, "16384")
+    click(REFRESH)
+    assert not enabled(AUTO_DETECT)
+    wait(lambda: enabled(AUTO_DETECT) and send(DEVICES, LB_GETCOUNT) == 4, "manual refresh")
+    assert read(PORT) == "16384" and send(DEVICES, LB_GETCURSEL) == -1
+    click(AUTO_DETECT)
+    assert send(AUTO_DETECT, BM_GETCHECK) and pref.read_text() == "on"
+    assert read(PATH) == f'"{adb}"' and read(PORT) == "16384" and enabled(REFRESH)
+    check_visible_layout("auto-detect-on")
+    screenshot("auto-detect-on.png")
+    click(AUTO_DETECT)
+    assert not send(AUTO_DETECT, BM_GETCHECK) and pref.read_text() == "off"
+    assert read(PORT) == "16384" and send(DEVICES, LB_GETCURSEL) == -1
+    click(NAV_HELP)
+    assert not visible(AUTO_DETECT)
+    click(NAV_CONNECTION)
+    check_visible_layout("auto-detect-off")
+    screenshot("auto-detect-off.png")
+    restart()
+    assert not send(AUTO_DETECT, BM_GETCHECK) and not read(PORT)
+    assert send(DEVICES, LB_GETCOUNT) == 0 and "正在刷新" not in read(LOG)
+    passed("manual SDK refresh preserves input, detection toggle persists without selecting a device")
+
+    # A directory at the preference path must leave the switch off and allow retries.
+    pref.unlink()
+    pref.mkdir()
+    click(TAB_SETTINGS)
+    click(AUTO_DETECT)
+    assert not send(AUTO_DETECT, BM_GETCHECK)
+    assert "无法保存自动检测设置" in read(CONNECTION_STATUS) and enabled(REFRESH)
+    pref.rmdir()
+    pref.write_text("off", encoding="utf-8")
+    restart()
+    passed("detection preference write failure stays in manual mode")
 
 
 def check_wallpaper_recovery(sdk, appdata, restart):
@@ -2077,6 +2122,9 @@ def main():
         passed("Windows x64 app and compiled ADB fixture")
         appdata = sdk / "appdata"
         appdata.mkdir()
+        pref = appdata / "MaaXXL" / "auto-detect.txt"
+        pref.parent.mkdir()
+        pref.write_text("off", encoding="utf-8")
         fixture_env = {**os.environ, "ANDROID_SDK_ROOT": str(sdk), "ANDROID_HOME": str(sdk),
                        "LOCALAPPDATA": str(appdata),
                        "PATH": str(adb.parent) + os.pathsep + str(Path(os.environ["WINDIR"]) / "System32")}
@@ -2096,6 +2144,7 @@ def main():
                 window = wait(find, "restart window")
                 wait(lambda: enabled(REFRESH) and Path(read(PATH)) == adb, "isolated restart")
 
+            check_auto_detect(adb, pref, restart)
             check_daily_rows()
             check_settings_navigation()
             check_wallpaper_recovery(sdk, appdata, restart)
