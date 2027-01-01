@@ -770,7 +770,7 @@ def test(adb, appdata):
     before_log = read(LOG)
     click(TAB_SETTINGS)
     assert visible(SETTINGS_TITLE) and visible(SETTINGS_HELP) and ctrl_text(SETTINGS_TITLE) == "连接设置"
-    assert "回到“日常”页，选中要运行的任务（登录、出击、召唤、任务、打工、香肠伯或市集）" in ctrl_text(SETTINGS_HELP)
+    assert "在“日常”页勾选任务（可多选）后点击“运行任务”" in ctrl_text(SETTINGS_HELP)
     for i in TASKS + MARKET_OPTIONS + SORTIE_PANEL + [ALL, NONE, TASKS_TITLE, PANEL_TITLE, PANEL_DESC, DETAIL_BODY, DEV_LABEL, DEVICES,
                       ACCOUNT_LABEL, ACCOUNT, PASSWORD_LABEL, PASSWORD, SAVE]:
         assert not visible(i), (i, "should be hidden on settings tab")

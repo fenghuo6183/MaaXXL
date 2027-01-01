@@ -28,14 +28,15 @@ use std::{
 use windows_sys::{
     w,
     Win32::{
-        Foundation::{HWND, LPARAM, LRESULT, RECT, SYSTEMTIME, WPARAM},
+        Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, SYSTEMTIME, WPARAM},
         Graphics::{
             Gdi::*,
             GdiPlus::{
                 CompositingQualityHighQuality, FillModeWinding, GdipAddPathArc, GdipAddPathLine,
-                GdipClosePathFigure, GdipCreateFromHDC, GdipCreatePath, GdipCreatePen1,
-                GdipCreateSolidFill, GdipDeleteBrush, GdipDeleteGraphics, GdipDeletePath,
-                GdipDeletePen, GdipDrawArc, GdipDrawPath, GdipFillEllipse, GdipFillPath,
+                GdipClosePathFigure, GdipCreateBitmapFromFile, GdipCreateFromHDC, GdipCreatePath,
+                GdipCreatePen1, GdipCreateSolidFill, GdipDeleteBrush, GdipDeleteGraphics,
+                GdipDeletePath, GdipDeletePen, GdipDisposeImage, GdipDrawArc, GdipDrawImageRect,
+                GdipDrawPath, GdipFillEllipse, GdipFillPath, GdipGetImageHeight, GdipGetImageWidth,
                 GdipScaleWorldTransform, GdipSetCompositingQuality, GdipSetPageUnit,
                 GdipSetPenEndCap, GdipSetPenLineJoin, GdipSetPenStartCap, GdipSetPixelOffsetMode,
                 GdipSetSmoothingMode, GdiplusShutdown, GdiplusStartup, GdiplusStartupInput,
@@ -134,7 +135,11 @@ const SORTIE_CHAPTER: usize = 168;
 const SORTIE_STAGE: usize = 169;
 const SORTIE_DIFF_CONTROLS: [usize; 2] = [SORTIE_DIFF_NORMAL, SORTIE_DIFF_HARD];
 const SORTIE_TARGET_CONTROLS: [usize; 3] = [SORTIE_TARGET_CAPTION, SORTIE_CHAPTER, SORTIE_STAGE];
-const CONTROL_LIMIT: usize = 180;
+const WALLPAPER_LABEL: usize = 300;
+const WALLPAPER_PATH: usize = 301;
+const WALLPAPER_BROWSE: usize = 302;
+const WALLPAPER_CLEAR: usize = 303;
+const CONTROL_LIMIT: usize = 320;
 const TASK_CONTROLS: [usize; 9] = [
     CHECK_LOGIN,
     CHECK_GUILD,
@@ -175,26 +180,32 @@ const ODS_SELECTED_RAW: u32 = 0x0001;
 const ODS_DISABLED_RAW: u32 = 0x0004;
 const WM_DPICHANGED_RAW: u32 = 0x02E0;
 
-const BG: u32 = rgb(245, 246, 249);
+// Pine Mist v1.7 palette (RGB tokens from docs/design/maaxxl-ui-style/PROMPT.md).
+const BG: u32 = rgb(242, 245, 242);
 const CARD: u32 = rgb(255, 255, 255);
-const INK: u32 = rgb(27, 31, 39);
-const INK_2: u32 = rgb(75, 85, 101);
-const MUTED: u32 = rgb(138, 148, 161);
-const FAINT: u32 = rgb(188, 195, 204);
-const ACCENT: u32 = rgb(9, 162, 94);
-const ACCENT_DARK: u32 = rgb(7, 124, 72);
-const ACCENT_DEEP: u32 = rgb(6, 113, 66);
-const ACCENT_SOFT: u32 = rgb(232, 247, 240);
-const ACCENT_SOFT2: u32 = rgb(243, 251, 247);
-const ACCENT_LINE: u32 = rgb(180, 229, 205);
-const BORDER: u32 = rgb(231, 235, 241);
-const FIELD_BORDER: u32 = rgb(216, 222, 231);
-const LOG_BG: u32 = rgb(248, 249, 251);
-const PILL_BG: u32 = rgb(242, 244, 247);
-const DISABLED_TEXT: u32 = rgb(176, 184, 194);
-const WARN: u32 = rgb(180, 83, 9);
-const WARN_DOT: u32 = rgb(217, 119, 6);
-const WARN_SOFT: u32 = rgb(254, 243, 226);
+const INK: u32 = rgb(19, 28, 23);
+const INK_2: u32 = rgb(76, 90, 83);
+const MUTED: u32 = rgb(94, 109, 101);
+const FAINT: u32 = rgb(180, 191, 185);
+const ACCENT: u32 = rgb(14, 107, 76);
+const ACCENT_DARK: u32 = rgb(11, 91, 64);
+const ACCENT_DEEP: u32 = rgb(9, 74, 52);
+const ACCENT_SOFT: u32 = rgb(232, 243, 238);
+const ACCENT_SOFT2: u32 = rgb(241, 248, 245);
+const ACCENT_LINE: u32 = rgb(199, 224, 212);
+const BORDER: u32 = rgb(224, 231, 226);
+const FIELD_BORDER: u32 = rgb(215, 223, 217);
+const LOG_BG: u32 = rgb(248, 250, 248);
+const PILL_BG: u32 = rgb(238, 242, 239);
+const DISABLED_TEXT: u32 = rgb(159, 178, 168);
+const WARN: u32 = rgb(138, 83, 0);
+const WARN_DOT: u32 = rgb(208, 138, 22);
+const WARN_SOFT: u32 = rgb(251, 240, 217);
+// Glass composition over the Pine Mist canvas / user wallpaper.
+const GLASS_VEIL: u8 = 108;
+const GLASS_BAR: u8 = 198;
+const GLASS_CARD: u8 = 196;
+const GLASS_BORDER: u8 = 205;
 
 const LOGIN_DESC: &str = "打开 XXL，等待开场动画结束；如出现版本更新确认，只点击确认更新，然后点击标题画面 TAP TO START 进入游戏大厅并停在大厅；若弹出「主页推荐」公告（底部有「今日不再显示」），未勾选时先点复选框，再点左下角返回按钮关闭弹窗；若填写并保存了账号密码，遇到平台会员登录表单或滑块验证时会自动用账号密码登录；未填写账号密码或出现已登入提示时直接报错并暂停。";
 const MARKET_DESC: &str = "进入每日市集，自动领取带 FREE 标识的免费商品，并按下方勾选尝试购买打折或金币出售的金、银酒铃；每次购买只买 1 件，默认不勾选任何付费项。购买前会在购买面板复核币种与按钮，无法确认结果时立即停止并提示人工核对。";
@@ -604,6 +615,9 @@ struct Geometry {
     set_connect: B4,
     set_refresh: B4,
     set_diagnose: B4,
+    set_wall_box: B4,
+    set_wall_browse: B4,
+    set_wall_clear: B4,
     tips_card: B4,
     help_body: B4,
     footer_y: i32,
@@ -788,13 +802,13 @@ impl Geometry {
             x: 24,
             y: top,
             w: sw,
-            h: 228,
+            h: 298,
         };
         let tips_card = B4 {
             x: 24,
             y: set_card.bottom() + 14,
             w: sw,
-            h: (bottom - (set_card.bottom() + 14)).clamp(140, 236),
+            h: (bottom - (set_card.bottom() + 14)).clamp(140, 320),
         };
         let set_path_box = B4 {
             x: set_card.x + 24,
@@ -830,6 +844,24 @@ impl Geometry {
             x: set_refresh.right() + 8,
             y: set_port_box.y,
             w: 68,
+            h: 36,
+        };
+        let set_wall_box = B4 {
+            x: set_card.x + 24,
+            y: set_card.y + 246,
+            w: set_card.w - 48 - 8 - 84 - 8 - 84,
+            h: 36,
+        };
+        let set_wall_browse = B4 {
+            x: set_wall_box.right() + 8,
+            y: set_wall_box.y,
+            w: 84,
+            h: 36,
+        };
+        let set_wall_clear = B4 {
+            x: set_wall_browse.right() + 8,
+            y: set_wall_box.y,
+            w: 84,
             h: 36,
         };
         let help_body = B4 {
@@ -872,6 +904,9 @@ impl Geometry {
             set_connect,
             set_refresh,
             set_diagnose,
+            set_wall_box,
+            set_wall_browse,
+            set_wall_clear,
             tips_card,
             help_body,
             footer_y,
@@ -1017,6 +1052,21 @@ impl Request {
     }
 }
 
+struct Wallpaper {
+    bitmap: *mut windows_sys::Win32::Graphics::GdiPlus::GpImage,
+    width: u32,
+    height: u32,
+}
+
+struct SceneCache {
+    dc: HDC,
+    bmp: HBITMAP,
+    cw: i32,
+    ch: i32,
+    scale: f32,
+    key: (u8, u8, u8, u8, u8, u8, u32),
+}
+
 struct App {
     hwnd: HWND,
     fonts: Cell<Fonts>,
@@ -1033,6 +1083,9 @@ struct App {
     login_shown_secs: Cell<u64>,
     task_kind: Cell<u8>,
     log_lines: RefCell<Vec<String>>,
+    wallpaper: RefCell<Option<Wallpaper>>,
+    wallpaper_version: Cell<u32>,
+    scene: RefCell<Option<SceneCache>>,
 }
 
 pub fn run() -> Result<(), String> {
@@ -1110,6 +1163,9 @@ pub fn run() -> Result<(), String> {
             login_shown_secs: Cell::new(0),
             task_kind: Cell::new(0),
             log_lines: RefCell::default(),
+            wallpaper: RefCell::default(),
+            wallpaper_version: Cell::new(0),
+            scene: RefCell::default(),
         };
         if let Err(e) = app.create_controls() {
             DestroyWindow(hwnd);
@@ -1117,6 +1173,7 @@ pub fn run() -> Result<(), String> {
             GdiplusShutdown(gdiplus_token);
             return Err(e);
         }
+        app.init_wallpaper();
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, ptr::addr_of!(app) as isize);
         app.layout();
         ShowWindow(hwnd, SW_SHOW);
@@ -1175,6 +1232,7 @@ pub fn run() -> Result<(), String> {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         };
+        app.dispose_graphics();
         app.fonts.get().delete();
         GdiplusShutdown(gdiplus_token);
         result
@@ -1290,9 +1348,8 @@ impl App {
                 LOG => f.log,
                 DEV_EMPTY => f.small,
                 DONE_LABEL => f.label_bold,
-                PATH_LABEL | PORT_LABEL | DEV_LABEL | ACCOUNT_LABEL | PASSWORD_LABEL => {
-                    f.label_bold
-                }
+                PATH_LABEL | PORT_LABEL | DEV_LABEL | ACCOUNT_LABEL | PASSWORD_LABEL
+                | WALLPAPER_LABEL => f.label_bold,
                 _ => f.regular,
             };
             SendMessageW(child, WM_SETFONT, handle as usize, 1);
@@ -1314,12 +1371,13 @@ impl App {
             PASSWORD,
             SORTIE_CHAPTER,
             SORTIE_STAGE,
+            WALLPAPER_PATH,
         ] {
             let hwnd = self.control(id);
             if hwnd.is_null() {
                 continue;
             }
-            let margin = if id == PATH {
+            let margin = if id == PATH || id == WALLPAPER_PATH {
                 10.0
             } else if id == ACCOUNT || id == PASSWORD {
                 8.0
@@ -1422,7 +1480,7 @@ impl App {
             (
                 SETTINGS_HELP,
                 w!("STATIC"),
-                "1. 在 MuMu 中开启本机 ADB 调试。\r\n2. 保持 ADB 路径为 MuMu 自带的 adb.exe。\r\n3. 端口默认留空，自动匹配正在运行的实例；多开时可手动填写后点击“连接端口”。\r\n4. 回到“日常”页，选中要运行的任务（登录、出击、召唤、任务、打工、香肠伯或市集）并确认其已勾选（可同时勾选多项，点击“运行任务”后按 登录 → 任务 → 打工 → 香肠伯 → 召唤 → 市集 → 出击 的顺序依次执行，任一任务失败即停止后续任务；市集付费项按需勾选；召唤只执行每日 1 次免费单抽；“任务”会自动先领取进度 20 体力宝箱（20 体力）再点击一次“一键领取”；“打工”会先执行一键领取、再执行一键打工；“香肠伯”仅使用每日免费掷骰（+20~180 体力），不点付费的“直接领香肠”）；出击需在任务设置中选择模式（主线可选普通/困难并填写目标章节与关卡），选择设备后点击右上角“运行任务”。\r\n5. 执行过程与结果会记录在右侧“运行日志”中，可随时清空。\r\n6. 在“日常”页的“登录”任务下可填写平台账号与密码并点击“保存”（使用 Windows DPAPI 加密保存在本机，仅当前用户可解密）；遇到平台会员登录表单或滑块验证时会自动用保存的账号密码登录（拖动滑块需模拟器已开启 root）；出现已登入提示时仍会暂停。\r\n7. 出击模式：主线普通难度刷取升级材料、困难难度刷取角色碎片与突破材料等（均可指定章节与关卡，留空自动选最上方已解锁的三星关卡）；支线刷取观光工坊果冻工坊 LV1（升级材料）；活动速通「出包-4」；挑战中的其他入口仍在开发。",
+                "1. 在 MuMu 中开启本机 ADB 调试。\r\n2. 保持 ADB 路径为 MuMu 自带的 adb.exe。\r\n3. 端口默认留空，自动匹配正在运行的实例；多开时可手动填写后点击“连接端口”。\r\n4. 在“日常”页勾选任务（可多选）后点击“运行任务”，顺序为 登录 → 任务 → 打工 → 香肠伯 → 召唤 → 市集 → 出击，任一失败即停；市集付费项按需勾选，召唤与香肠伯仅用每日免费次数。\r\n5. 出击需在任务设置中选择模式与关卡（主线普通刷升级材料、困难刷角色碎片，留空自动选已解锁关卡；支线刷果冻工坊 LV1；活动速通「出包-4」）。\r\n6. “登录”下可保存账号密码（Windows DPAPI 加密，仅当前用户可解），遇滑块验证或已登入提示会暂停。\r\n7. 过程与结果记录在右侧“运行日志”中，可随时清空。",
                 SS_NOPREFIX,
             ),
             (DETAIL_BODY, w!("EDIT"), "", memo),
@@ -1442,6 +1500,10 @@ impl App {
             (SORTIE_TARGET_CAPTION, w!("STATIC"), "指定关卡：左为章节，右为关卡（都留空自动）", SS_NOPREFIX),
             (SORTIE_CHAPTER, w!("EDIT"), "", edit | WS_BORDER),
             (SORTIE_STAGE, w!("EDIT"), "", edit | WS_BORDER),
+            (WALLPAPER_LABEL, w!("STATIC"), "界面壁纸", 0),
+            (WALLPAPER_PATH, w!("EDIT"), "", edit | ES_READONLY as u32),
+            (WALLPAPER_BROWSE, w!("BUTTON"), "选择图片", button),
+            (WALLPAPER_CLEAR, w!("BUTTON"), "恢复默认", button),
         ];
         for (id, class, text, style) in items {
             let child = CreateWindowExW(
@@ -1557,6 +1619,10 @@ impl App {
                 CONNECT,
                 REFRESH,
                 DIAGNOSE,
+                WALLPAPER_LABEL,
+                WALLPAPER_PATH,
+                WALLPAPER_BROWSE,
+                WALLPAPER_CLEAR,
             ] {
                 visible[id] = true;
             }
@@ -1985,6 +2051,18 @@ impl App {
         self.place(REFRESH, g.set_refresh);
         self.place(DIAGNOSE, g.set_diagnose);
         self.place(
+            WALLPAPER_LABEL,
+            B4 {
+                x: card.x + 24,
+                y: card.y + 224,
+                w: 200,
+                h: 20,
+            },
+        );
+        self.place(WALLPAPER_PATH, g.set_wall_box.inset(10, 4));
+        self.place(WALLPAPER_BROWSE, g.set_wall_browse);
+        self.place(WALLPAPER_CLEAR, g.set_wall_clear);
+        self.place(
             SETTINGS_HELP_TITLE,
             B4 {
                 x: g.tips_card.x + 24,
@@ -2018,29 +2096,34 @@ impl App {
 
     unsafe fn control_color(&self, msg: u32, hdc: HDC, child: HWND) -> LRESULT {
         let id = GetDlgCtrlID(child) as usize;
-        let (fg, bg, transparent) = if msg == WM_CTLCOLORSTATIC {
-            let (bg, fg) = match id {
-                DONE_LABEL => (ACCENT_SOFT, ACCENT_DEEP),
-                LOG | DETAIL_BODY => (LOG_BG, INK_2),
+        if msg == WM_CTLCOLORSTATIC {
+            self.paint_child_scene(hdc, child);
+            let fg = match id {
+                DONE_LABEL => ACCENT_DEEP,
                 HEADER | TASKS_TITLE | PANEL_TITLE | SETTINGS_TITLE | SETTINGS_HELP_TITLE
-                | REPORT_TITLE => (CARD, INK),
+                | REPORT_TITLE => INK,
                 PATH_LABEL
                 | PORT_LABEL
                 | DEV_LABEL
                 | ACCOUNT_LABEL
                 | PASSWORD_LABEL
+                | WALLPAPER_LABEL
                 | PANEL_DESC
                 | SETTINGS_HELP
-                | SORTIE_TARGET_CAPTION => (CARD, INK_2),
-                _ => (CARD, MUTED),
+                | SORTIE_TARGET_CAPTION => INK_2,
+                _ => MUTED,
             };
-            (fg, bg, true)
-        } else if msg == WM_CTLCOLOREDIT {
+            SetTextColor(hdc, fg);
+            SetBkMode(hdc, TRANSPARENT as i32);
+            return GetStockObject(NULL_BRUSH) as LRESULT;
+        }
+        let (fg, bg, transparent) = if msg == WM_CTLCOLOREDIT {
             match id {
                 PATH | PORT | ACCOUNT | PASSWORD | SORTIE_CHAPTER | SORTIE_STAGE => {
                     (INK, CARD, false)
                 }
                 LOG | DETAIL_BODY => (INK_2, LOG_BG, false),
+                WALLPAPER_PATH => (INK_2, CARD, false),
                 _ => (INK, CARD, false),
             }
         } else {
@@ -2071,11 +2154,112 @@ impl App {
 
     unsafe fn paint_surface(&self, hdc: HDC) {
         set_ui_scale(self.scale.get());
+        if !self.ensure_scene() {
+            return;
+        }
+        let sc = self.scene.borrow();
+        if let Some(c) = sc.as_ref() {
+            let _ = BitBlt(hdc, 0, 0, c.cw, c.ch, c.dc, 0, 0, SRCCOPY);
+        }
+    }
+
+    unsafe fn paint_child_scene(&self, hdc: HDC, child: HWND) {
+        if child.is_null() || hdc.is_null() {
+            return;
+        }
+        let mut rc = mem::zeroed::<RECT>();
+        GetWindowRect(child, &mut rc);
+        let mut origin = POINT {
+            x: rc.left,
+            y: rc.top,
+        };
+        let mut corner = POINT {
+            x: rc.right,
+            y: rc.bottom,
+        };
+        MapWindowPoints(ptr::null_mut(), self.hwnd, &mut origin, 1);
+        MapWindowPoints(ptr::null_mut(), self.hwnd, &mut corner, 1);
+        let w = corner.x - origin.x;
+        let h = corner.y - origin.y;
+        if w <= 0 || h <= 0 {
+            return;
+        }
+        if !self.ensure_scene() {
+            return;
+        }
+        let sc = self.scene.borrow();
+        if let Some(c) = sc.as_ref() {
+            let _ = BitBlt(hdc, 0, 0, w, h, c.dc, origin.x, origin.y, SRCCOPY);
+        }
+    }
+
+    unsafe fn ensure_scene(&self) -> bool {
         let s = self.scale.get();
         let mut rc = mem::zeroed::<RECT>();
         GetClientRect(self.hwnd, &mut rc);
-        let w = ((rc.right as f32 / s).round() as i32).max(1040);
-        let h = ((rc.bottom as f32 / s).round() as i32).max(640);
+        let cw = rc.right.max(1);
+        let ch = rc.bottom.max(1);
+        let checked = TASK_CONTROLS.iter().filter(|&&id| check_state(id)).count() as u8;
+        let key = (
+            self.tab.get(),
+            self.focus_task.get() as u8,
+            self.sortie_mode.get() as u8,
+            self.sortie_difficulty.get() as u8,
+            self.pending.borrow().is_some() as u8,
+            checked,
+            self.wallpaper_version.get(),
+        );
+        {
+            let sc = self.scene.borrow();
+            if let Some(c) = sc.as_ref() {
+                if c.cw == cw && c.ch == ch && (c.scale - s).abs() < 0.001 && c.key == key {
+                    return true;
+                }
+            }
+        }
+        let mut sc = self.scene.borrow_mut();
+        let need_new = !matches!(sc.as_ref(), Some(c) if c.cw == cw && c.ch == ch);
+        if need_new {
+            let screen = GetDC(self.hwnd);
+            let dc = CreateCompatibleDC(screen);
+            let bmp = CreateCompatibleBitmap(screen, cw, ch);
+            ReleaseDC(self.hwnd, screen);
+            if dc.is_null() || bmp.is_null() {
+                if !dc.is_null() {
+                    DeleteDC(dc);
+                }
+                if !bmp.is_null() {
+                    DeleteObject(bmp);
+                }
+                return false;
+            }
+            if let Some(old) = sc.take() {
+                DeleteObject(old.bmp);
+                DeleteDC(old.dc);
+            }
+            let _ = SelectObject(dc, bmp);
+            *sc = Some(SceneCache {
+                dc,
+                bmp,
+                cw,
+                ch,
+                scale: s,
+                key,
+            });
+        }
+        let Some(c) = sc.as_mut() else {
+            return false;
+        };
+        c.key = key;
+        c.scale = s;
+        set_ui_scale(s);
+        let w = ((cw as f32 / s).round() as i32).max(1040);
+        let h = ((ch as f32 / s).round() as i32).max(640);
+        self.paint_scene(c.dc, w, h);
+        true
+    }
+
+    unsafe fn paint_scene(&self, hdc: HDC, w: i32, h: i32) {
         fill_rect_r(
             hdc,
             RECT {
@@ -2086,8 +2270,33 @@ impl App {
             },
             BG,
         );
+        let wall = self.wallpaper.borrow();
         let gp = gfx(hdc);
         if !gp.is_null() {
+            if let Some(bitmap) = wall.as_ref() {
+                let scene_w = w as f32;
+                let scene_h = h as f32;
+                let iw = bitmap.width.max(1) as f32;
+                let ih = bitmap.height.max(1) as f32;
+                let cover = (scene_w / iw).max(scene_h / ih);
+                let dw = iw * cover;
+                let dh = ih * cover;
+                let dx = (scene_w - dw) / 2.0;
+                let dy = (scene_h - dh) / 2.0;
+                let _ = GdipDrawImageRect(gp, bitmap.bitmap, dx, dy, dw, dh);
+                gp_round_rect(
+                    gp,
+                    RECT {
+                        left: 0,
+                        top: 0,
+                        right: w,
+                        bottom: h,
+                    },
+                    0.0,
+                    Some((BG, GLASS_VEIL)),
+                    None,
+                );
+            }
             gp_round_rect(
                 gp,
                 RECT {
@@ -2097,7 +2306,7 @@ impl App {
                     bottom: 104,
                 },
                 0.0,
-                Some((CARD, 255)),
+                Some((CARD, GLASS_BAR)),
                 None,
             );
             gp_round_rect(
@@ -2123,7 +2332,7 @@ impl App {
                     bottom: h,
                 },
                 0.0,
-                Some((CARD, 255)),
+                Some((CARD, GLASS_BAR)),
                 None,
             );
             gp_line(
@@ -2403,11 +2612,18 @@ impl App {
                 Some((CARD, 255)),
                 Some((FIELD_BORDER, 255, 1.0)),
             );
+            gp_round_rect(
+                gp,
+                rect_of(g.set_wall_box),
+                9.0,
+                Some((CARD, 255)),
+                Some((FIELD_BORDER, 255, 1.0)),
+            );
             GdipDeleteGraphics(gp);
         }
         draw_text(
             hdc,
-            "MuMu 模拟器的 ADB 路径与本机连接端口。",
+            "MuMu 模拟器的 ADB 路径、本机连接端口与界面壁纸。",
             RECT {
                 left: g.set_card.x + 24,
                 top: g.set_card.y + 46,
@@ -2444,6 +2660,7 @@ impl App {
         if ds.hDC.is_null() {
             return;
         }
+        self.paint_child_scene(ds.hDC, ds.hwndItem);
         let id = ds.CtlID as usize;
         if id == DEVICES {
             self.draw_list_item(ds);
@@ -2468,7 +2685,6 @@ impl App {
             _ => self.tab.get() == 1,
         };
         let label = self.text(id);
-        fill_rect_r(hdc, rect, CARD);
         if selected {
             let gp = gfx(hdc);
             if !gp.is_null() {
@@ -2536,7 +2752,6 @@ impl App {
         } else {
             (if pressed { LOG_BG } else { CARD }, Some(BORDER), INK_2)
         };
-        fill_rect_r(hdc, rect, CARD);
         let cy = (rect.top + rect.bottom) / 2;
         let face = if primary {
             self.fonts().semibold
@@ -2588,8 +2803,17 @@ impl App {
                 gp,
                 rect,
                 9.0,
-                Some((bg, 255)),
-                border.map(|c| (c, 255, 1.0)),
+                Some((
+                    bg,
+                    if primary {
+                        255
+                    } else if !enabled {
+                        200
+                    } else {
+                        232
+                    },
+                )),
+                border.map(|c| (c, 235, 1.0)),
             );
             GdipDeleteGraphics(gp);
         }
@@ -2636,7 +2860,6 @@ impl App {
             INK_2
         };
         let cy = (rect.top + rect.bottom) / 2;
-        fill_rect_r(hdc, rect, CARD);
         let gp = gfx(hdc);
         if !gp.is_null() {
             if focused {
@@ -2644,8 +2867,8 @@ impl App {
                     gp,
                     rect,
                     10.0,
-                    Some((ACCENT_SOFT2, 255)),
-                    Some((ACCENT_LINE, 255, 1.0)),
+                    Some((ACCENT_SOFT2, 235)),
+                    Some((ACCENT_LINE, 235, 1.0)),
                 );
             }
             let sx = rect.left + 12;
@@ -2727,7 +2950,6 @@ impl App {
         } else {
             INK_2
         };
-        fill_rect_r(hdc, rect, LOG_BG);
         let cy = (rect.top + rect.bottom) / 2;
         let gp = gfx(hdc);
         if !gp.is_null() {
@@ -2779,7 +3001,6 @@ impl App {
                     .map(|(state, model)| (serial, state, model))
             })
             .unwrap_or((text.as_str(), "", ""));
-        fill_rect_r(hdc, rect, CARD);
         let cy = (rect.top + rect.bottom) / 2;
         let gp = gfx(hdc);
         if !gp.is_null() {
@@ -2793,8 +3014,8 @@ impl App {
                         bottom: rect.bottom - 3,
                     },
                     8.0,
-                    Some((ACCENT_SOFT2, 255)),
-                    Some((ACCENT_LINE, 255, 1.0)),
+                    Some((ACCENT_SOFT2, 235)),
+                    Some((ACCENT_LINE, 235, 1.0)),
                 );
             }
             let dot = if state == "device" { ACCENT } else { WARN_DOT };
@@ -2902,6 +3123,96 @@ impl App {
         None
     }
 
+    unsafe fn choose_wallpaper(&self) -> Option<PathBuf> {
+        use std::os::windows::ffi::OsStringExt;
+        let filter =
+            w!("图片 (*.png;*.jpg;*.jpeg;*.bmp)\0*.png;*.jpg;*.jpeg;*.bmp\0所有文件 (*.*)\0*.*\0");
+        let title = w!("选择界面壁纸");
+        let mut buf = vec![0u16; 32768];
+        let mut dialog = OPENFILENAMEW {
+            lStructSize: mem::size_of::<OPENFILENAMEW>() as u32,
+            hwndOwner: self.hwnd,
+            lpstrFilter: filter,
+            lpstrTitle: title,
+            lpstrFile: buf.as_mut_ptr(),
+            nMaxFile: buf.len() as u32,
+            Flags: OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_DONTADDTORECENT,
+            ..mem::zeroed()
+        };
+        if GetOpenFileNameW(&mut dialog) != 0 {
+            let end = buf.iter().position(|&c| c == 0)?;
+            return Some(std::ffi::OsString::from_wide(&buf[..end]).into());
+        }
+        None
+    }
+
+    unsafe fn init_wallpaper(&self) {
+        let path = load_wallpaper_config();
+        if path.is_empty() {
+            self.set(WALLPAPER_PATH, "");
+            return;
+        }
+        if let Some(w) = load_wallpaper_bitmap(&path) {
+            *self.wallpaper.borrow_mut() = Some(w);
+            self.wallpaper_version.set(1);
+        }
+        self.set(WALLPAPER_PATH, &path);
+    }
+
+    unsafe fn set_wallpaper(&self, path: Option<PathBuf>) {
+        match path {
+            Some(path) => {
+                let text = path.to_string_lossy().to_string();
+                if let Some(w) = load_wallpaper_bitmap(&text) {
+                    if let Some(old) = self.wallpaper.borrow_mut().take() {
+                        if !old.bitmap.is_null() {
+                            GdipDisposeImage(old.bitmap);
+                        }
+                    }
+                    *self.wallpaper.borrow_mut() = Some(w);
+                    self.wallpaper_version
+                        .set(self.wallpaper_version.get().wrapping_add(1));
+                    self.set(WALLPAPER_PATH, &text);
+                    save_wallpaper_config(&text);
+                    self.append_log(&format!("已设置界面壁纸：{text}"));
+                } else {
+                    self.append_log(&format!("无法读取所选图片，已保留原壁纸：{text}"));
+                }
+            }
+            None => {
+                if let Some(old) = self.wallpaper.borrow_mut().take() {
+                    if !old.bitmap.is_null() {
+                        GdipDisposeImage(old.bitmap);
+                    }
+                }
+                self.wallpaper_version
+                    .set(self.wallpaper_version.get().wrapping_add(1));
+                self.set(WALLPAPER_PATH, "");
+                save_wallpaper_config("");
+                self.append_log("已恢复默认背景。");
+            }
+        }
+        self.enable_actions();
+        let _ = RedrawWindow(
+            self.hwnd,
+            ptr::null(),
+            ptr::null_mut(),
+            RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW,
+        );
+    }
+
+    unsafe fn dispose_graphics(&self) {
+        if let Some(old) = self.wallpaper.borrow_mut().take() {
+            if !old.bitmap.is_null() {
+                GdipDisposeImage(old.bitmap);
+            }
+        }
+        if let Some(sc) = self.scene.borrow_mut().take() {
+            DeleteDC(sc.dc);
+            DeleteObject(sc.bmp);
+        }
+    }
+
     unsafe fn selected(&self) -> Option<Device> {
         let index = SendMessageW(self.control(DEVICES), LB_GETCURSEL, 0, 0);
         self.devices.borrow().get(index as usize).cloned()
@@ -2915,6 +3226,11 @@ impl App {
         for id in [CHECK_LOGIN, ALL, NONE, CONNECT, REFRESH, PORT, SAVE] {
             EnableWindow(self.control(id), idle as i32);
         }
+        EnableWindow(self.control(WALLPAPER_BROWSE), idle as i32);
+        EnableWindow(
+            self.control(WALLPAPER_CLEAR),
+            (idle && self.wallpaper.borrow().is_some()) as i32,
+        );
         let selected = self.selected();
         EnableWindow(self.control(DIAGNOSE), (idle && selected.is_some()) as i32);
         let ready = selected.is_some_and(|d| d.state == "device");
@@ -2948,6 +3264,8 @@ impl App {
             REFRESH,
             DIAGNOSE,
             BROWSE,
+            WALLPAPER_BROWSE,
+            WALLPAPER_CLEAR,
             ALL,
             NONE,
             CLEAR,
@@ -3173,6 +3491,12 @@ impl App {
                     self.set(PATH, &path.to_string_lossy());
                 }
             }
+            (WALLPAPER_BROWSE, 0) => {
+                if let Some(path) = self.choose_wallpaper() {
+                    self.set_wallpaper(Some(path));
+                }
+            }
+            (WALLPAPER_CLEAR, 0) => self.set_wallpaper(None),
             (DEVICES, LBN_SELCHANGE) => {
                 InvalidateRect(self.control(DEVICES), ptr::null(), 1);
                 if self.pending.borrow().is_some() {
@@ -3794,6 +4118,54 @@ fn rect_of(b: B4) -> RECT {
     }
 }
 
+fn wallpaper_config_path() -> Option<PathBuf> {
+    let base = std::env::var_os("LOCALAPPDATA").or_else(|| std::env::var_os("APPDATA"))?;
+    Some(PathBuf::from(base).join("MaaXXL").join("wallpaper.txt"))
+}
+
+fn load_wallpaper_config() -> String {
+    wallpaper_config_path()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default()
+}
+
+fn save_wallpaper_config(path: &str) {
+    let Some(file) = wallpaper_config_path() else {
+        return;
+    };
+    if path.is_empty() {
+        let _ = std::fs::remove_file(&file);
+        return;
+    }
+    if let Some(dir) = file.parent() {
+        let _ = std::fs::create_dir_all(dir);
+        let _ = std::fs::write(&file, path);
+    }
+}
+
+unsafe fn load_wallpaper_bitmap(path: &str) -> Option<Wallpaper> {
+    let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+    let mut raw: *mut windows_sys::Win32::Graphics::GdiPlus::GpBitmap = ptr::null_mut();
+    if GdipCreateBitmapFromFile(wide.as_ptr(), &mut raw) != 0 || raw.is_null() {
+        return None;
+    }
+    let image = raw as *mut windows_sys::Win32::Graphics::GdiPlus::GpImage;
+    let mut width = 0u32;
+    let mut height = 0u32;
+    let _ = GdipGetImageWidth(image, &mut width);
+    let _ = GdipGetImageHeight(image, &mut height);
+    if width == 0 || height == 0 {
+        GdipDisposeImage(image);
+        return None;
+    }
+    Some(Wallpaper {
+        bitmap: image,
+        width,
+        height,
+    })
+}
+
 unsafe fn gfx(hdc: HDC) -> *mut windows_sys::Win32::Graphics::GdiPlus::GpGraphics {
     let mut g: *mut windows_sys::Win32::Graphics::GdiPlus::GpGraphics = ptr::null_mut();
     if GdipCreateFromHDC(hdc, &mut g) != 0 {
@@ -4084,7 +4456,13 @@ unsafe fn gp_card(g: *mut windows_sys::Win32::Graphics::GdiPlus::GpGraphics, rec
     if g.is_null() {
         return;
     }
-    gp_round_rect(g, rect, 12.0, Some((CARD, 255)), Some((BORDER, 255, 1.0)));
+    gp_round_rect(
+        g,
+        rect,
+        14.0,
+        Some((CARD, GLASS_CARD)),
+        Some((BORDER, GLASS_BORDER, 1.0)),
+    );
 }
 
 unsafe fn fill_rect_r(hdc: HDC, rect: RECT, color: u32) {
