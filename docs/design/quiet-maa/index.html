@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' blob:; style-src 'self'; script-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>MaaXXL · 画面识别</title>
+  <link rel="icon" href="mark.svg">
+  <link rel="stylesheet" href="style.css">
+  <script src="studio.js" defer></script>
+</head>
+<body>
+  <header class="toolbar">
+    <img src="mark.svg" alt="" width="28" height="28">
+    <strong>MaaXXL</strong>
+    <span class="mode">离线演示</span>
+    <div class="spacer"></div>
+    <span class="readonly"><i data-icon="shield"></i>只读模式</span>
+    <span class="divider"></span>
+    <button class="icon" id="themeBtn" aria-label="切换到深色主题" title="切换到深色主题"><i data-icon="moon"></i></button>
+    <button class="icon" id="fullBtn" aria-label="全屏显示" title="全屏显示"><i data-icon="expand"></i></button>
+  </header>
+
+  <div class="layout">
+    <nav aria-label="工作台导航">
+      <button class="nav-item active" id="homeBtn" title="工作台" aria-current="page"><i data-icon="layout"></i><span>工作台</span></button>
+      <button class="nav-item" data-dialog="deviceDialog" title="设备管理"><i data-icon="device"></i><span>设备管理</span></button>
+      <button class="nav-item" data-dialog="templateDialog" title="识别模板"><i data-icon="layers"></i><span>识别模板</span></button>
+      <div class="spacer"></div>
+      <button class="nav-item" data-dialog="settingsDialog" title="显示设置"><i data-icon="settings"></i><span>显示设置</span></button>
+      <button class="nav-item" data-dialog="aboutDialog" title="关于"><i data-icon="info"></i><span>关于</span></button>
+    </nav>
+
+    <main>
+      <div class="heading">
+        <h1>画面识别</h1>
+        <div class="actions">
+          <button id="openBtn"><i data-icon="folder"></i>打开 PNG</button>
+          <input id="fileInput" type="file" accept="image/png" hidden>
+          <button class="primary" id="captureBtn" title="获取演示设备的示例截图"><i data-icon="camera"></i>截图</button>
+        </div>
+      </div>
+
+      <div class="columns">
+        <div class="results-column">
+          <section class="panel device-panel" aria-labelledby="deviceTitle">
+            <div class="panel-header">
+              <h2 id="deviceTitle">当前设备</h2>
+              <button data-dialog="deviceDialog" class="link"><i data-icon="swap"></i>切换</button>
+            </div>
+            <div class="device-row">
+              <div class="device-symbol"><i data-icon="device"></i></div>
+              <div><strong id="deviceName"></strong><small id="address"></small></div>
+              <span class="online" id="online"></span>
+            </div>
+          </section>
+
+          <section class="panel results-panel" aria-labelledby="resultsTitle">
+            <div class="panel-header">
+              <h2 id="resultsTitle">识别结果</h2>
+              <span class="match" id="matchPill"></span>
+            </div>
+            <div class="template">
+              <i data-icon="layers"></i><span id="templateText"></span>
+              <button class="icon" data-dialog="templateDialog" title="管理模板" aria-label="管理模板"><i data-icon="more"></i></button>
+            </div>
+            <div class="result-list" id="rows" role="group" aria-label="选择识别行"></div>
+            <div class="message" id="message" hidden>
+              <i data-icon="scan"></i>
+              <strong id="reason"></strong><span id="detail"></span>
+              <button id="recoverBtn"></button>
+            </div>
+            <div class="result-foot" id="rowHint">
+              <kbd>↑</kbd><kbd>↓</kbd> 切换行
+              <span class="spacer"></span><span id="rowCount"></span>
+            </div>
+          </section>
+        </div>
+
+        <section class="panel preview-panel" aria-labelledby="previewTitle">
+          <div class="panel-header preview-head">
+            <h2 id="previewTitle">截图预览</h2>
+            <span id="sourceText"></span>
+            <button class="icon" id="focusBtn" aria-label="显示定位框" title="显示定位框" aria-pressed="true"><i data-icon="scan"></i></button>
+          </div>
+          <div class="preview-area" id="stage" tabindex="0" role="region" aria-label="图片查看区，可滚动查看放大后的画面">
+            <div class="frame" id="frame" hidden>
+              <img id="scene" alt="" draggable="false">
+              <div id="focus" hidden></div>
+            </div>
+            <div class="placeholder" id="placeholder"><i data-icon="image"></i><span id="placeholderText"></span></div>
+          </div>
+          <div class="preview-tools">
+            <button class="icon" id="zoomOut" aria-label="缩小" title="缩小"><i data-icon="minus"></i></button>
+            <output id="zoomText" aria-label="缩放比例"></output>
+            <button class="icon" id="zoomIn" aria-label="放大" title="放大"><i data-icon="plus"></i></button>
+            <span class="divider"></span>
+            <button id="fitBtn" class="flat" title="适应窗口" aria-label="适应窗口"><i data-icon="fit"></i><span>适应窗口</span></button>
+            <button id="originalBtn" class="flat" title="原始尺寸" aria-label="原始尺寸">1:1</button>
+            <div class="spacer"></div>
+            <button class="flat" id="clearBtn" title="清空画面" aria-label="清空画面"><i data-icon="trash"></i><span>清空</span></button>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+  <footer class="statusbar">
+    <span role="status" id="statusText"></span>
+    <span class="spacer"></span>
+    <span class="privacy"><i data-icon="lock"></i>图片仅在本机处理</span>
+  </footer>
+
+  <dialog id="deviceDialog" aria-labelledby="devicesHeading">
+    <h2 id="devicesHeading">设备管理</h2>
+    <p>仅切换演示设备。切换或断开会清除设备截图。</p>
+    <div class="device-list" id="devices"></div>
+    <form method="dialog"><button type="button" id="disconnect"></button><button>关闭</button></form>
+  </dialog>
+  <dialog id="templateDialog" aria-labelledby="templateHeading">
+    <h2 id="templateHeading">识别模板</h2>
+    <p>日常任务 · 简体中文</p>
+    <p>仅示例截图支持双标记匹配。可模拟页面不符，检查错误提示与恢复过程。</p>
+    <form method="dialog">
+      <button type="button" id="wrongPage">模拟错页</button>
+      <button type="button" id="clearTemplate">移除模板</button>
+      <button type="button" id="loadTemplate">加载模板</button>
+      <button>关闭</button>
+    </form>
+  </dialog>
+  <dialog id="settingsDialog" aria-labelledby="settingsHeading">
+    <h2 id="settingsHeading">显示设置</h2>
+    <label><input type="checkbox" id="darkMode">深色主题</label>
+    <label><input type="checkbox" id="showFrame">选中行时显示定位框</label>
+    <label><input type="checkbox" id="opaque">关闭透明效果</label>
+    <form method="dialog"><button>关闭</button></form>
+  </dialog>
+  <dialog id="aboutDialog" aria-labelledby="aboutHeading">
+    <h2 id="aboutHeading">MaaXXL · 画面识别</h2>
+    <p>Quiet MAA 第二版视觉原型</p>
+    <p>设备、任务和识别结果均为离线示例。选择任务只会定位画面，不会连接模拟器、领取奖励或执行购买。</p>
+    <p>本机 PNG 仅供预览，不识别、不上传。</p>
+    <form method="dialog"><button>关闭</button></form>
+  </dialog>
+</body>
+</html>
