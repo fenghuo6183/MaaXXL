@@ -147,3 +147,46 @@ fn sliding_rooms_picker_and_conflicting_pages_are_not_a_stable_list(){
     blit(&mut f,&asset("work/lobby_work.png"),628,470);
     for _ in 0..2 { assert_eq!(v.inspect_frame(&f).unwrap(),unknown); }
 }
+
+use maa_xxl::pet::vision::SettlementState;
+
+fn button(f:&mut Frame,x:u32,left:&str,right:&str,fill:[u8;3]){
+    paint(f,[x+3,1188,153,46],fill);
+    blit(f,&asset(&format!("guild/claim_{left}_left.png")),x,1186);
+    blit(f,&asset(&format!("guild/claim_{right}_right.png")),x+130,1186);
+}
+fn stable(v:&mut PetVision,f:&Frame)->PetObservation {
+    v.inspect_frame(f).unwrap();
+    let reading=v.inspect_frame(f).unwrap();
+    assert_eq!(reading.page,PetPage::List);
+    reading
+}
+const GOLD:[u8;3]=[247,218,64];
+const GRAY:[u8;3]=[129,125,124];
+
+#[test]
+fn settlement_requires_matching_edges_and_fill_on_the_right() {
+    use SettlementState::*;
+    let samples=Samples::new("settlement");
+    let mut v=samples.vision();
+    for (left,right,fill,expected) in [
+        ("gold","gold",GOLD,Available), ("gray","gray",GRAY,Unavailable),
+        ("gold","gray",GOLD,Unknown),("gray","gold",GRAY,Unknown),
+        ("gold","gold",GRAY,Unknown),("gray","gray",GOLD,Unknown),
+    ]{
+        let mut f=samples.list();
+        button(&mut f,373,left,right,fill);
+        assert_eq!(stable(&mut v,&f).settlement,expected);
+    }
+    let mut f=samples.list();
+    button(&mut f,187,"gold","gold",GOLD);
+    assert_eq!(stable(&mut v,&f).settlement,Unknown);
+    button(&mut f,373,"gold","gold",GOLD);
+    assert_eq!(v.inspect_frame(&f).unwrap(),PetObservation::default());
+    assert_eq!(v.inspect_frame(&f).unwrap().settlement,Available);
+    paint(&mut f,[503,1186,30,50],[0;3]);
+    assert_eq!(stable(&mut v,&f).settlement,Unknown);
+    button(&mut f,373,"gray","gray",GRAY);
+    paint(&mut f,[420,1188,65,46],[0;3]);
+    assert_eq!(stable(&mut v,&f).settlement,Unknown);
+}

@@ -85,6 +85,39 @@ pub enum PetPage {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PetObservation {
     pub page: PetPage,
+    pub settlement: SettlementState,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SettlementState {
+    #[default]
+    Unknown,
+    Available,
+    Unavailable,
+}
+
+fn color_count(frame:&Frame,[x,y,w,h]:Region,low:[u8;3],high:[u8;3])->usize {
+    let mut count=0;
+    for row in y..y+h {
+        let start=((row*720+x)*4) as usize;
+        for px in frame.bgra[start..start+w as usize*4].chunks_exact(4) {
+            if (0..3).all(|i| (low[i]..=high[i]).contains(&px[2-i])) {count+=1;}
+        }
+    }
+    count
+}
+
+struct Ends {
+    left: Marker,
+    right: Marker,
+}
+
+impl Ends {
+    fn aligned(&self,f:&Frame)->bool {
+        let Some((x1,y1))=self.left.locate(f,[363,1178,50,67]) else {return false;};
+        let Some((x2,y2))=self.right.locate(f,[493,1178,50,67]) else {return false;};
+        (x1+130).abs_diff(x2)<=2 && y1.abs_diff(y2)<=2
+    }
 }
 
 #[derive(PartialEq, Eq)]
@@ -106,6 +139,8 @@ pub struct PetVision {
     back: Marker,
     picker: Marker,
     locked: Marker,
+    gold: Ends,
+    gray: Ends,
     previous: Option<ListEvidence>,
 }
 
@@ -120,6 +155,14 @@ impl PetVision {
             picker: Marker::load(dir,"picker.png",(71,22),18)?,
             locked: Marker::load(dir,"locked.png",(49,59),20)?,
             back: Marker::new(decode(include_bytes!("../../assets/guild/nav_back.png"))?,17),
+            gold: Ends {
+                left: Marker::new(decode(include_bytes!("../../assets/guild/claim_gold_left.png"))?,14),
+                right: Marker::new(decode(include_bytes!("../../assets/guild/claim_gold_right.png"))?,14),
+            },
+            gray: Ends {
+                left: Marker::new(decode(include_bytes!("../../assets/guild/claim_gray_left.png"))?,12),
+                right: Marker::new(decode(include_bytes!("../../assets/guild/claim_gray_right.png"))?,12),
+            },
             previous: None,
         })
     }
@@ -141,7 +184,7 @@ impl PetVision {
         let title=self.title.locate(frame,[0,37,85,90]);
         if entry {
             return Ok(if title.is_none() && self.work.locate(frame,[590,420,130,150]).is_some() {
-                PetObservation{page:PetPage::Lobby}
+                PetObservation{page:PetPage::Lobby,..PetObservation::default()}
             } else { PetObservation::default() });
         }
         let Some(current)=title.and_then(|p| self.list(frame,raw.width,p)) else {
@@ -164,6 +207,20 @@ impl PetVision {
         // stand in for a settled one. Locked rooms have their own icon.
         films[0]?;
         for i in 1..3 { films[i].or(locks[i])?; }
-        Some(ListEvidence{width,title,back,films,locks,observation:PetObservation{page:PetPage::List}})
+        let observation=PetObservation{page:PetPage::List,settlement:self.settlement(frame)};
+        Some(ListEvidence{width,title,back,films,locks,observation})
+    }
+
+    fn settlement(&self,f:&Frame)-> SettlementState {
+        // UI_Yiff/AutoButton is the right-hand control. ImproveButton on the
+        // left can have the same artwork, so never broaden this search.
+        const FILL:Region=[376,1188,153,46];
+        let gold=color_count(f,FILL,[233,205,50],[255,239,85])>=4600;
+        let gray=color_count(f,FILL,[116,112,109],[143,138,139])>=4600;
+        match (gold,gray) {
+            (true,false) if self.gold.aligned(f) => SettlementState::Available,
+            (false,true) if self.gray.aligned(f) => SettlementState::Unavailable,
+            _=>SettlementState::Unknown
+        }
     }
 }
