@@ -3309,7 +3309,9 @@ impl App {
             NAV_WALLPAPER => {
                 "选择本地图片后立即预览。恢复默认只清除壁纸设置，保留原图。下方调整界面透明度。"
             }
-            NAV_UPDATES => "手动检查 GitHub 发布的正式版本，或选择本地更新包。检查时不会自动安装。",
+            NAV_UPDATES => {
+                "检查 GitHub 发布的程序与资源版本，或选择本地更新包。检查时不会自动安装。"
+            }
             NAV_HELP => "从连接模拟器到运行任务",
             _ if check_state(AUTO_DETECT) => {
                 "选择运行中的 MuMu，再选择 XXL 应用。大号和小号由你标记。"
