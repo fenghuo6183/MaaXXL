@@ -70,11 +70,14 @@ callback = C.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
  SORTIE_MODE_STORY, SORTIE_MODE_SIDE, SORTIE_MODE_ACTIVITY,
  SORTIE_MODE_CHALLENGE, SORTIE_ACTION,
  SORTIE_DIFF_NORMAL, SORTIE_DIFF_HARD, SORTIE_TARGET_CAPTION,
- SORTIE_CHAPTER, SORTIE_STAGE, CHECK_SAUSAGE) = (
+ SORTIE_CHAPTER, SORTIE_STAGE, CHECK_SAUSAGE,
+ TAB_BATTLE, TAB_TOOLS, BATTLE_TITLE, BATTLE_HINT, BATTLE_DETAIL,
+ TOOLS_TITLE, TOOLS_HINT) = (
  100, 101, 102, 103, 104, 106, 108, 109, 111, 112, 113, 114, 115, 127, 128,
  129, 131, 132, 133, 134, 135, 136, 137, 138, 139, 116, 117, 118, 119, 120,
  121, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153,
-  160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170)
+  160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170,
+  171, 172, 173, 174, 175, 176, 177)
 TASKS = [CHECK_LOGIN, CHECK_GUILD, CHECK_PET, CHECK_SORTIE, CHECK_WORK,
          CHECK_SUMMON, CHECK_QUEST, CHECK_MARKET, CHECK_SAUSAGE]
 TASK_NAMES = ["登录", "公会", "培欲", "出击", "打工", "召唤", "任务", "市集", "香肠伯"]
@@ -93,7 +96,7 @@ SETTINGS_NAV = [NAV_CONNECTION, NAV_WALLPAPER, NAV_HELP]
 CONNECTION_STATUS = 318
 WALLPAPER_TITLE = 319
 
-OWNER_BUTTONS = [TAB_DAILY, TAB_SETTINGS, CONNECT, REFRESH, DIAGNOSE, CLEAR,
+OWNER_BUTTONS = [TAB_DAILY, TAB_BATTLE, TAB_TOOLS, TAB_SETTINGS, CONNECT, REFRESH, DIAGNOSE, CLEAR,
                  BROWSE, LOGIN, ALL, NONE] + TASKS + MARKET_OPTIONS + SORTIE_MODES + [SORTIE_ACTION] + SORTIE_DIFFS
 REMOVED = [105, 107, 110, 113, 122, 123, 124, 125, 126, 144, 149, 154, 155, 156, 157, 158]
 LB_GETCURSEL, LB_GETTEXT, LB_GETTEXTLEN, LB_GETCOUNT = range(0x188, 0x18c)
@@ -228,9 +231,12 @@ def check_visible_layout(label):
     daily = TASKS_TITLE in ids
     assert set(ids) & wallpaper_ids == (wallpaper_ids if WALLPAPER_TITLE in ids else set()), label
     assert all((i in ids) == daily for i in (REPORT_TITLE, LOG, CLEAR)), label
-    assert all((i in ids) != daily for i in SETTINGS_NAV), label
-    if not daily:
+    settings = any(i in ids for i in (SETTINGS_TITLE, WALLPAPER_TITLE, SETTINGS_HELP_TITLE))
+    assert all((i in ids) == settings for i in SETTINGS_NAV), label
+    if settings:
         assert sum(i in ids for i in (SETTINGS_TITLE, WALLPAPER_TITLE, SETTINGS_HELP_TITLE)) == 1, label
+    else:
+        assert not daily or not any(i in ids for i in (BATTLE_TITLE, BATTLE_HINT, BATTLE_DETAIL, TOOLS_TITLE, TOOLS_HINT)), label
     assert RUN_STATUS in ids and not set(ids).intersection(range(305, 314)), label
     rects = {i: client_rect(i) for i in ids}
     for i, (x1, y1, x2, y2) in rects.items():
@@ -1056,6 +1062,64 @@ def check_wallpaper_recovery(sdk, appdata, restart):
     click(TAB_DAILY)
 
 
+def check_four_tabs():
+    labels = [(TAB_DAILY, "日常"), (TAB_BATTLE, "自动战斗"), (TAB_TOOLS, "工具"), (TAB_SETTINGS, "设置")]
+    for i, label in labels:
+        assert visible(i) and enabled(i) and ctrl_text(i) == label, (i, ctrl_text(i))
+    rects, cw, ch = check_visible_layout("four-tabs-daily")
+    assert rects[TAB_DAILY][0] < rects[TAB_BATTLE][0] < rects[TAB_TOOLS][0] < rects[TAB_SETTINGS][0]
+    boxes = [rects[i] for i, _ in labels]
+    gaps = [b[0] - a[2] for a, b in zip(boxes, boxes[1:])]
+    assert all(g > 0 for g in gaps) and len(set(gaps)) == 1, gaps
+    assert visible(LOG) and not visible(BATTLE_TITLE) and not visible(TOOLS_TITLE)
+
+    # 自动战斗: reuses the sortie controls and only runs the sortie request.
+    click(TAB_BATTLE)
+    assert visible(BATTLE_TITLE) and visible(BATTLE_HINT) and visible(BATTLE_DETAIL)
+    assert ctrl_text(BATTLE_TITLE) == "自动战斗"
+    assert ctrl_text(BATTLE_HINT).startswith("仅执行出击流程")
+    for i in SORTIE_MODES + [SORTIE_ACTION]:
+        assert visible(i), i
+    assert visible(SORTIE_MODE_STORY) and enabled(SORTIE_MODE_STORY)
+    assert not visible(LOG) and not visible(TASKS_TITLE) and not visible(DETAIL_BODY)
+    assert not visible(TOOLS_TITLE) and not visible(PATH) and not visible(DEVICES)
+    assert visible(LOGIN) and not enabled(LOGIN), "batch run button stays disabled on battle tab"
+    detail = read(BATTLE_DETAIL)
+    assert "活动" in detail, detail
+    check_visible_layout("battle-activity")
+    screenshot("ui-battle.png")
+
+    click(SORTIE_MODE_STORY)
+    assert visible(SORTIE_DIFF_NORMAL) and visible(SORTIE_DIFF_HARD) and visible(SORTIE_CHAPTER) and visible(SORTIE_STAGE)
+    assert enabled(SORTIE_DIFF_NORMAL) and enabled(SORTIE_CHAPTER) and enabled(SORTIE_STAGE)
+    assert "主线" in read(BATTLE_DETAIL)
+    check_visible_layout("battle-story")
+    click(SORTIE_MODE_ACTIVITY)
+    assert not visible(SORTIE_DIFF_NORMAL) and not visible(SORTIE_CHAPTER)
+    assert not enabled(SORTIE_ACTION), "sortie action needs a ready device"
+
+    # 工具: shares the connection controls and device list with settings.
+    click(TAB_TOOLS)
+    assert ctrl_text(TOOLS_TITLE) == "设备工具"
+    assert ctrl_text(TOOLS_HINT).startswith("使用 MuMu 自带的 adb.exe")
+    for i in [PATH_LABEL, PATH, BROWSE, PORT_LABEL, PORT, CONNECT, REFRESH, DIAGNOSE, DEV_LABEL, DEVICES]:
+        assert visible(i), i
+    assert visible(DEV_EMPTY)
+    assert enabled(REFRESH) and enabled(PORT) and enabled(PATH) and not enabled(DIAGNOSE)
+    assert not visible(LOG) and not visible(TASKS_TITLE) and not visible(BATTLE_TITLE)
+    assert not visible(BATTLE_DETAIL) and not visible(SETTINGS_TITLE) and not visible(NAV_CONNECTION)
+    assert visible(LOGIN) and not enabled(LOGIN), "batch run button stays disabled on tools tab"
+    check_port_alignment()
+    check_visible_layout("tools-empty")
+    screenshot("ui-tools.png")
+
+    click(TAB_SETTINGS)
+    assert visible(SETTINGS_TITLE) and visible(NAV_CONNECTION)
+    click(TAB_DAILY)
+    assert visible(LOG) and visible(TASKS_TITLE) and not visible(BATTLE_TITLE) and not visible(TOOLS_TITLE)
+    passed("four tabs order, battle sortie controls, tools connection controls and return to daily")
+
+
 def test(adb, appdata):
     # Initial state: startup fill of the isolated ADB path, default daily tab.
     log_has("已载入 ADB：")
@@ -1063,7 +1127,7 @@ def test(adb, appdata):
     wait(lambda: enabled(REFRESH), "startup idle")
     assert visible(LOGIN) and not enabled(LOGIN)
     assert ctrl_text(HEADER) == "MaaXXL"
-    assert ctrl_text(TAB_DAILY) == "日常" and ctrl_text(TAB_SETTINGS) == "设置"
+    check_four_tabs()
     assert ctrl_text(LOGIN) == "运行所选任务（1）"
     assert ctrl_text(TASKS_TITLE) == "任务列表" and ctrl_text(REPORT_TITLE) == "运行日志"
     assert ctrl_text(PANEL_TITLE) == "任务设置 · 登录"
@@ -1945,6 +2009,13 @@ def test(adb, appdata):
         check_visible_layout("help-min")
         assert_help_end_visible()
         screenshot("ui-settings-end.png")
+        click(TAB_BATTLE)
+        check_visible_layout("battle-activity-min")
+        click(SORTIE_MODE_STORY)
+        check_visible_layout("battle-story-min")
+        click(SORTIE_MODE_ACTIVITY)
+        click(TAB_TOOLS)
+        check_visible_layout("tools-min")
         click(TAB_DAILY)
         assert U.SetWindowPos(window, 0, 0, 0, round(1400 * scale), round(900 * scale), 0x16)
         wait(lambda: client_size()[0] > round(1360 * scale), "wide resize", 3)
@@ -1960,6 +2031,10 @@ def test(adb, appdata):
         check_visible_layout("help-wide")
         assert_help_end_visible()
         screenshot("ui-settings-wide.png")
+        click(TAB_BATTLE)
+        check_visible_layout("battle-wide")
+        click(TAB_TOOLS)
+        check_visible_layout("tools-wide")
         click(TAB_DAILY)
     finally:
         pass
