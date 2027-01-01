@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MaaXXL · 极光雾境工作台</title><link rel="stylesheet" href="style.css"></head>
+<body>
+<div class="app-shell">
+<header class="topbar">
+  <div class="brand"><img src="mark.svg" alt="" class="brand-mark"><div><strong>MaaXXL</strong><span>极光雾境工作台</span></div></div>
+  <div class="topbar-center"><span class="mode-pill"><i></i>只读模式</span><span class="source-mini">本机截图 · 仅查看，不操作游戏</span></div>
+  <div class="window-tools"><button class="icon-btn" id="themeBtn" title="主题切换" aria-label="切换主题">☼</button><button class="icon-btn" aria-label="最小化">−</button><button class="icon-btn" aria-label="最大化">□</button><button class="icon-btn close" aria-label="关闭">×</button></div>
+</header>
+<div class="body-grid">
+<aside class="nav-glass" aria-label="主导航"><nav>
+<button class="nav-item active"><span class="nav-icon">⌂</span><span>工作台</span></button><button class="nav-item"><span class="nav-icon">◉</span><span>设备管理</span></button><button class="nav-item"><span class="nav-icon">⌗</span><span>画面识别</span></button><button class="nav-item"><span class="nav-icon">▦</span><span>模板管理</span></button>
+</nav><div class="nav-bottom"><button class="nav-item"><span class="nav-icon">⚙</span><span>设置</span></button><button class="nav-item"><span class="nav-icon">?</span><span>关于</span></button></div></aside>
+<main class="main-content">
+<section class="hero-line"><div><div class="eyebrow">MAAXXL / INSPECTION DESK</div><h1>画面识别工作台</h1><p>保留原图，解释当前页面，给出可回溯的状态判断。</p></div><div class="hero-actions"><button class="capsule ghost" id="openBtn"><span class="button-icon">↗</span>打开 PNG</button><button class="capsule primary" id="captureBtn"><span class="button-icon">⌁</span>获取截图</button></div></section>
+<section class="device-card glass"><div class="device-left"><div class="device-icon">▱</div><div><div class="section-kicker">当前设备</div><strong>MuMu 模拟器 12</strong><span>Android 12　·　127.0.0.1:16384</span></div></div><div class="device-actions"><span class="connected"><i></i>已连接</span><button class="small-btn">刷新</button><button class="small-btn">诊断</button><button class="small-btn">切换</button></div></section>
+<div class="workspace">
+<section class="results-panel glass"><div class="panel-heading"><div><div class="section-kicker">INSPECTION RESULT</div><h2>识别结果</h2></div><span class="match-pill" id="matchPill"><i></i>双标记匹配</span></div>
+<div class="template-line"><span class="template-icon">✦</span><span id="templateText">简体中文 · 日常任务</span><button class="text-btn" id="clearTemplate">移除模板</button></div>
+<div class="row-list" id="rows">
+<button class="result-row selected" data-row="0" aria-pressed="true"><span class="state-mark claimable">◆</span><span class="row-copy"><b>第 1 行</b><small>每日登录礼</small></span><span class="state-pill claimable">可领</span><span class="chevron">›</span></button>
+<button class="result-row" data-row="1" aria-pressed="false"><span class="state-mark claimed">✓</span><span class="row-copy"><b>第 2 行</b><small>云端巡游</small></span><span class="state-pill claimed">已领</span><span class="chevron">›</span></button>
+<button class="result-row" data-row="2" aria-pressed="false"><span class="state-mark incomplete">◌</span><span class="row-copy"><b>第 3 行</b><small>星桥补给</small></span><span class="state-pill incomplete">未完成</span><span class="chevron">›</span></button>
+<button class="result-row" data-row="3" aria-pressed="false"><span class="state-mark paid">◇</span><span class="row-copy"><b>第 4 行</b><small>夜航补给包</small></span><span class="state-pill paid">付费</span><span class="chevron">›</span></button>
+<button class="result-row" data-row="4" aria-pressed="false"><span class="state-mark unknown">?</span><span class="row-copy"><b>第 5 行</b><small>云海邮局</small></span><span class="state-pill unknown">无法判断</span><span class="chevron">›</span></button>
+</div>
+<div class="read-note"><span class="note-icon">i</span><span>识别结论只描述当前画面，不能证明奖励已领取。</span></div><div class="template-actions"><button class="capsule ghost wide" id="loadTemplate">加载模板</button><button class="capsule ghost wide danger-soft" id="wrongPage">模拟错页</button></div></section>
+<section class="preview-panel glass"><div class="panel-heading preview-heading"><div><div class="section-kicker">SOURCE PREVIEW</div><h2>画面预览</h2></div><div class="preview-meta"><span>设备截图</span><strong id="sizeText">1280 × 720</strong></div></div>
+<div class="canvas-wrap"><div class="frame-stack" id="frame"><img src="scene.svg" alt="原创星邮手记日常任务示例画面" id="scene"><div class="focus-box" id="focus"><span></span><span></span><span></span><span></span><b>第 1 行 · 可领</b></div><div class="invalid-overlay" id="invalidOverlay"><strong>页面标记 2 不符</strong><span>旧结论已清除，仍可保留这张图</span><button id="recoverBtn">恢复日常模板</button></div></div><div class="zoom-bar glass-lite"><button id="zoomOut" aria-label="缩小">−</button><span id="zoomText">100%</span><button id="zoomIn" aria-label="放大">＋</button><button id="fitBtn">适应窗口</button><button id="originalBtn">原始尺寸</button></div></div>
+<div class="preview-footer"><span><i class="live-dot"></i>画面已固定 · 仅本机预览</span><div><button class="small-btn" id="clearBtn">清空</button><button class="small-btn" id="fileBtn">选择图片</button></div></div><input type="file" id="fileInput" accept="image/png,image/jpeg" hidden></section>
+</div>
+<footer class="status-bar glass-lite"><span><i class="status-dot"></i><b id="statusText">准备就绪</b></span><span id="statusDetail">简体中文 · 日常任务 · 1280 × 720 · 只读分析</span><span class="status-right">本地工作台 <b>v0.1</b></span></footer>
+</main></div></div><script src="studio.js"></script></body></html>
