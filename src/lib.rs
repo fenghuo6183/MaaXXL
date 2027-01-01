@@ -1,4 +1,5 @@
 pub mod adb;
+pub mod characters;
 pub mod guild;
 mod help;
 pub mod inspect;
