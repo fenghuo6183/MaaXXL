@@ -51,3 +51,15 @@ test('guild tasks follow the packaged daily cutover, refuse early claims and sur
   assert.equal(enterGuild(restored,'2027-01-02'),true);
   assert.equal(canClaimGuildMission(restored, tasks[0], '2027-01-02'),false);
 });
+
+test('native unjoined guild request reads only a numeric save path without payload', () => {
+  const state = Object.freeze({items: Object.freeze({13: 20})});
+  for (const path of ['/g/guild/save/0', '/g/guild/save/123456']) {
+    assert.deepEqual(guildRoute({path, state, body: []}), []);
+    assert.equal(guildRoute({path, state, body: [8, 1]}), null);
+  }
+  for (const suffix of ['', 'n', '-1', '3.5', '2/other', '12x', '1\n']) {
+    assert.equal(guildRoute({path:'/g/guild/save/' + suffix, state, body: []}), null);
+  }
+  assert.deepEqual(state, {items: {13:20}});
+});

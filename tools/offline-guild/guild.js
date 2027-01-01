@@ -1,6 +1,9 @@
 // Pure offline business logic for the standalone 1.7.3 backend.
 // Returning null delegates to the existing backend. [] is an empty protobuf.
 function guildRoute(ctx) {
+  // The native lobby probes this URL on a fresh save. The suffix is opaque.
+  if (/^\/g\/guild\/save\/[0-9]+$/.test(ctx.path) && !ctx.state.guild &&
+      (!ctx.body || ctx.body.length === 0)) return [];
   switch (ctx.path) {
     case '/g/guild':
     case '/g/guild/info':
