@@ -94,7 +94,8 @@ PET_PANEL = [PET_DAILY_ROUND] + PET_ROOMS
 MARKET_LABELS = ["20%OFF 银酒铃", "50%OFF 银酒铃", "20%OFF 金酒铃",
                  "50%OFF 金酒铃", "金币 银酒铃", "金币 金酒铃"]
 NAV_CONNECTION, NAV_WALLPAPER, NAV_HELP = 314, 315, 316
-SETTINGS_NAV = [NAV_CONNECTION, NAV_WALLPAPER, NAV_HELP]
+NAV_UPDATES, UPDATES_TITLE, PROGRAM_TITLE, PROGRAM_DESC, PROGRAM_STATUS, PROGRAM_CHECK, PROGRAM_LOCAL, PROGRAM_APPLY, RESOURCES_TITLE, RESOURCES_DESC, RESOURCES_STATUS, RESOURCES_CHECK, RESOURCES_LOCAL, RESOURCES_APPLY, RESTORE_RESOURCES = range(200, 215)
+SETTINGS_NAV = [NAV_CONNECTION, NAV_WALLPAPER, NAV_UPDATES, NAV_HELP]
 CONNECTION_STATUS = 318
 WALLPAPER_TITLE = 319
 AUTO_DETECT = 320
@@ -237,10 +238,10 @@ def check_visible_layout(label):
     daily = TASKS_TITLE in ids
     assert set(ids) & wallpaper_ids == (wallpaper_ids if WALLPAPER_TITLE in ids else set()), label
     assert all((i in ids) == daily for i in (REPORT_TITLE, LOG, CLEAR)), label
-    settings = any(i in ids for i in (SETTINGS_TITLE, WALLPAPER_TITLE, SETTINGS_HELP_TITLE))
+    settings = any(i in ids for i in (SETTINGS_TITLE, WALLPAPER_TITLE, UPDATES_TITLE, SETTINGS_HELP_TITLE))
     assert all((i in ids) == settings for i in SETTINGS_NAV), label
     if settings:
-        assert sum(i in ids for i in (SETTINGS_TITLE, WALLPAPER_TITLE, SETTINGS_HELP_TITLE)) == 1, label
+        assert sum(i in ids for i in (SETTINGS_TITLE, WALLPAPER_TITLE, UPDATES_TITLE, SETTINGS_HELP_TITLE)) == 1, label
     else:
         assert not daily or not any(i in ids for i in (BATTLE_TITLE, BATTLE_HINT, BATTLE_DETAIL, TOOLS_TITLE, TOOLS_HINT)), label
     assert RUN_STATUS in ids and not set(ids).intersection(range(305, 314)), label
@@ -1202,6 +1203,8 @@ def check_queue_guard(adb, capture=screenshot):
                 capture("after-device.png")
                 click(NAV_WALLPAPER)
                 assert visible(302) and not enabled(302) and not visible(LOG)
+                click(NAV_UPDATES)
+                assert all(not enabled(i) for i in (PROGRAM_CHECK, PROGRAM_LOCAL, RESOURCES_CHECK, RESOURCES_LOCAL))
                 click(NAV_HELP)
                 assert visible(SETTINGS_HELP) and read(RUN_STATUS) == status
                 click(NAV_CONNECTION)
@@ -1279,19 +1282,25 @@ def check_settings_navigation():
     screenshot("nav-connection.png")
     assert not any(visible(i) for i in (REPORT_TITLE, CLEAR, LOG)), "settings must hide the log"
     assert visible(PATH) and not visible(301) and not visible(SETTINGS_HELP)
-    assert [read(i) for i in SETTINGS_NAV] == ["连接设置", "界面壁纸", "使用说明"]
-    for button, content in [(NAV_WALLPAPER, 301), (NAV_HELP, SETTINGS_HELP), (NAV_CONNECTION, PATH)]:
+    assert [read(i) for i in SETTINGS_NAV] == ["连接设置", "界面壁纸", "更新", "使用说明"]
+    for button, content in [(NAV_WALLPAPER, 301), (NAV_UPDATES, UPDATES_TITLE), (NAV_HELP, SETTINGS_HELP), (NAV_CONNECTION, PATH)]:
         click(button)
         assert all(visible(i) and enabled(i) for i in SETTINGS_NAV)
-        assert [i for i in (PATH, 301, SETTINGS_HELP) if visible(i)] == [content]
+        assert [i for i in (PATH, 301, UPDATES_TITLE, SETTINGS_HELP) if visible(i)] == [content]
         assert not any(visible(i) for i in (REPORT_TITLE, CLEAR, LOG))
+        if button == NAV_UPDATES:
+            assert read(PROGRAM_TITLE).startswith("程序更新    v")
+            assert read(RESOURCES_TITLE).startswith("资源更新    v") and "内置" in read(RESOURCES_TITLE)
+            assert all(enabled(i) for i in (PROGRAM_CHECK, PROGRAM_LOCAL, RESOURCES_CHECK, RESOURCES_LOCAL))
+            assert not any(enabled(i) for i in (PROGRAM_APPLY, RESOURCES_APPLY, RESTORE_RESOURCES))
+            assert read(PROGRAM_STATUS) == "尚未检查程序更新" and read(RESOURCES_STATUS) == "尚未检查资源更新"
         check_visible_layout(f"category-{button}")
         assert client_rect(button)[2] < client_rect(content)[0]
         screenshot(f"nav-{button}.png")
     click(TAB_DAILY)
     assert visible(LOG) and visible(REPORT_TITLE) and visible(CLEAR) and read(LOG) == original
     screenshot("nav-daily-after.png")
-    passed("settings navigation separates connection, wallpaper and help and preserves the daily log")
+    passed("settings navigation separates connection, wallpaper, updates and help and preserves the daily log")
 
 
 def check_auto_detect(adb, pref, restart):
@@ -1483,7 +1492,7 @@ def test(adb, appdata):
     passed("startup tab texts, login panel, log timestamp and removed recognition controls")
 
     # Native control contract: owner-drawn buttons keep BUTTON semantics; log stays a memo.
-    for i in OWNER_BUTTONS + SETTINGS_NAV + [302, 303]:
+    for i in OWNER_BUTTONS + SETTINGS_NAV + [302, 303, PROGRAM_CHECK, PROGRAM_LOCAL, PROGRAM_APPLY, RESOURCES_CHECK, RESOURCES_LOCAL, RESOURCES_APPLY, RESTORE_RESOURCES]:
         assert class_name(i) == "Button", (i, class_name(i))
         st = style(i)
         assert st & 0xF == 0xB, (i, hex(st))  # BS_OWNERDRAW
@@ -2414,6 +2423,9 @@ def test(adb, appdata):
         check_visible_layout("settings-min")
         click(NAV_WALLPAPER)
         check_visible_layout("wallpaper-min")
+        click(NAV_UPDATES)
+        check_visible_layout("updates-min")
+        screenshot("ui-updates-min.png")
         click(NAV_HELP)
         check_visible_layout("help-min")
         assert_help_end_visible()
@@ -2439,6 +2451,9 @@ def test(adb, appdata):
         check_visible_layout("settings-wide")
         click(NAV_WALLPAPER)
         check_visible_layout("wallpaper-wide")
+        click(NAV_UPDATES)
+        check_visible_layout("updates-wide")
+        screenshot("ui-updates-wide.png")
         click(NAV_HELP)
         check_visible_layout("help-wide")
         assert_help_end_visible()
