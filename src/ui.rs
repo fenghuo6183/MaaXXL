@@ -7,6 +7,7 @@ use maa_xxl::adb::{find_adb, Adb, Device, Program, Version, MIN_API};
 use maa_xxl::guild::{self, GuildOutcome};
 use maa_xxl::login::{self, LoginOutcome};
 use maa_xxl::market::{self, MarketOptions, MarketOutcome};
+use maa_xxl::pet::{PetOptions, TargetRoom};
 use maa_xxl::ports::{self, Discovery};
 use maa_xxl::quest::{self, QuestOutcome};
 use maa_xxl::sausage::{self, SausageOutcome};
@@ -89,6 +90,10 @@ const CHECK_SUMMON: usize = 137;
 const CHECK_QUEST: usize = 138;
 const CHECK_MARKET: usize = 139;
 const CHECK_SAUSAGE: usize = 170;
+const PET_DAILY_ROUND: usize = 171;
+const PET_ROOM_1: usize = 172;
+const PET_ROOM_2: usize = 173;
+const PET_ROOM_3: usize = 174;
 const OPT_SILVER_20: usize = 116;
 const OPT_SILVER_50: usize = 117;
 const OPT_GOLD_20: usize = 118;
@@ -133,6 +138,7 @@ const SORTIE_CHAPTER: usize = 168;
 const SORTIE_STAGE: usize = 169;
 const SORTIE_DIFF_CONTROLS: [usize; 2] = [SORTIE_DIFF_NORMAL, SORTIE_DIFF_HARD];
 const SORTIE_TARGET_CONTROLS: [usize; 3] = [SORTIE_TARGET_CAPTION, SORTIE_CHAPTER, SORTIE_STAGE];
+const PET_ROOM_CONTROLS: [usize; 3] = [PET_ROOM_1, PET_ROOM_2, PET_ROOM_3];
 const WALLPAPER_LABEL: usize = 300;
 const WALLPAPER_PATH: usize = 301;
 const WALLPAPER_BROWSE: usize = 302;
@@ -260,6 +266,34 @@ fn market_options_from_state() -> MarketOptions {
     }
 }
 
+fn pet_options_from_state() -> PetOptions {
+    if !check_state(PET_DAILY_ROUND) {
+        return PetOptions::settlement_only();
+    }
+    let room = PET_ROOM_CONTROLS
+        .into_iter()
+        .find(|&id| check_state(id))
+        .and_then(pet_room_from_control);
+    PetOptions::daily_round(room)
+}
+
+fn pet_room_from_control(id: usize) -> Option<TargetRoom> {
+    match id {
+        PET_ROOM_1 => Some(TargetRoom::Room1),
+        PET_ROOM_2 => Some(TargetRoom::Room2),
+        PET_ROOM_3 => Some(TargetRoom::Room3),
+        _ => None,
+    }
+}
+
+fn pet_room_label(room: TargetRoom) -> &'static str {
+    match room {
+        TargetRoom::Room1 => "第 1 间",
+        TargetRoom::Room2 => "第 2 间",
+        TargetRoom::Room3 => "第 3 间",
+    }
+}
+
 const fn rgb(r: u32, g: u32, b: u32) -> u32 {
     r | (g << 8) | (b << 16)
 }
@@ -287,11 +321,11 @@ const TASKS: [Task; 9] = [
     },
     Task {
         name: "培欲",
-        desc: "进入培欲界面，处理每日可用的培欲次数，完成后返回。",
+        desc: "设置仅在本次窗口内有效。培欲未接入任务队列，不会操作模拟器。",
         plan: &[
-            "从大厅进入培欲界面",
-            "处理每日可用的培欲次数",
-            "返回大厅并记录结果",
+            "默认只结算全部已配置房间的契合度",
+            "可选开启每日一局并选择第 1、2 或第 3 间房",
+            "页面识别和设备流程接入后再执行并返回大厅",
         ],
     },
     Task {
@@ -1523,7 +1557,7 @@ impl App {
             (TAB_SETTINGS, w!("BUTTON"), "设置", button),
             (CHECK_LOGIN, w!("BUTTON"), "登录", button),
             (CHECK_GUILD, w!("BUTTON"), "公会", button),
-            (CHECK_PET, w!("BUTTON"), "培欲 · 待开发", button),
+            (CHECK_PET, w!("BUTTON"), "培欲 · 仅设置", button),
             (CHECK_SORTIE, w!("BUTTON"), "出击", button),
             (CHECK_WORK, w!("BUTTON"), "打工", button),
             (CHECK_SUMMON, w!("BUTTON"), "召唤", button),
@@ -1568,6 +1602,10 @@ impl App {
             (SORTIE_TARGET_CAPTION, w!("STATIC"), "指定关卡：左为章节，右为关卡（都留空自动）", SS_NOPREFIX),
             (SORTIE_CHAPTER, w!("EDIT"), "", edit | WS_BORDER),
             (SORTIE_STAGE, w!("EDIT"), "", edit | WS_BORDER),
+            (PET_DAILY_ROUND, w!("BUTTON"), "每日一局 · 关闭", button),
+            (PET_ROOM_1, w!("BUTTON"), "第 1 间", button),
+            (PET_ROOM_2, w!("BUTTON"), "第 2 间", button),
+            (PET_ROOM_3, w!("BUTTON"), "第 3 间", button),
             (WALLPAPER_LABEL, w!("STATIC"), "当前使用默认背景", SS_NOPREFIX),
             (WALLPAPER_PATH, w!("EDIT"), "", edit | ES_READONLY as u32),
             (WALLPAPER_BROWSE, w!("BUTTON"), "选择图片", button),
@@ -1661,6 +1699,12 @@ impl App {
                         }
                     }
                 }
+                if self.focus_task.get() == 2 {
+                    visible[PET_DAILY_ROUND] = true;
+                    for id in PET_ROOM_CONTROLS {
+                        visible[id] = true;
+                    }
+                }
             }
         } else {
             visible[NAV_TITLE] = true;
@@ -1728,6 +1772,29 @@ impl App {
         }
     }
 
+    unsafe fn refresh_pet_detail(&self) {
+        let options = pet_options_from_state();
+        if options.daily_round {
+            self.set(PET_DAILY_ROUND, "每日一局 · 开启");
+            let target = match (options.validate(), options.target_room) {
+                (Ok(()), Some(room)) => format!("目标房间为{}。", pet_room_label(room)),
+                _ => "请选择第 1、2 或第 3 间房。".into(),
+            };
+            self.set(
+                DETAIL_BODY,
+                &format!(
+                    "{target}\r\n\r\n先结算全部已配置房间的契合度，再在目标房间抽牌。房间不可用时跳过，不换房。\r\n\r\n每天最多使用 1 次已有 PLAY，不购买、不补充。"
+                ),
+            );
+        } else {
+            self.set(PET_DAILY_ROUND, "每日一局 · 关闭");
+            self.set(
+                DETAIL_BODY,
+                "只结算全部已配置房间的契合度，不进房，不消耗 PLAY。\r\n\r\n开启每日一局后可选择抽牌房间。选房不影响契合度结算范围。",
+            );
+        }
+    }
+
     unsafe fn sortie_settings(&self) -> Result<SortieSettings, String> {
         let mode = self.sortie_mode.get();
         let story_difficulty = if mode == SortieMode::Story {
@@ -1770,6 +1837,8 @@ impl App {
                 self.set(DETAIL_BODY, SUMMON_NOTE);
             } else if index == 3 {
                 self.refresh_sortie_detail();
+            } else if index == 2 {
+                self.refresh_pet_detail();
             } else {
                 self.set(DETAIL_BODY, &detail_text(task));
             }
@@ -2063,6 +2132,29 @@ impl App {
                         y: body_y,
                         w: inner.w,
                         h: (inner.bottom() - body_y - 10).max(80),
+                    },
+                );
+            } else if self.focus_task.get() == 2 {
+                self.place(PET_DAILY_ROUND, B4 { h: 36, ..inner });
+                let gap = 8;
+                let room_w = (inner.w - gap * 2) / 3;
+                for (i, id) in PET_ROOM_CONTROLS.iter().enumerate() {
+                    self.place(
+                        *id,
+                        B4 {
+                            x: inner.x + (room_w + gap) * i as i32,
+                            y: inner.y + 46,
+                            w: room_w,
+                            h: 34,
+                        },
+                    );
+                }
+                self.place(
+                    DETAIL_BODY,
+                    B4 {
+                        y: inner.y + 96,
+                        h: inner.h - 96,
+                        ..inner
                     },
                 );
             } else {
@@ -2627,7 +2719,7 @@ impl App {
         let (fg, label) = if supported {
             (ACCENT_DARK, "已接入")
         } else {
-            (MUTED, "待开发")
+            (MUTED, "仅设置")
         };
         draw_text(
             hdc,
@@ -2916,7 +3008,12 @@ impl App {
         let primary = id == LOGIN;
         let mode_selected = mode_from_control(id) == Some(self.sortie_mode.get());
         let diff_selected = diff_from_control(id) == Some(self.sortie_difficulty.get());
-        let soft = matches!(id, ALL | CONNECT | SORTIE_ACTION) || mode_selected || diff_selected;
+        let pet_selected =
+            (id == PET_DAILY_ROUND || PET_ROOM_CONTROLS.contains(&id)) && check_state(id);
+        let soft = matches!(id, ALL | CONNECT | SORTIE_ACTION)
+            || mode_selected
+            || diff_selected
+            || pet_selected;
         let ghost = matches!(id, CLEAR);
         let (bg, border, fg) = if primary && !enabled {
             (ACCENT_SOFT, Some(ACCENT_LINE), rgb(150, 202, 178))
@@ -3466,6 +3563,14 @@ impl App {
             (idle && ready && runnable && on_daily) as i32,
         );
         let editing_sortie = on_daily && focus == 3;
+        let editing_pet = on_daily && focus == 2;
+        EnableWindow(self.control(PET_DAILY_ROUND), (idle && editing_pet) as i32);
+        for id in PET_ROOM_CONTROLS {
+            EnableWindow(
+                self.control(id),
+                (idle && editing_pet && check_state(PET_DAILY_ROUND)) as i32,
+            );
+        }
         for id in SORTIE_MODE_CONTROLS {
             EnableWindow(self.control(id), (idle && editing_sortie) as i32);
         }
@@ -3601,6 +3706,29 @@ impl App {
         match (id, event) {
             (TAB_DAILY, 0) => self.set_tab(0),
             (TAB_SETTINGS, 0) => self.set_tab(1),
+            (PET_DAILY_ROUND, 0) if self.tab.get() == 0 && self.focus_task.get() == 2 => {
+                let enabled = !check_state(PET_DAILY_ROUND);
+                set_check_state(PET_DAILY_ROUND, enabled);
+                if !enabled {
+                    for id in PET_ROOM_CONTROLS {
+                        set_check_state(id, false);
+                    }
+                }
+                self.refresh_pet_detail();
+                self.enable_actions();
+            }
+            (id, 0)
+                if PET_ROOM_CONTROLS.contains(&id)
+                    && self.tab.get() == 0
+                    && self.focus_task.get() == 2
+                    && check_state(PET_DAILY_ROUND) =>
+            {
+                for room in PET_ROOM_CONTROLS {
+                    set_check_state(room, room == id);
+                    InvalidateRect(self.control(room), ptr::null(), 1);
+                }
+                self.refresh_pet_detail();
+            }
             (id, 0) if MARKET_OPTION_IDS.contains(&id) => {
                 let checked = !check_state(id);
                 set_check_state(id, checked);
@@ -4890,6 +5018,18 @@ unsafe extern "system" fn button_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             return 0;
         }
         let id = GetDlgCtrlID(hwnd) as usize;
+        // The preview row is browsable, but cannot participate in a task selection.
+        if id == CHECK_PET {
+            return 0;
+        }
+        if id == PET_DAILY_ROUND || PET_ROOM_CONTROLS.contains(&id) {
+            // Use the same transitions as a click, including room exclusivity and reset.
+            let on = wp == BST_CHECKED as WPARAM;
+            if on != check_state(id) && (on || id == PET_DAILY_ROUND) {
+                SendMessageW(GetParent(hwnd), WM_COMMAND, id, hwnd as LPARAM);
+            }
+            return 0;
+        }
         set_check_state(id, wp == BST_CHECKED as WPARAM);
         let _ = InvalidateRect(hwnd, ptr::null(), 1);
         let parent = GetParent(hwnd);
