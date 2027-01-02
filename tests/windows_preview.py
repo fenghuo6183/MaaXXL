@@ -1277,7 +1277,7 @@ def check_task_views():
 
 
 def check_completion_options():
-    wait(lambda: enabled(REFRESH), "startup idle")
+    wait(lambda: enabled(REFRESH) and enabled(DONE_LABEL), "startup idle")
     assert class_name(DONE_LABEL).lower() == "combobox" and visible(DONE_LABEL)
     assert send(DONE_LABEL, 0x146) == 4 and send(DONE_LABEL, 0x147) == 0
     for index, label in enumerate(("停在游戏大厅", "关闭游戏（所选模拟器）", "电脑熄屏", "电脑关机")):
@@ -2979,7 +2979,7 @@ def main():
             window = wait(find, "main window")
             def restart(between=None):
                 global window, proc
-                wait(lambda: enabled(REFRESH), "idle before restart")
+                wait(lambda: enabled(REFRESH) and enabled(DONE_LABEL), "idle before restart")
                 U.PostMessageW(window, 0x10, 0, 0)
                 assert proc.wait(timeout=8) == 0
                 window = None
@@ -2987,7 +2987,7 @@ def main():
                     between()
                 proc = subprocess.Popen([str(EXE)], cwd=EXE.parent, env=fixture_env)
                 window = wait(find, "restart window")
-                wait(lambda: enabled(REFRESH) and Path(read(PATH)) == adb, "isolated restart")
+                wait(lambda: enabled(REFRESH) and enabled(DONE_LABEL) and Path(read(PATH)) == adb, "isolated restart")
 
             check_completion_options()
             check_auto_detect(adb, pref, restart)
