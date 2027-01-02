@@ -46,3 +46,16 @@ python -X utf8 -B tools/publish_github.py
 清单是 UTF-8 JSON，字段为 `kind`（program 或 resources）、`version`、`size`（字节）与 `sha256`。客户端只从本仓库 GitHub Releases 的固定标签 `program-stable` 和 `resources-stable` 读取对应清单和同名附件。清单不接受自定义下载地址。程序上限 128 MiB，资源上限 16 MiB。发布需要单独授权，本地生成不会创建标签或发布。
 
 资源 ZIP 使用 Store 方式，内含 `VERSION` 和 src/resources.rs 允许的全部 PNG，路径相对于 assets。读取时校验名称、尺寸和格式，不将 ZIP 条目解压到文件系统。更改模板名称、裁剪尺寸或程序所需的模板集合时，应先发布配套程序。素材来源与使用限制见 [项目说明](../README.md#识别与素材)。
+
+### 标签触发的自动发布
+
+推送指向 `main` 上提交的 `vX.Y.Z` 标签会触发 [`.github/workflows/release.yml`](../.github/workflows/release.yml)，自动完成构建、测试、打包和发布，不需要本机构建环境：
+
+1. 先把版本改动合并并推送到 `main`。`Cargo.toml` 的 `package.version` 应为本次要发布的正式版本（如 `0.1.2`），`src/resources.rs` 的 `RELEASE_VERSION` 必须高于 `BUILTIN_VERSION`。
+2. 在要发布的提交上创建并推送带注释标签，例如 `git tag -a v0.1.2 -m "MaaXXL v0.1.2"` 后 `git push origin v0.1.2`。标签必须先推送 `main`，或确认标签提交已经包含在远端 `main` 中。
+3. 工作流先校验标签为 `vX.Y.Z`、与 `Cargo.toml` 版本一致，且标签提交就是当前检出提交并已包含在 `origin/main` 中；然后依次运行 `cargo fmt --all -- --check`、`cargo clippy --locked --all-targets -- -D warnings`、`cargo test --locked` 和 `tools/package.py`。
+4. `tools/release_github.py publish` 核对交付包的程序版本、资源版本与 README 中的源码提交后，先创建或更新版本化 Release（标签 `vX.Y.Z`，标题 `MaaXXL vX.Y.Z`，附件 `MaaXXL-vX.Y.Z-win-x64.zip`），再调用 `tools/publish_github.py` 更新固定稳定通道 `program-stable` 与 `resources-stable`。重跑时会覆盖版本化 Release 的同名附件，重复运行不会新建标签或改动提交历史；若稳定通道更新失败，修复后重跑该工作流的发布步骤即可，无需重新打标签。
+
+在 Actions 页面手动运行该工作流（`workflow_dispatch`）只做校验、测试、打包，并运行 `release_github.py preview` 与 `publish_github.py --dry-run` 预演，不创建 Release、不上传文件。工作流使用仓库自带的 `GITHUB_TOKEN`（仅发布作业需要 `contents: write`），不需要额外 Secrets。版本化 Release 不改变客户端使用的固定通道；资源版本未变时，重新发布会用相同版本覆盖稳定通道附件。推送 `v*` 标签属于发布操作，需要单独授权；不要为测试推送版本标签。
+
+本地可用 `python -X utf8 -B -m unittest tests.test_release` 验证标签与发布校验逻辑（不访问 GitHub）；`tools/release_github.py publish vX.Y.Z --dry-run` 只校验本地标签、交付包与 `src/resources.rs` 版本，不发网络请求。
