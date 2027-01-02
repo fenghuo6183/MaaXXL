@@ -62,8 +62,19 @@ def write_manifest(path, kind, version):
     path.with_name(kind + ".json").write_text(json.dumps(manifest), encoding="utf8")
 
 
+def rewrite_pack(source, destination, version):
+    """Copy one delivered category pack with only VERSION changed for the fixture."""
+    with ZipFile(source) as src, ZipFile(destination, "w", ZIP_STORED) as out:
+        for name in src.namelist():
+            out.writestr(name, version.encode() if name == "VERSION" else src.read(name))
+
+
 def main():
-    resources = Path(sys.argv[2]).resolve()
+    delivered = Path(sys.argv[2]).resolve()
+    manifest = json.loads((delivered / "resources.json").read_text(encoding="utf8"))
+    assert manifest["kind"] == "resources", manifest
+    chosen = [p for p in manifest["packs"] if p["id"] in ("guild", "help")]
+    assert len(chosen) == 2, [p["id"] for p in manifest["packs"]]
     exe_bytes = ui.EXE.read_bytes()
     with tempfile.TemporaryDirectory(dir=ui.ART, prefix="Updates ") as tmp:
         base = Path(tmp)
@@ -71,16 +82,27 @@ def main():
         profile.mkdir()
         pref = profile / "auto-detect.txt"
         pref.write_text("off", encoding="utf8")
-        env = {**os.environ, "LOCALAPPDATA": tmp, "APPDATA": tmp}
+        env = {**os.environ, "LOCALAPPDATA": tmp, "APPDATA": tmp, "MAAXXL_NO_AUTO_UPDATE": "1"}
         target = profile / "updates"
         app = base / "MaaXXL.exe"
         app.write_bytes(exe_bytes)
         write_manifest(app, "program", "91.0.2")
-        pack = base / "MaaXXL-resources.zip"
-        with ZipFile(resources) as src, ZipFile(pack, "w", ZIP_STORED) as out:
-            for name in src.namelist():
-                out.writestr(name, b"92.1.0" if name == "VERSION" else src.read(name))
-        write_manifest(pack, "resources", "92.1.0")
+
+        delivery = base / "delivery"
+        delivery.mkdir()
+        versions = {"guild": "92.1.0", "help": "93.2.0"}
+        packs = []
+        for item in chosen:
+            destination = delivery / item["file"]
+            rewrite_pack(delivered / item["file"], destination, versions[item["id"]])
+            data = destination.read_bytes()
+            packs.append({**item, "version": versions[item["id"]], "size": len(data),
+                          "sha256": hashlib.sha256(data).hexdigest()})
+        (delivery / "resources.json").write_text(
+            json.dumps({"kind": "resources", "packs": packs}, ensure_ascii=False), encoding="utf8")
+        guild = delivery / next(p["file"] for p in packs if p["id"] == "guild")
+        help_pack = delivery / next(p["file"] for p in packs if p["id"] == "help")
+        guild_valid = guild.read_bytes()
 
         def launch():
             ui.proc = subprocess.Popen([str(ui.EXE)], cwd=base, env=env)
@@ -104,50 +126,75 @@ def main():
             assert "91.0.2" in ui.read(ui.PROGRAM_STATUS), ui.read(ui.PROGRAM_STATUS)
             assert not target.exists(), "checking must not install"
             assert ui.enabled(ui.PROGRAM_APPLY) and not ui.enabled(ui.RESOURCES_APPLY)
-            pick(ui.RESOURCES_LOCAL, pack)
-            assert "92.1.0" in ui.read(ui.RESOURCES_STATUS), ui.read(ui.RESOURCES_STATUS)
+            pick(ui.RESOURCES_LOCAL, guild)
+            status = ui.read(ui.RESOURCES_STATUS)
+            assert "2 个资源包" in status and "本地包" in status, status
+            assert ui.read(ui.RESOURCES_APPLY) == "安装全部", ui.read(ui.RESOURCES_APPLY)
             assert ui.enabled(ui.PROGRAM_APPLY) and ui.enabled(ui.RESOURCES_APPLY)
             ui.screenshot("updates-ready.png")
             ui.click(ui.PROGRAM_APPLY)
             ui.wait(lambda: ui.enabled(ui.PROGRAM_CHECK), "side-by-side save")
             assert ui.read(ui.PROGRAM_APPLY) == "打开新版目录", ui.read(ui.PROGRAM_STATUS)
             assert (target / "versions/91.0.2/MaaXXL.exe").read_bytes() == exe_bytes
-            assert not (target / "resources.zip").exists()
+            assert not (target / "packs").exists() and not (target / "resources.zip").exists()
             print("PASS program staged separately, update choices independent")
-            valid = pack.read_bytes()
-            pack.write_bytes(valid[:-1] + bytes([valid[-1] ^ 1]))
+
+            # Corrupt one selected pack after the manifest was checked: the other pack
+            # must still install while the failure is reported for the damaged one.
+            guild.write_bytes(guild_valid[:-1] + bytes([guild_valid[-1] ^ 1]))
             ui.click(ui.RESOURCES_APPLY)
-            ui.wait(lambda: ui.enabled(ui.RESOURCES_CHECK), "bad package rejection")
-            assert "校验失败" in ui.read(ui.RESOURCES_STATUS), ui.read(ui.RESOURCES_STATUS)
-            assert not (target / "resources.zip").exists()
+            ui.wait(lambda: ui.enabled(ui.RESTORE_RESOURCES), "partial resource install")
+            status = ui.read(ui.RESOURCES_STATUS)
+            assert "帮助模板 v93.2.0" in status and "部分失败：公会模板" in status, status
+            assert "校验失败" in status and "重启" in status, status
+            assert (target / "packs/help-93.2.0.zip").exists()
+            assert not (target / "packs/guild-92.1.0.zip").exists()
+            assert not ui.enabled(ui.RESOURCES_APPLY) and not ui.enabled(ui.RESOURCES_CHECK)
             assert ui.read(ui.PROGRAM_APPLY) == "打开新版目录"
-            print("PASS changed bytes rejected after package selection")
-            pack.write_bytes(valid)
-            pick(ui.RESOURCES_LOCAL, pack)
-            ui.click(ui.RESOURCES_APPLY)
-            ui.wait(lambda: ui.enabled(ui.RESTORE_RESOURCES), "resource activation pending")
+            ui.screenshot("updates-partial.png")
+            print("PASS damaged selected pack rejected while another pack still installs")
+            close()
+
+            launch()
+            title = ui.read(ui.RESOURCES_TITLE)
+            assert "v93.2.0" in title and "已安装 · 1 个包" in title, title
+            ui.click(ui.RESTORE_RESOURCES)
+            ui.wait(lambda: "重启" in ui.read(ui.RESOURCES_STATUS), "restore pending")
+            assert not ui.enabled(ui.RESTORE_RESOURCES)
+            close()
+            launch()
             assert ui.read(ui.RESOURCES_TITLE) == original
-            assert "重启" in ui.read(ui.RESOURCES_STATUS)
-            assert (target / "resources.zip").read_bytes() == valid
+            assert (target / "packs.previous.json").exists()
+            assert not (target / "resources.previous.zip").exists()
+            print("PASS partial pack activation and rollback across restarts")
+
+            guild.write_bytes(guild_valid)
+            pick(ui.RESOURCES_LOCAL, guild)
+            status = ui.read(ui.RESOURCES_STATUS)
+            assert "2 个资源包" in status, status
+            ui.click(ui.RESOURCES_APPLY)
+            ui.wait(lambda: ui.enabled(ui.RESTORE_RESOURCES), "both packs staged")
+            status = ui.read(ui.RESOURCES_STATUS)
+            assert "2 个资源包已就绪" in status and "部分失败" not in status, status
+            assert "公会模板 v92.1.0" in status and "帮助模板 v93.2.0" in status, status
+            assert (target / "packs/guild-92.1.0.zip").read_bytes() == guild_valid
+            assert (target / "packs/help-93.2.0.zip").exists()
+            assert not (target / "resources.zip").exists()
             ui.screenshot("updates-staged.png")
             close()
             launch()
-            assert "92.1.0" in ui.read(ui.RESOURCES_TITLE)
-            ui.click(ui.RESTORE_RESOURCES)
-            ui.wait(lambda: ui.enabled(ui.PROGRAM_CHECK), "restore pending")
-            assert "重启" in ui.read(ui.RESOURCES_STATUS)
+            title = ui.read(ui.RESOURCES_TITLE)
+            assert "v93.2.0" in title and "已安装 · 2 个包" in title, title
+            assert pref.read_bytes() == b"off" and ui.EXE.read_bytes() == exe_bytes
+            print("PASS two category packs install, activate and keep preferences unchanged")
             close()
-            launch()
-            assert ui.read(ui.RESOURCES_TITLE) == original
-            assert (target / "resources.previous.zip").read_bytes() == valid
-            print("PASS resource activation and rollback across restarts")
-            close()
-            (target / "resources.zip").write_bytes(b"invalid")
+
+            (target / "packs/help-93.2.0.zip").write_bytes(b"invalid")
             launch()
             assert ui.read(ui.RESOURCES_TITLE) == original
             assert "已使用内置资源" in ui.read(ui.RESOURCES_STATUS)
             assert pref.read_bytes() == b"off" and ui.EXE.read_bytes() == exe_bytes
-            print("PASS damaged installed resource fallback, EXE and preferences unchanged")
+            print("PASS damaged installed pack fallback, EXE and preferences unchanged")
         finally:
             if ui.window and ui.proc.poll() is None:
                 close()

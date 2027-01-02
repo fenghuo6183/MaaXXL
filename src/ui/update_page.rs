@@ -2,8 +2,9 @@
 use super::*;
 use maa_xxl::{
     resources,
-    updates::{Channel, Check, Package},
+    updates::{auto_update_resources, AutoUpdateResult, Channel, Check, Package},
 };
+use std::path::Path;
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 
 pub(super) const NAV_UPDATES: usize = 200;
@@ -22,6 +23,7 @@ pub(super) const RESOURCES_LOCAL: usize = 212;
 pub(super) const RESOURCES_APPLY: usize = 213;
 pub(super) const RESTORE_RESOURCES: usize = 214;
 pub(super) const UPDATE_TIMER: usize = 3;
+pub(super) const AUTO_UPDATE_TIMER: usize = 4;
 pub(super) const CONTENT: &[usize] = &[
     UPDATES_TITLE,
     PROGRAM_TITLE,
@@ -66,17 +68,29 @@ const RESOURCES: Row = Row {
     apply: RESOURCES_APPLY,
 };
 
+#[derive(Clone)]
+enum LocalSource {
+    /// The selected manifest-companion file for a single-package update.
+    File(PathBuf),
+    /// The selected file's folder; every listed pack is read from there.
+    Directory(PathBuf),
+}
+
 #[derive(Default)]
 enum Action {
     #[default]
     None,
-    Install(Package, Option<PathBuf>),
+    Install(Vec<(Package, Option<LocalSource>)>),
     OpenFolder(PathBuf),
 }
 
 enum ResultState {
     Checked(Check, Option<PathBuf>),
-    Saved(String, PathBuf),
+    Saved {
+        packages: Vec<Package>,
+        path: Option<PathBuf>,
+        error: Option<String>,
+    },
     Restored,
 }
 
@@ -87,6 +101,7 @@ pub(super) struct Updates {
     program: RefCell<Action>,
     resources: RefCell<Action>,
     worker: RefCell<Option<(Row, Receiver<Reply>)>>,
+    auto_worker: RefCell<Option<Receiver<AutoUpdateResult>>>,
     pending_restart: Cell<bool>,
     can_restore: Cell<bool>,
 }
@@ -103,11 +118,34 @@ impl Updates {
     }
 }
 
-fn current(channel: Channel) -> &'static str {
-    match channel {
-        Channel::Program => env!("CARGO_PKG_VERSION"),
-        Channel::Resources => resources::activate(config_path("updates").as_deref()).version(),
+fn ready_message(packages: &[Package], error: Option<&str>) -> String {
+    let mut message = if packages.len() == 1 {
+        let package = &packages[0];
+        if package.is_listed_resource() {
+            format!(
+                "资源 {} v{} 已就绪，重启 MaaXXL 后生效。",
+                package.pack_name(),
+                package.version()
+            )
+        } else {
+            format!("资源 v{} 已就绪，重启 MaaXXL 后生效。", package.version())
+        }
+    } else {
+        let names = packages
+            .iter()
+            .map(|package| format!("{} v{}", package.pack_name(), package.version()))
+            .collect::<Vec<_>>()
+            .join("、");
+        format!(
+            "{} 个资源包已就绪（{}），重启 MaaXXL 后生效。",
+            packages.len(),
+            names
+        )
+    };
+    if let Some(error) = error {
+        message.push_str(&format!(" 部分失败：{error}"));
     }
+    message
 }
 
 impl App {
@@ -116,12 +154,14 @@ impl App {
         let loaded = resources::activate(dir.as_deref());
         self.set(
             PROGRAM_TITLE,
-            &format!("程序更新    v{}", current(Channel::Program)),
+            &format!("程序更新    v{}", env!("CARGO_PKG_VERSION")),
         );
         let source = if loaded.version() == resources::BUILTIN_VERSION {
-            "内置"
+            "内置".to_owned()
+        } else if loaded.packs().is_empty() {
+            "已安装".to_owned()
         } else {
-            "已安装"
+            format!("已安装 · {} 个包", loaded.pack_count())
         };
         self.set(
             RESOURCES_TITLE,
@@ -129,10 +169,81 @@ impl App {
         );
         self.updates
             .can_restore
-            .set(dir.is_some_and(|d| d.join(resources::ACTIVE_FILE).is_file()));
+            .set(dir.as_deref().is_some_and(resources::can_restore));
         if let Some(warning) = loaded.warning() {
             self.set(RESOURCES_STATUS, &format!("已使用内置资源。{warning}"));
         }
+    }
+
+    /// Start a background check of the resources channel when MaaXXL launches.
+    /// The program EXE is never downloaded or staged by this path.
+    pub(super) unsafe fn start_resource_auto_update(&self) {
+        if std::env::var_os("MAAXXL_NO_AUTO_UPDATE").is_some() {
+            return;
+        }
+        let Some(dir) = config_path("updates") else {
+            return;
+        };
+        if self.updates.auto_worker.borrow().is_some() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        let spawned = thread::Builder::new()
+            .name("resource-auto-update".into())
+            .spawn(move || {
+                let _ = tx.send(auto_update_resources(&dir));
+            })
+            .is_ok();
+        if !spawned || SetTimer(self.hwnd, AUTO_UPDATE_TIMER, 120, None) == 0 {
+            KillTimer(self.hwnd, AUTO_UPDATE_TIMER);
+            return;
+        }
+        self.updates.auto_worker.replace(Some(rx));
+    }
+
+    pub(super) unsafe fn poll_auto_update(&self) {
+        let result = {
+            let worker = self.updates.auto_worker.borrow();
+            let Some(rx) = worker.as_ref() else {
+                return;
+            };
+            match rx.try_recv() {
+                Ok(result) => result,
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Disconnected) => AutoUpdateResult {
+                    total: 0,
+                    staged: Vec::new(),
+                    error: Some("资源自动更新中断，请稍后重试。".into()),
+                },
+            }
+        };
+        KillTimer(self.hwnd, AUTO_UPDATE_TIMER);
+        self.updates.auto_worker.take();
+        if !result.staged.is_empty() {
+            self.updates.pending_restart.set(true);
+            self.updates.can_restore.set(true);
+            let manual_resources = matches!(
+                self.updates.worker.borrow().as_ref(),
+                Some((row, _)) if row.channel == Channel::Resources
+            );
+            if manual_resources {
+                self.append_log(&format!(
+                    "资源更新 · 后台已下载 {} 个资源包，重启 MaaXXL 后生效。",
+                    result.staged.len()
+                ));
+            } else {
+                let message = ready_message(&result.staged, result.error.as_deref());
+                self.set(RESOURCES_STATUS, &message);
+                self.append_log(&format!("资源更新 · 后台自动检查：{message}"));
+            }
+        } else if let Some(error) = result.error {
+            self.append_log(&format!("资源更新 · 自动检查失败：{error}"));
+        } else if result.total == 0 {
+            self.append_log("资源更新 · 后台自动检查：未找到已发布的资源清单。");
+        } else {
+            self.append_log("资源更新 · 后台自动检查：当前资源已是最新版本。");
+        }
+        self.enable_actions();
     }
 
     pub(super) unsafe fn place_updates(&self, card: B4) {
@@ -238,19 +349,49 @@ impl App {
                     }
                     self.updates.action(row).replace(Action::OpenFolder(folder));
                 }
-                Action::Install(package, local) => {
-                    let status = if local.is_some() {
+                Action::Install(items) => {
+                    let local = items.iter().any(|(_, source)| source.is_some());
+                    let status = if local {
                         "正在校验本地文件…"
                     } else {
                         "正在下载并校验…"
                     };
                     self.run_update(row, status, move || {
-                        let data = match local {
-                            Some(path) => package.read_local(&path)?,
-                            None => package.download()?,
-                        };
-                        let path = package.stage(&dir, &data)?;
-                        Ok(ResultState::Saved(package.version().into(), path))
+                        let mut packages = Vec::new();
+                        let mut last_path = None;
+                        let mut errors = Vec::new();
+                        for (package, source) in items {
+                            let loaded = match source {
+                                Some(LocalSource::File(path)) => package.read_local(&path),
+                                Some(LocalSource::Directory(folder)) => {
+                                    package.read_local(&folder.join(package.asset_file()))
+                                }
+                                None => package.download(),
+                            };
+                            let outcome = loaded.and_then(|data| package.stage(&dir, &data));
+                            match outcome {
+                                Ok(path) => {
+                                    last_path = Some(path);
+                                    packages.push(package);
+                                }
+                                Err(failure) => {
+                                    if package.is_listed_resource() {
+                                        errors.push(format!("{}：{failure}", package.pack_name()));
+                                    } else {
+                                        errors.push(failure);
+                                    }
+                                }
+                            }
+                        }
+                        let error = (!errors.is_empty()).then(|| errors.join("；"));
+                        if packages.is_empty() {
+                            return Err(error.unwrap_or_else(|| "没有可安装的更新包。".into()));
+                        }
+                        Ok(ResultState::Saved {
+                            packages,
+                            path: last_path,
+                            error,
+                        })
                     });
                 }
             }
@@ -263,7 +404,7 @@ impl App {
                     ),
                     Channel::Resources => self.choose_file(
                         w!("MaaXXL 资源包 (*.zip)\0*.zip\0"),
-                        w!("选择可信来源的资源包 · 同目录需有 resources.json"),
+                        w!("选择可信来源的资源包 · 同目录需有 resources.json 和清单内的资源包"),
                     ),
                 };
                 let Some(path) = file else {
@@ -273,11 +414,26 @@ impl App {
             } else {
                 None
             };
-            let version = current(row.channel);
             self.run_update(row, "正在检查更新…", move || {
-                let check = match local.as_deref() {
-                    Some(path) => row.channel.check_local(version, path)?,
-                    None => row.channel.check_online(version)?,
+                let check = match row.channel {
+                    Channel::Program => {
+                        let version = env!("CARGO_PKG_VERSION");
+                        match local.as_deref() {
+                            Some(path) => Channel::Program.check_local(version, path)?,
+                            None => Channel::Program.check_online(version)?,
+                        }
+                    }
+                    Channel::Resources => {
+                        let loaded = resources::activate(Some(dir.as_path()));
+                        let current_for =
+                            |package: &Package| loaded.pack_version(package.pack_id()).to_owned();
+                        match local.as_deref() {
+                            Some(path) => {
+                                Channel::Resources.check_local_with(path, &current_for)?
+                            }
+                            None => Channel::Resources.check_online_with(&current_for)?,
+                        }
+                    }
                 };
                 Ok(ResultState::Checked(check, local))
             });
@@ -332,53 +488,144 @@ impl App {
         self.updates.worker.take();
         let status = match result {
             Err(message) => message,
-            Ok(ResultState::Checked(Check::Unpublished, _)) => {
-                "GitHub 上未找到已发布的更新清单。".into()
-            }
-            Ok(ResultState::Checked(Check::Current(_), Some(_))) => {
-                "本地包与当前版本相同或更早，无需更新。".into()
-            }
-            Ok(ResultState::Checked(Check::Current(pkg), None)) => {
-                format!("GitHub 最新 v{}，当前已是最新版本。", pkg.version())
-            }
-            Ok(ResultState::Checked(Check::Available(pkg), local)) => {
-                let source = if local.is_some() {
-                    self.set(
-                        row.apply,
-                        if row.channel == Channel::Program {
-                            "保存新版"
+            Ok(ResultState::Checked(check, local)) => match row.channel {
+                Channel::Program => match check {
+                    Check::Unpublished => "GitHub 上未找到已发布的更新清单。".into(),
+                    Check::Current(_) if local.is_some() => {
+                        "本地包与当前版本相同或更早，无需更新。".into()
+                    }
+                    Check::Current(pkg) => {
+                        format!("GitHub 最新 v{}，当前已是最新版本。", pkg.version())
+                    }
+                    Check::Available(pkg) => {
+                        let local_package = local.is_some();
+                        if local_package {
+                            self.set(row.apply, "保存新版");
+                        }
+                        let source = if local_package {
+                            "本地包，仅限可信来源"
                         } else {
-                            "安装资源"
-                        },
-                    );
-                    "本地包，仅限可信来源"
+                            "GitHub 可更新"
+                        };
+                        let message = format!(
+                            "{source}    v{}  ·  {:.1} MB",
+                            pkg.version(),
+                            pkg.size() as f64 / 1_000_000.0
+                        );
+                        self.updates
+                            .action(row)
+                            .replace(Action::Install(vec![(pkg, local.map(LocalSource::File))]));
+                        message
+                    }
+                    Check::ResourceList { .. } => "更新清单格式不受支持。".into(),
+                },
+                Channel::Resources => match check {
+                    Check::Unpublished => "GitHub 上未找到已发布的更新清单。".into(),
+                    Check::Current(_) if local.is_some() => {
+                        "本地包与当前版本相同或更早，无需更新。".into()
+                    }
+                    Check::Current(pkg) => {
+                        format!("GitHub 最新 v{}，当前已是最新版本。", pkg.version())
+                    }
+                    Check::Available(pkg) => {
+                        let local_package = local.is_some();
+                        self.set(row.apply, "安装资源");
+                        let source = if local_package {
+                            "本地包，仅限可信来源"
+                        } else {
+                            "GitHub 可更新"
+                        };
+                        let message = format!(
+                            "{source}    v{}  ·  {:.1} MB",
+                            pkg.version(),
+                            pkg.size() as f64 / 1_000_000.0
+                        );
+                        self.updates
+                            .action(row)
+                            .replace(Action::Install(vec![(pkg, local.map(LocalSource::File))]));
+                        message
+                    }
+                    Check::ResourceList {
+                        packages,
+                        available,
+                    } => {
+                        if available.is_empty() {
+                            if local.is_some() {
+                                "本地资源包与已安装版本相同或更早，无需更新。".into()
+                            } else {
+                                format!(
+                                    "GitHub 资源包共 {} 个，当前均已是最新版本。",
+                                    packages.len()
+                                )
+                            }
+                        } else {
+                            let count = available.len();
+                            let total: u64 = available.iter().map(Package::size).sum();
+                            let source = if local.is_some() {
+                                "本地包，仅限可信来源"
+                            } else {
+                                "GitHub 可更新"
+                            };
+                            self.set(
+                                row.apply,
+                                if count == 1 {
+                                    "安装资源"
+                                } else {
+                                    "安装全部"
+                                },
+                            );
+                            let folder = local
+                                .as_ref()
+                                .and_then(|path| path.parent().map(Path::to_owned));
+                            let items = available
+                                .into_iter()
+                                .map(|package| {
+                                    let source = folder
+                                        .as_ref()
+                                        .map(|dir| LocalSource::Directory(dir.clone()));
+                                    (package, source)
+                                })
+                                .collect();
+                            self.updates.action(row).replace(Action::Install(items));
+                            format!(
+                                "{source}    {count} 个资源包  ·  {:.1} MB",
+                                total as f64 / 1_000_000.0
+                            )
+                        }
+                    }
+                },
+            },
+            Ok(ResultState::Saved {
+                packages,
+                path,
+                error,
+            }) if row.channel == Channel::Program => {
+                if let Some(error) = error {
+                    error
+                } else if let Some(path) = path {
+                    let version = packages
+                        .first()
+                        .map(|package| package.version().to_owned())
+                        .unwrap_or_default();
+                    self.set(row.apply, "打开新版目录");
+                    self.updates.program.replace(Action::OpenFolder(
+                        path.parent().unwrap_or_else(|| Path::new(".")).to_owned(),
+                    ));
+                    format!("v{version} 已保存。先打开新版目录，再退出当前程序并运行新版 EXE。")
                 } else {
-                    "GitHub 可更新"
-                };
-                let message = format!(
-                    "{source}    v{}  ·  {:.1} MB",
-                    pkg.version(),
-                    pkg.size() as f64 / 1_000_000.0
-                );
-                self.updates
-                    .action(row)
-                    .replace(Action::Install(pkg, local));
-                message
+                    "更新未写入，请检查磁盘空间和目录权限。".into()
+                }
             }
-            Ok(ResultState::Saved(version, path)) if row.channel == Channel::Program => {
-                self.set(row.apply, "打开新版目录");
-                self.updates
-                    .program
-                    .replace(Action::OpenFolder(path.parent().unwrap().to_owned()));
-                format!("v{version} 已保存。先打开新版目录，再退出当前程序并运行新版 EXE。")
-            }
-            Ok(ResultState::Saved(version, _)) => {
+            Ok(ResultState::Saved {
+                packages, error, ..
+            }) => {
                 self.updates.pending_restart.set(true);
                 self.updates.can_restore.set(true);
-                format!("资源 v{version} 已就绪，重启 MaaXXL 后生效。")
+                ready_message(&packages, error.as_deref())
             }
             Ok(ResultState::Restored) => {
-                let builtin = current(Channel::Resources) == resources::BUILTIN_VERSION;
+                let builtin = resources::activate(config_path("updates").as_deref()).version()
+                    == resources::BUILTIN_VERSION;
                 self.updates.can_restore.set(false);
                 self.updates.pending_restart.set(!builtin);
                 if builtin {

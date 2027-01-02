@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 from datetime import datetime
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -13,6 +14,9 @@ from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = re.compile(r"MaaXXL-([0-9]{6,})-[0-9]{8}-[0-9]{6}-[0-9a-f]{12}\.zip")
+PACK_FILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.zip")
+PACK_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
+MAX_RESOURCE_BYTES = 16 * 1024 * 1024
 KEEP = 3
 
 
@@ -49,6 +53,61 @@ def package_number(path):
     return 0
 
 
+def resource_pack_files(channels, manifest):
+    """Validate the multi-pack resources manifest and return {file_name: bytes}."""
+    if manifest.get("kind") != "resources":
+        raise ValueError("资源清单类型不正确，保留旧包")
+    packs = manifest.get("packs")
+    if not isinstance(packs, list) or not 1 <= len(packs) <= 16:
+        raise ValueError("资源清单的包列表为空或超出数量上限，保留旧包")
+    files = {}
+    ids = set()
+    for pack in packs:
+        if not isinstance(pack, dict):
+            raise ValueError("资源清单项格式错误，保留旧包")
+        pack_id = pack.get("id")
+        name = pack.get("name")
+        version = pack.get("version")
+        file = pack.get("file")
+        size = pack.get("size")
+        digest = pack.get("sha256")
+        if (not isinstance(pack_id, str) or not PACK_ID.fullmatch(pack_id)
+                or pack_id in ids):
+            raise ValueError("资源包标识无效或重复，保留旧包")
+        ids.add(pack_id)
+        if (not isinstance(name, str) or not 1 <= len(name) <= 40
+                or name != name.strip() or any(ord(c) < 32 or ord(c) == 127 for c in name)):
+            raise ValueError("资源包名称无效，保留旧包")
+        if not isinstance(file, str) or not PACK_FILE.fullmatch(file) or file.startswith('.') or '..' in file:
+            raise ValueError("资源包文件名无效，保留旧包")
+        if file in files:
+            raise ValueError("资源包文件名重复，保留旧包")
+        if (not isinstance(version, str)
+                or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version)):
+            raise ValueError("资源包版本号不是正式版本，保留旧包")
+        if (not isinstance(size, int) or isinstance(size, bool)
+                or not 1 <= size <= MAX_RESOURCE_BYTES
+                or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)):
+            raise ValueError("资源包大小或摘要无效，保留旧包")
+        data = (channels / file).read_bytes()
+        if len(data) != size or hashlib.sha256(data).hexdigest() != digest:
+            raise ValueError(f"{file} 与资源清单不匹配，保留旧包")
+        try:
+            with ZipFile(io.BytesIO(data)) as archive:
+                names = archive.namelist()
+                if (archive.testzip() is not None or len(names) < 3
+                        or "VERSION" not in names or "ID" not in names
+                        or archive.read("VERSION").decode("utf-8") != version
+                        or archive.read("ID").decode("utf-8") != pack_id
+                        or any(not entry.startswith(pack_id + "/") or entry.endswith("/")
+                               for entry in names if entry not in ("VERSION", "ID"))):
+                    raise ValueError(f"{file} 资源包校验失败，保留旧包")
+        except BadZipFile as error:
+            raise ValueError(f"{file} 资源包校验失败，保留旧包") from error
+        files[file] = data
+    return files
+
+
 def save_package(project, executable, revision, channels):
     binary = executable.read_bytes()
     if not binary.startswith(b"MZ"):
@@ -56,24 +115,28 @@ def save_package(project, executable, revision, channels):
     if not re.fullmatch("[0-9a-f]{40}", revision):
         raise ValueError("无效的源码提交号")
     digest = hashlib.sha256(binary).hexdigest()
-    files = {"MaaXXL.exe": binary, "MaaXXL-resources.zip": (channels / "MaaXXL-resources.zip").read_bytes()}
-    for kind, name in (("program", "MaaXXL.exe"), ("resources", "MaaXXL-resources.zip")):
-        index = f"{kind}.json"
-        files[index] = (channels / index).read_bytes()
-        manifest = json.loads(files[index])
-        if (manifest["kind"] != kind or manifest["size"] != len(files[name])
-                or manifest["sha256"] != hashlib.sha256(files[name]).hexdigest()):
-            raise ValueError(f"{name} 与更新清单不匹配，保留旧包")
-    with ZipFile(channels / "MaaXXL-resources.zip") as resources:
-        version = resources.read("VERSION").decode("utf-8")
-        if (version != json.loads(files["resources.json"])["version"]
-                or len(resources.namelist()) < 2 or resources.testzip() is not None):
-            raise BadZipFile("资源包校验失败")
+    files = {"MaaXXL.exe": binary}
+    program_bytes = (channels / "program.json").read_bytes()
+    program = json.loads(program_bytes)
+    if (program.get("kind") != "program" or program.get("size") != len(binary)
+            or program.get("sha256") != digest or set(program) != {"kind", "version", "size", "sha256"}):
+        raise ValueError("program.json 与 MaaXXL.exe 不匹配，保留旧包")
+    files["program.json"] = program_bytes
+    resources_bytes = (channels / "resources.json").read_bytes()
+    resources = json.loads(resources_bytes)
+    pack_files = resource_pack_files(channels, resources)
+    files["resources.json"] = resources_bytes
+    files.update(pack_files)
+    versions = sorted({pack["version"] for pack in resources["packs"]})
+    version_text = "、".join(f"v{version}" for version in versions)
+    pack_count = len(resources["packs"])
     notes = f"""# MaaXXL · Windows x64
 
 完整解压外层 ZIP，双击 MaaXXL.exe。程序内置识别模板，无需安装同版本资源。
-MaaXXL-resources.zip 是配套资源包（v{version}），请与 resources.json 放在一起并保留原样。
+随附资源清单 resources.json 与 {pack_count} 个分类资源包（{version_text}），
+请将它们放在同一目录并保留原样。
 program.json 对应 MaaXXL.exe。仅在有更高版本时通过「设置 → 更新」选择对应本地包。
+程序启动后会在后台检查资源渠道更新；主程序下载仍由手动确认。
 如需回退，请退出程序，再解压并运行保留的上一版。各版本共用本机用户设置。
 
 - 源码提交 `{revision}`

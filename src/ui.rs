@@ -1449,7 +1449,9 @@ pub fn run() -> Result<(), String> {
             wallpaper_version: Cell::new(0),
             wallpaper_saved: Cell::new(false),
             ui_transparency: Cell::new(load_ui_transparency()),
-            visible_controls: Cell::new([false; CONTROL_LIMIT]),
+            // Every child is created with WS_VISIBLE, so the cache must start true
+            // or the first layout would never hide inactive pages.
+            visible_controls: Cell::new([true; CONTROL_LIMIT]),
             placed: RefCell::new(vec![None; CONTROL_LIMIT]),
             pending_moves: RefCell::default(),
             texts: RefCell::new(vec![None; CONTROL_LIMIT]),
@@ -1468,6 +1470,7 @@ pub fn run() -> Result<(), String> {
         ShowWindow(hwnd, SW_SHOW);
         UpdateWindow(hwnd);
         app.append_log("MaaXXL 已启动。");
+        app.start_resource_auto_update();
         let path = app.text(PATH);
         if !path.trim().is_empty() {
             app.append_log(&format!("已载入 ADB：{}", path.trim()));
@@ -1647,6 +1650,10 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             }
             WM_TIMER if wp == UPDATE_TIMER => {
                 app.poll_update();
+                0
+            }
+            WM_TIMER if wp == AUTO_UPDATE_TIMER => {
+                app.poll_auto_update();
                 0
             }
             WM_TIMER if wp == daily_list::TASK_DRAG_TIMER => {

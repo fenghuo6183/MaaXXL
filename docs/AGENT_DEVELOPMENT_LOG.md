@@ -82,3 +82,10 @@
 
 | Time (UTC) | Agent | Session | Event | Step | Action | Status | Files / evidence |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2027-01-02T05:12:18Z | DeepSeek | 2027-01-02-1208-resource-autoupdate-jank | BEGIN | S01 | 核对现有更新系统、资源加载与测试约束 | started | `src/updates.rs`、`src/resources.rs`、`src/ui/update_page.rs`、`tests/updates.rs`、`tools/package.py` |
+| 2027-01-02T05:12:18Z | DeepSeek | 2027-01-02-1208-resource-autoupdate-jank | END | S01 | 核对现有更新系统、资源加载与测试约束 | done | 已确认保留旧单清单兼容，设计资源列表清单与启动后台检查；分支 HEAD 5378c0c |
+| 2027-01-02T05:16:46Z | DeepSeek | 2027-01-02-1208-resource-autoupdate-jank | BEGIN | S02 | 实现资源列表清单、多包安装、启动后台自动检查并接入界面 | started | `src/updates.rs`、`src/resources.rs`、`src/ui/update_page.rs`、`src/ui.rs` |
+| 2027-01-02T05:28:41Z | DeepSeek | 2027-01-02-1208-resource-autoupdate-jank | END | S02 | 实现资源列表清单、多包安装、启动后台自动检查并接入界面 | done | 已实现多包清单/逐包暂存安装与启动后台检查，失败继续处理其余包；单测 updates 8 项、package 7 项、publish 3 项通过（窗口与全量测试待本步复核） |
+| 2027-01-02T05:28:41Z | DeepSeek | 2027-01-02-1208-resource-autoupdate-jank | BEGIN | S03 | 更新 Windows 多包更新回归测试与文档并执行交付验收 | started | `tests/windows_updates.py`、`tests/windows_preview.py`、`docs/UPDATES.md`、`tools/README.md`、`README.md` |
+| 2027-01-02T05:37:11Z | DeepSeek | 2027-01-02-1208-resource-autoupdate-jank | END | S03 | 更新 Windows 多包更新回归测试与文档并执行交付验收 | done | 全量 cargo test 196 项通过，Python 打包/发布测试 10 项通过；窗口复验发现并修复控件可见性缓存初始值错误（src/ui.rs visible_controls 初始 true 匹配 WS_VISIBLE），tests/windows_updates.py 多包部分失败/安装/恢复/损坏回退通过，新增 tests/windows_auto_update.py 联网启动自动检查下载 v1.0.1 并在重启生效通过；文档同步 MAAXXL_NO_AUTO_UPDATE 与网络复验命令 |
+| 2027-01-02T05:37:11Z | DeepSeek | 2027-01-02-1208-resource-autoupdate-jank | BEGIN | S04 | 合并主线、生成交付包并解压复验 | started | `git merge main`、`python -X utf8 -B tools/package.py`、`完成/*.zip`、`docs/AGENT_DEVELOPMENT_LOG.md` |
