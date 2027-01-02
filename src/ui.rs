@@ -107,6 +107,7 @@ const CHECK_SUMMON: usize = 137;
 const CHECK_QUEST: usize = 138;
 const CHECK_MARKET: usize = 139;
 const CHECK_SAUSAGE: usize = 170;
+const PET_REPLAY: usize = 299;
 const PET_DAILY_ROUND: usize = 321;
 const PET_ROOM_1: usize = 322;
 const PET_ROOM_2: usize = 323;
@@ -201,6 +202,7 @@ use completion::{Completion, ShutdownCountdown};
 
 mod completion;
 mod daily_list;
+mod pet_replay;
 mod targets;
 mod update_page;
 use update_page::*;
@@ -463,7 +465,7 @@ const TASKS: [Task; 9] = [
     },
     Task {
         name: "培欲",
-        desc: "设置仅在本次窗口内有效。培欲未接入任务队列，不会操作模拟器。",
+        desc: "选角回放只读取本机截图。培欲未接入任务队列，不会操作模拟器。",
         plan: &[
             "默认只结算全部已配置房间的契合度",
             "可选开启每日一局并选择第 1、2 或第 3 间房",
@@ -1140,6 +1142,7 @@ fn purchase_labels(options: &MarketOptions) -> Vec<&'static str> {
 }
 
 enum Response {
+    PetReplay(String),
     TargetLost(String),
     CloseGame(Device),
     Devices(Discovery, bool),
@@ -1900,6 +1903,7 @@ impl App {
             (SORTIE_TARGET_CAPTION, w!("STATIC"), "指定关卡：左为章节，右为关卡（都留空自动）", SS_NOPREFIX),
             (SORTIE_CHAPTER, w!("EDIT"), "", edit | WS_BORDER),
             (SORTIE_STAGE, w!("EDIT"), "", edit | WS_BORDER),
+            (PET_REPLAY, w!("BUTTON"), "选角回放…", button),
             (PET_DAILY_ROUND, w!("BUTTON"), "每日一局 · 关闭", button),
             (PET_ROOM_1, w!("BUTTON"), "第 1 间", button),
             (PET_ROOM_2, w!("BUTTON"), "第 2 间", button),
@@ -2031,6 +2035,7 @@ impl App {
                 }
                 if self.focus_task.get() == 2 {
                     visible[PET_DAILY_ROUND] = true;
+                    visible[PET_REPLAY] = true;
                     for id in PET_ROOM_CONTROLS {
                         visible[id] = true;
                     }
@@ -2694,7 +2699,24 @@ impl App {
                     },
                 );
             } else if self.focus_task.get() == 2 {
-                self.place(PET_DAILY_ROUND, B4 { h: 36, ..inner });
+                let replay_w = (inner.w * 2 / 5).min(150);
+                self.place(
+                    PET_DAILY_ROUND,
+                    B4 {
+                        w: inner.w - replay_w - 8,
+                        h: 36,
+                        ..inner
+                    },
+                );
+                self.place(
+                    PET_REPLAY,
+                    B4 {
+                        x: inner.right() - replay_w,
+                        w: replay_w,
+                        h: 36,
+                        ..inner
+                    },
+                );
                 let gap = 8;
                 let room_w = (inner.w - gap * 2) / 3;
                 for (i, id) in PET_ROOM_CONTROLS.iter().enumerate() {
@@ -4646,6 +4668,7 @@ impl App {
         );
         let editing_sortie = (on_daily && focus == 3) || on_battle;
         let editing_pet = on_daily && focus == 2;
+        EnableWindow(self.control(PET_REPLAY), (idle && editing_pet) as i32);
         EnableWindow(self.control(PET_DAILY_ROUND), (idle && editing_pet) as i32);
         for id in PET_ROOM_CONTROLS {
             EnableWindow(
@@ -4812,6 +4835,11 @@ impl App {
             (TAB_BATTLE, 0) => self.set_tab(PAGE_BATTLE),
             (TAB_TOOLS, 0) => self.set_tab(PAGE_TOOLS),
             (TAB_SETTINGS, 0) => self.set_tab(PAGE_SETTINGS),
+            (PET_REPLAY, 0) if self.tab.get() == PAGE_DAILY && self.focus_task.get() == 2 => {
+                if let Err(reason) = self.replay_pet() {
+                    self.append_log(&format!("回放已停止，{reason}"))
+                }
+            }
             (PET_DAILY_ROUND, 0) if self.tab.get() == PAGE_DAILY && self.focus_task.get() == 2 => {
                 let enabled = !check_state(PET_DAILY_ROUND);
                 set_check_state(PET_DAILY_ROUND, enabled);
@@ -5315,6 +5343,13 @@ impl App {
             Some(Err(TryRecvError::Disconnected)) => Err("后台任务未完成，请重试。".into()),
             Some(Ok(value)) => value,
         };
+        if let Ok(Response::PetReplay(text)) = &outcome {
+            KillTimer(self.hwnd, TIMER);
+            self.pending.take();
+            self.append_log(text);
+            self.enable_actions();
+            return;
+        }
         let mut failed = outcome.is_err();
         KillTimer(self.hwnd, TIMER);
         self.pending.take();

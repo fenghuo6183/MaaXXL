@@ -110,7 +110,8 @@ SORTIE_DIFFS = [SORTIE_DIFF_NORMAL, SORTIE_DIFF_HARD]
 SORTIE_TARGETS = [SORTIE_TARGET_CAPTION, SORTIE_CHAPTER, SORTIE_STAGE]
 SORTIE_PANEL = SORTIE_MODES + [SORTIE_ACTION] + SORTIE_DIFFS + SORTIE_TARGETS
 PET_ROOMS = [PET_ROOM_1, PET_ROOM_2, PET_ROOM_3]
-PET_PANEL = [PET_DAILY_ROUND] + PET_ROOMS
+PET_REPLAY = 299
+PET_PANEL = [PET_DAILY_ROUND, PET_REPLAY] + PET_ROOMS
 MARKET_LABELS = ["20%OFF 银酒铃", "50%OFF 银酒铃", "20%OFF 金酒铃",
                  "50%OFF 金酒铃", "金币 银酒铃", "金币 金酒铃"]
 NAV_CONNECTION, NAV_WALLPAPER, NAV_HELP = 314, 315, 316
@@ -1178,6 +1179,7 @@ def check_pet_settings():
     assert read(PANEL_TITLE) == "任务设置 · 培欲" and "未接入" in read(PANEL_DESC)
     assert not before[2] and "培欲" not in read(RUN_STATUS)
     assert visible(PET_DAILY_ROUND) and enabled(PET_DAILY_ROUND)
+    assert visible(PET_REPLAY) and enabled(PET_REPLAY) and "选角回放" in ctrl_text(PET_REPLAY)
     assert all(visible(i) and not enabled(i) for i in PET_ROOMS)
     assert not any(send(i, BM_GETCHECK) for i in PET_PANEL)
     assert "只结算" in read(DETAIL_BODY) and "不消耗 PLAY" in read(DETAIL_BODY)

@@ -1,8 +1,10 @@
-//! 培欲的纯策略层。
+//! 培欲策略与离线识别。
 //!
-//! 本模块只负责参数校验、每日一局的去重决策和三回合选卡策略。
+//! 本文件负责参数校验、每日一局的去重决策和三回合选卡策略。
 //! 它不读取画面、不操作设备，也不持久化账号或游戏状态。
 
+mod matching;
+pub mod replay;
 pub mod vision;
 
 /// One of the three rooms shown in the cultivation list.

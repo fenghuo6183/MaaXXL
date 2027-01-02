@@ -5,6 +5,13 @@ mod ui;
 
 #[cfg(windows)]
 fn main() {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().as_deref() == Some(std::ffi::OsStr::new("--pet-replay")) {
+        if maa_xxl::pet::replay::command(&args.collect::<Vec<_>>()).is_err() {
+            std::process::exit(2);
+        }
+        return;
+    }
     use windows_sys::{
         w,
         Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR},
