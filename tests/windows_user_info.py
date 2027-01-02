@@ -9,7 +9,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 import windows_preview as ui
 
-START, DEVICES, TITLE, HELP, OUTFITS, ITEMS, CURRENT, STOP, CLEAR, STATUS, RESULTS = range(178, 189)
+START, REMOVED_DEVICE_TAB, TITLE, HELP, OUTFITS, ITEMS, CURRENT, STOP, CLEAR, STATUS, RESULTS = range(178, 189)
 UPDATE, SYNC_ROLES, SYNC_BAG = 190, 191, 192
 
 
@@ -81,10 +81,14 @@ def exercise(adb, frames):
     ui.click(SYNC_ROLES)
     assert not ui.send(SYNC_ROLES, ui.BM_GETCHECK) and ui.send(SYNC_BAG, ui.BM_GETCHECK)
     ui.click(ui.TAB_TOOLS)
-    assert [ui.ctrl_text(i) for i in (OUTFITS, ITEMS, DEVICES)] == ["角色识别", "背包识别", "设备工具"]
-    assert all(ui.visible(i) for i in (OUTFITS, ITEMS, DEVICES, START, RESULTS))
-    tabs = [ui.client_rect(i) for i in (OUTFITS, ITEMS, DEVICES)]
-    assert len({r[1] for r in tabs}) == 1 and tabs[0][2] < tabs[1][0] < tabs[2][0]
+    assert not {176, 177, REMOVED_DEVICE_TAB}.intersection(ui.all_child_ids())
+    assert [ui.ctrl_text(i) for i in (OUTFITS, ITEMS)] == ["角色识别", "背包识别"]
+    assert all(ui.visible(i) for i in (OUTFITS, ITEMS, START, RESULTS))
+    assert not any(ui.visible(i) for i in (ui.DEVICES, ui.PATH, ui.REFRESH, ui.CONNECT, ui.DIAGNOSE))
+    tabs = [ui.client_rect(i) for i in (OUTFITS, ITEMS)]
+    assert tabs[0][1] == tabs[1][1] and tabs[0][2] < tabs[1][0]
+    assert abs(tabs[0][0] + tabs[1][2] - ui.client_size()[0]) <= 3
+    assert "连接设置" in ui.ctrl_text(STATUS)
     assert tabs[0][1] > ui.client_rect(ui.TAB_TOOLS)[1]
     assert ui.client_rect(RESULTS)[3] < ui.client_rect(START)[1]
     assert ui.client_rect(CURRENT)[2] < ui.client_rect(START)[0]
@@ -95,9 +99,10 @@ def exercise(adb, frames):
     assert "背包" in ui.ctrl_text(TITLE) and not ui.enabled(START)
     ui.check_visible_layout("tools-bag")
     ui.screenshot("tools-bag.png")
-    ui.click(DEVICES)
+    ui.click(ui.TAB_SETTINGS)
+    ui.click(ui.NAV_CONNECTION)
     assert Path(ui.read(ui.PATH)) == adb
-    ui.check_visible_layout("tools-devices")
+    ui.check_visible_layout("recognition-connection-settings")
     ui.click(ui.REFRESH)
     ui.wait(lambda: ui.enabled(ui.REFRESH), "refresh")
     ui.select_device(1)
@@ -156,8 +161,10 @@ def exercise(adb, frames):
         assert "未获得" not in ui.read(RESULTS) and "金酒铃" not in ui.read(RESULTS)
         ui.click(ITEMS)
         assert "金酒铃" in ui.read(RESULTS)
-        ui.click(DEVICES)
+        ui.click(ui.TAB_SETTINGS)
+        ui.click(ui.NAV_CONNECTION)
         ui.select_device(0)
+        ui.click(ui.TAB_TOOLS)
         ui.click(ITEMS)
         assert not ui.enabled(START) and "金酒铃" not in ui.read(RESULTS)
         print("PASS local wardrobe, pending vs unavailable, item, per-tab records, dedup and target isolation")

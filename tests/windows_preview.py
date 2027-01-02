@@ -91,13 +91,12 @@ callback = C.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
  SORTIE_MODE_CHALLENGE, SORTIE_ACTION,
  SORTIE_DIFF_NORMAL, SORTIE_DIFF_HARD, SORTIE_TARGET_CAPTION,
  SORTIE_CHAPTER, SORTIE_STAGE, CHECK_SAUSAGE,
- TAB_BATTLE, TAB_TOOLS, BATTLE_TITLE, BATTLE_HINT, BATTLE_DETAIL,
- TOOLS_TITLE, TOOLS_HINT) = (
+ TAB_BATTLE, TAB_TOOLS, BATTLE_TITLE, BATTLE_HINT, BATTLE_DETAIL) = (
  100, 101, 102, 103, 104, 106, 108, 109, 111, 112, 113, 114, 115, 127, 128,
  129, 131, 132, 133, 134, 135, 136, 137, 138, 139, 116, 117, 118, 119, 120,
  121, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153,
  160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170,
- 171, 172, 173, 174, 175, 176, 177)
+ 171, 172, 173, 174, 175)
 TASKS = [CHECK_LOGIN, CHECK_GUILD, CHECK_PET, CHECK_SORTIE, CHECK_WORK,
          CHECK_SUMMON, CHECK_QUEST, CHECK_MARKET, CHECK_SAUSAGE]
 TASK_NAMES = ["登录", "公会", "培欲", "出击", "打工", "召唤", "任务", "市集", "香肠伯"]
@@ -127,7 +126,7 @@ INSTANCE, APPLICATION, ROLE, APP_LABEL, ROLE_LABEL = range(325, 330)
 
 OWNER_BUTTONS = [TAB_DAILY, TAB_BATTLE, TAB_TOOLS, TAB_SETTINGS, CONNECT, REFRESH, DIAGNOSE, CLEAR,
                  BROWSE, LOGIN, ALL, NONE] + TASKS + MARKET_OPTIONS + SORTIE_MODES + [SORTIE_ACTION] + SORTIE_DIFFS
-REMOVED = [105, 107, 110, 113, 122, 123, 124, 125, 126, 144, 149, 154, 155, 156, 157, 158]
+REMOVED = [176, 177, 179, 105, 107, 110, 113, 122, 123, 124, 125, 126, 144, 149, 154, 155, 156, 157, 158]
 LB_GETCURSEL, LB_GETTEXT, LB_GETTEXTLEN, LB_GETCOUNT = range(0x188, 0x18c)
 BM_GETCHECK, BM_CLICK = 0xF0, 0xF5
 LB_SETCURSEL = 0x186
@@ -269,7 +268,7 @@ def check_visible_layout(label):
     if settings:
         assert sum(i in ids for i in (SETTINGS_TITLE, WALLPAPER_TITLE, UPDATES_TITLE, SETTINGS_HELP_TITLE)) == 1, label
     else:
-        assert not daily or not any(i in ids for i in (BATTLE_TITLE, BATTLE_HINT, BATTLE_DETAIL, TOOLS_TITLE, TOOLS_HINT)), label
+        assert not daily or not any(i in ids for i in (BATTLE_TITLE, BATTLE_HINT, BATTLE_DETAIL, 188)), label
     assert RUN_STATUS in ids and not set(ids).intersection(range(305, 314)), label
     rects = {i: client_rect(i) for i in ids}
     for i, (x1, y1, x2, y2) in rects.items():
@@ -1620,7 +1619,7 @@ def check_four_tabs():
     gaps = [b[0] - a[2] for a, b in zip(boxes, boxes[1:])]
     assert min(gaps) > 0 and max(gaps) - min(gaps) <= 1, gaps
     assert len({r[2] - r[0] for r in boxes}) == 1 and boxes[-1][2] > cw * 0.95
-    assert visible(LOG) and not visible(BATTLE_TITLE) and not visible(TOOLS_TITLE)
+    assert visible(LOG) and not visible(BATTLE_TITLE) and not visible(188)
 
     # 自动战斗: reuses the sortie controls and only runs the sortie request.
     click(TAB_BATTLE)
@@ -1631,7 +1630,7 @@ def check_four_tabs():
         assert visible(i), i
     assert visible(SORTIE_MODE_STORY) and enabled(SORTIE_MODE_STORY)
     assert not visible(LOG) and not visible(TASKS_TITLE) and not visible(DETAIL_BODY)
-    assert not visible(TOOLS_TITLE) and not visible(PATH) and not visible(DEVICES)
+    assert not visible(188) and not visible(PATH) and not visible(DEVICES)
     assert visible(LOGIN) and not enabled(LOGIN), "batch run button stays disabled on battle tab"
     detail = read(BATTLE_DETAIL)
     assert "活动" in detail, detail
@@ -1647,34 +1646,31 @@ def check_four_tabs():
     assert not visible(SORTIE_DIFF_NORMAL) and not visible(SORTIE_CHAPTER)
     assert not enabled(SORTIE_ACTION), "sortie action needs a ready device"
 
-    # Tools open on the first recognition tab, with shared device settings on the third.
+    # Only the two recognition tools occupy the secondary tab row.
     click(TAB_TOOLS)
-    assert all(visible(i) and enabled(i) for i in (182, 183, 179))
-    assert [ctrl_text(i) for i in (182, 183, 179)] == ["角色识别", "背包识别", "设备工具"]
-    assert visible(188) and not visible(DEVICES) and not visible(PATH)
-    assert visible(178) and not enabled(178) and ctrl_text(178) == "开始识别"
-    assert "设备工具" in ctrl_text(187)
-    check_visible_layout("tools-user-info")
-    click(179)
-    assert ctrl_text(TOOLS_TITLE) == "设备工具"
-    assert ctrl_text(TOOLS_HINT).startswith("使用 MuMu 自带的 adb.exe")
-    for i in [PATH_LABEL, PATH, BROWSE, PORT_LABEL, PORT, CONNECT, REFRESH, DIAGNOSE, DEV_LABEL, DEVICES]:
-        assert visible(i), i
-    assert visible(DEV_EMPTY)
-    assert enabled(REFRESH) and enabled(PORT) and enabled(PATH) and not enabled(DIAGNOSE)
-    assert not visible(LOG) and not visible(TASKS_TITLE) and not visible(BATTLE_TITLE)
-    assert not visible(BATTLE_DETAIL) and not visible(SETTINGS_TITLE) and not visible(NAV_CONNECTION)
-    assert not visible(LOGIN) and not enabled(LOGIN), "daily batch action is hidden on the tools page"
-    check_port_alignment()
-    check_visible_layout("tools-empty")
-    assert visible(DEVICES) and not visible(188)
+    assert all(visible(i) and enabled(i) for i in (182, 183))
+    assert [ctrl_text(i) for i in (182, 183)] == ["角色识别", "背包识别"]
+    assert not {176, 177, 179}.intersection(all_child_ids())
+    assert not visible(LOGIN) and not enabled(LOGIN)
+    for tab in (182, 183):
+        click(tab)
+        assert visible(188) and ctrl_text(tab) in ctrl_text(180)
+        assert visible(178) and not enabled(178) and ctrl_text(178) == "开始识别"
+        assert "连接设置" in ctrl_text(187)
+        assert not any(visible(i) for i in (PATH, BROWSE, PORT, CONNECT, REFRESH, DIAGNOSE, DEVICES))
+        check_visible_layout(f"recognition-{tab}")
+    click(182)
     screenshot("ui-tools.png")
 
     click(TAB_SETTINGS)
     assert visible(SETTINGS_TITLE) and visible(NAV_CONNECTION)
+    click(NAV_CONNECTION)
+    assert all(visible(i) for i in (PATH, BROWSE, PORT, CONNECT, REFRESH, DIAGNOSE, DEVICES))
+    check_port_alignment()
+    check_visible_layout("recognition-to-settings")
     click(TAB_DAILY)
-    assert visible(LOG) and visible(TASKS_TITLE) and not visible(BATTLE_TITLE) and not visible(TOOLS_TITLE)
-    passed("four tabs order, battle sortie controls, tools connection controls and return to daily")
+    assert visible(LOG) and visible(TASKS_TITLE) and not visible(BATTLE_TITLE) and not visible(188)
+    passed("four tabs order, battle sortie controls, two recognition tools and return to daily")
 
 
 def test(adb, appdata):
@@ -1702,7 +1698,7 @@ def test(adb, appdata):
     passed("startup tab texts, login panel, log timestamp and removed recognition controls")
 
     # Native control contract: owner-drawn buttons keep BUTTON semantics; log stays a memo.
-    for i in OWNER_BUTTONS + SETTINGS_NAV + [178, 179, 182, 183, 184, 185, 186, 190, 191, 192, 341, 302, 303, PROGRAM_CHECK, PROGRAM_LOCAL, PROGRAM_APPLY, RESOURCES_CHECK, RESOURCES_LOCAL, RESOURCES_APPLY, RESTORE_RESOURCES]:
+    for i in OWNER_BUTTONS + SETTINGS_NAV + [178, 182, 183, 184, 185, 186, 190, 191, 192, 341, 302, 303, PROGRAM_CHECK, PROGRAM_LOCAL, PROGRAM_APPLY, RESOURCES_CHECK, RESOURCES_LOCAL, RESOURCES_APPLY, RESTORE_RESOURCES]:
         assert class_name(i) == "Button", (i, class_name(i))
         st = style(i)
         assert st & 0xF == 0xB, (i, hex(st))  # BS_OWNERDRAW

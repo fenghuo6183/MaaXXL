@@ -331,6 +331,28 @@
 | 2027-01-02T07:24:36Z | Codex | 2027-01-02-1502-daily-update | END | S35 | 以标准测试报告登记交付验收 | done | unittest 实测包清单、合入版本和实窗记录，再执行 user_info 原图用例，desk verify 已通过。 |
 | 2027-01-02T07:25:03Z | Codex | 2027-01-02-1502-daily-update | BEGIN | S36 | 收尾归档前核对验收、变更与推送范围 | started | desk finish、只合入开发日志，保留交付标签，公开 origin 不推送 |
 | 2027-01-02T07:25:03Z | Codex | 2027-01-02-1502-daily-update | END | S36 | 收尾归档前核对验收、变更与推送范围 | done | 交接单 1/1，功能 01bdfd9 与日志 55221f2 已在主线 4767778；验收后仅追加本日志。任务分支保留，公开 origin 未推送。 |
+| 2027-01-02T07:26:38Z | Codex | 2027-01-02-1526-recognition-only | BEGIN | S01 | 移除设备工具入口并核实影响范围 | started | main e644636、src/ui.rs、src/ui/user_info.rs、窗口脚本、README 与开发文档 |
+| 2027-01-02T07:26:54Z | Codex | 2027-01-02-1526-recognition-only | END | S01 | 移除设备工具入口并核实影响范围 | done | 从干净 e644636 建独立分支，已备份 7 个文件。旧版含第三个入口 179 和标题 176、177，连接设置共用原控件。 |
+| 2027-01-02T07:26:54Z | Codex | 2027-01-02-1526-recognition-only | BEGIN | S02 | 重现第三个工具标签并核对设置路径 | started | tests/windows_user_info.py、tests/windows_preview.py、上版 release |
+| 2027-01-02T07:28:30Z | Codex | 2027-01-02-1526-recognition-only | END | S02 | 重现第三个工具标签并核对设置路径 | done | 上版实窗未通过新控件缺席断言，设备工具仍存在，检查到 reset_devices 还会在工具页展示设备列表。 |
+| 2027-01-02T07:28:31Z | Codex | 2027-01-02-1526-recognition-only | BEGIN | S03 | 删除第三标签和设备面板 | started | src/ui.rs、src/ui/user_info.rs、README.md、docs/DEVELOPMENT.md 和窗口用例 |
+| 2027-01-02T07:28:32Z | Codex | 2027-01-02-1526-recognition-only | END | S03 | 删除第三标签和设备面板 | done | src/ui.rs、src/ui/user_info.rs 删除入口、布局、绘制和断开时误显分支，居中两个识别标签。同步两份说明和两个回归脚本。 |
+| 2027-01-02T07:28:32Z | Codex | 2027-01-02-1526-recognition-only | BEGIN | S04 | 回归识别页与连接设置 | started | cargo build、隔离桌面 tests/windows_user_info.py |
+| 2027-01-02T07:29:03Z | Codex | 2027-01-02-1526-recognition-only | END | S04 | 回归识别页与连接设置 | done | 旧控件 176、177、179 全部不存在；新版窗口两入口居中、设置连接、日常三种组合发起和停止测试通过。 |
+| 2027-01-02T07:29:03Z | Codex | 2027-01-02-1526-recognition-only | BEGIN | S05 | 校验格式与严格构建 | started | cargo fmt、cargo clippy、cargo build release |
+| 2027-01-02T07:29:34Z | Codex | 2027-01-02-1526-recognition-only | END | S05 | 校验格式与严格构建 | done | cargo fmt --all -- --check、全目标 clippy -D warnings 和 release 构建通过。 |
+| 2027-01-02T07:29:34Z | Codex | 2027-01-02-1526-recognition-only | BEGIN | S06 | 回归完整原生窗口 | started | tests/windows_preview.py、独立桌面与模拟 ADB |
+| 2027-01-02T07:29:43Z | Codex | 2027-01-02-1526-recognition-only | BEGIN | S07 | 复核文案、静态引用和回放脚本 | started | git diff --check、rg、work/recognition/verify_portable.py |
+| 2027-01-02T07:29:44Z | Codex | 2027-01-02-1526-recognition-only | END | S07 | 复核文案、静态引用和回放脚本 | done | 七个预期文件，git diff --check 通过。仅离线脚本中的设备切换改从设置进入，正式程序无设备工具标题或入口标识。 |
+| 2027-01-02T07:29:44Z | Codex | 2027-01-02-1526-recognition-only | BEGIN | S08 | 复跑单元、集成及识别回放 | started | cargo test --locked --offline、tests/user_info.rs、tests/windows_user_info.py |
+| 2027-01-02T07:31:03Z | Codex | 2027-01-02-1526-recognition-only | BEGIN | S09 | 核对工具页截图及设备状态更新 | started | 隔离窗口 PNG、Windows 简体中文 OCR、src/ui.rs |
+| 2027-01-02T07:33:12Z | Codex | 2027-01-02-1526-recognition-only | END | S08 | 复跑单元、集成及识别回放 | done | Rust 202 通过、3 默认忽略；单独执行 4 项 user_info（含原图回放）与新版 release 5 组界面路径，切换目标经连接设置完成。 |
+| 2027-01-02T07:34:11Z | Codex | 2027-01-02-1526-recognition-only | END | S06 | 回归完整原生窗口 | done | work/recognition/full.log 独立桌面 68 项全部通过，完整工具切页、设备设置、队列、最小和宽窗口及退出均正常。 |
+| 2027-01-02T07:34:11Z | Codex | 2027-01-02-1526-recognition-only | END | S09 | 核对工具页截图及设备状态更新 | done | Windows OCR 辅助核对顶部两个识别标签和开始识别，未选中角色文字曾误读一字，以两种页面的原生按钮文字断言和可见性为准，旧入口均不存在。 |
+| 2027-01-02T07:34:11Z | Codex | 2027-01-02-1526-recognition-only | BEGIN | S10 | 复核打包基线和变更 | started | git diff --check、七个预期路径，核对发布分支 |
+| 2027-01-02T07:34:12Z | Codex | 2027-01-02-1526-recognition-only | END | S10 | 复核打包基线和变更 | done | 基线 e644636，干净主线；6 项实现、用例与说明外加过程日志。远程为公开库，按授权不推送。 |
+| 2027-01-02T07:34:12Z | Codex | 2027-01-02-1526-recognition-only | BEGIN | S11 | 提交识别页改动 | started | git add 指定范围、git diff --cached --check、git commit |
+| 2027-01-02T07:34:13Z | Codex | 2027-01-02-1526-recognition-only | END | S11 | 提交识别页改动 | done | 实现 07451e4，保留日常登录和设置中的设备操作，旧设备工具专用控件删除。 |
 
 ## DeepSeek
 
