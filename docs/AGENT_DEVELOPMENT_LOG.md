@@ -108,6 +108,7 @@
 | 2027-01-02T05:44:06Z | Codex | 2027-01-02-1337-deepseek-standard | BEGIN | S05 | 创建任务 annotated tag | started | `task-2027-01-02-1344-deepseek-standard` |
 | 2027-01-02T05:44:24Z | Codex | 2027-01-02-1337-deepseek-standard | END | S05 | 创建任务 annotated tag | done | 已创建 `task-2027-01-02-1344-deepseek-standard` |
 | 2027-01-02T05:44:40Z | Codex | 2027-01-02-1337-deepseek-standard | BEGIN | S06 | 从干净 main 运行打包验收 | started | `python -X utf8 -B tools/package.py` |
+| 2027-01-02T05:45:01Z | Codex | 2027-01-02-1337-deepseek-standard | END | S06 | 从干净 main 运行打包验收 | done | `tools/package.py` 成功，交付包 `完成/MaaXXL-000015-20270102-134500-79f6adf2d077.zip`，ZIP SHA-256 `0e4b2a543c4b23532e6e052e90a67bcd0c0d8d841fb48622eec4c9f04049d01f` |
 ## DeepSeek
 
 | Time (UTC) | Agent | Session | Event | Step | Action | Status | Files / evidence |
