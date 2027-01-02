@@ -190,15 +190,10 @@ impl App {
                 let enable = available
                     && (id != row.apply
                         || !matches!(*self.updates.action(row).borrow(), Action::None));
-                EnableWindow(self.control(id), enable.into());
-                InvalidateRect(self.control(id), ptr::null(), 0);
+                self.set_enabled(id, enable);
             }
         }
-        EnableWindow(
-            self.control(RESTORE_RESOURCES),
-            (idle && self.updates.can_restore.get()).into(),
-        );
-        InvalidateRect(self.control(RESTORE_RESOURCES), ptr::null(), 0);
+        self.set_enabled(RESTORE_RESOURCES, idle && self.updates.can_restore.get());
     }
 
     pub(super) unsafe fn update_command(&self, id: usize) {
