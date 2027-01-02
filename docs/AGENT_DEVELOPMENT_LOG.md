@@ -159,6 +159,26 @@
 | 2027-01-02T05:18:56Z | Codex | 2027-01-02-1237-pet-image | END | S31 | 核实造型锁态与奖励证据 | blocked | 现有实拍只能核实穿着、三卡和结算。待同角色明确锁定和已拥有对照及首次获得实拍。游戏、设备、账号与 PLAY 均未触碰。 |
 | 2027-01-02T05:18:56Z | Codex | 2027-01-02-1237-pet-image | BEGIN | S32 | 核对会话分支提交与归档范围 | started | git status、git log、docs/AGENT_DEVELOPMENT_LOG.md |
 | 2027-01-02T05:18:57Z | Codex | 2027-01-02-1237-pet-image | END | S32 | 核对会话分支提交与归档范围 | done | 实现提交 b93f55d，保留独立开发分支；尚未解锁验收，不并入主线、不正式打包。已确认 origin 公开，不推送。仅本次日志待单独保存。 |
+| 2027-01-02T05:44:38Z | Codex | 2027-01-02-1237-pet-image | BEGIN | S33 | 复查接续身份、项目进度与主线兼容性 | started | git status、git merge-tree、HANDOFF.md |
+| 2027-01-02T05:44:39Z | Codex | 2027-01-02-1237-pet-image | END | S33 | 复查接续身份、项目进度与主线兼容性 | done | git status、git merge-tree、HANDOFF.md · 原分支 d7db646，主线预检发现窗口与日志冲突，未启动合并，未变更主线。接续限定离线验证。 |
+| 2027-01-02T05:44:39Z | Codex | 2027-01-02-1237-pet-image | BEGIN | S34 | 检查历史图像中的造型锁态证据 | started | work/offline_current、work/shots、XXL素材库/真实界面截图、旧工作树实拍 |
+| 2027-01-02T05:54:28Z | Codex | 2027-01-02-1237-pet-image | END | S34 | 检查历史图像中的造型锁态证据 | done | 使用本机 OCR 检查项目内竖屏截图并用原图复核候选词，排除无法解码的图片，未连接设备。 |
+| 2027-01-02T05:54:37Z | Codex | 2027-01-02-1237-pet-image | BEGIN | S35 | 复核造型提示文案和前后帧 | started | work/expF_room_after4.png、work/expF_settle.png、work/now_rules4.png |
+| 2027-01-02T05:54:44Z | Codex | 2027-01-02-1237-pet-image | END | S35 | 复核造型提示文案和前后帧 | done | work/expF_room_after4.png、work/expF_settle.png、work/now_rules4.png · 306 张候选图 23 张相关词二次复读，在原图中检验造型提示、结算及说明。 |
+| 2027-01-02T05:55:12Z | Codex | 2027-01-02-1237-pet-image | BEGIN | S36 | 独立实拍回归已有程序并核对图片格式 | started | dist/PetReplay-b93f55d/MaaXXL.exe、work/expF*.png |
+| 2027-01-02T05:55:13Z | Codex | 2027-01-02-1237-pet-image | END | S36 | 独立实拍回归已有程序并核对图片格式 | done | dist/PetReplay-b93f55d/MaaXXL.exe、work/expF*.png · 奖励提示按选角及错人均单独复读，确认未产生模拟点击。 |
+| 2027-01-02T05:55:34Z | Codex | 2027-01-02-1237-pet-image | BEGIN | S37 | 查阅既有接手状态和接续约束 | started | auto-relay 状态、同项目本机记录 |
+| 2027-01-02T05:55:35Z | Codex | 2027-01-02-1237-pet-image | END | S37 | 查阅既有接手状态和接续约束 | done | auto-relay 状态、同项目本机记录 · 新发现孟叔造型实拍，尚有可执行的离线验证和识别任务，核对原项目串行接续要求 |
+| 2027-01-02T05:55:56Z | Codex | 2027-01-02-1237-pet-image | BEGIN | S38 | 核对同一任务接续回执和离线测试依据 | started | auto-relay 续接规则、tests/pet_replay_local.py、work/expF_room_after4.png |
+| 2027-01-02T05:55:57Z | Codex | 2027-01-02-1237-pet-image | END | S38 | 核对同一任务接续回执和离线测试依据 | done | auto-relay 续接规则、tests/pet_replay_local.py、work/expF_room_after4.png · 核对了实拍文字范围和按钮颜色块，只用于校准记录，未操作游戏 |
+| 2027-01-02T05:56:35Z | Codex | 2027-01-02-1237-pet-image | BEGIN | S39 | 按用户修正核实伙伴卡详情的衣架入口 | started | work/character/detail.png、detail2.png、已有模板库 |
+| 2027-01-02T05:56:36Z | Codex | 2027-01-02-1237-pet-image | END | S39 | 按用户修正核实伙伴卡详情的衣架入口 | done | work/character/detail.png、detail2.png、已有模板库 · 核对详情原图及同系列截图的右上角，使用视觉证据确定入口，不能用固定位置或根据文字猜测 |
+| 2027-01-02T05:57:25Z | Codex | 2027-01-02-1237-pet-image | BEGIN | S40 | 撤销上一条误发指令的路径假设 | started | S39、src、tests、tools |
+| 2027-01-02T05:57:25Z | Codex | 2027-01-02-1237-pet-image | END | S40 | 撤销上一条误发指令的路径假设 | done | 用户明确撤回 S39 的指示。不以 S39 为本任务依据，未改动任何相关程序或流程，继续孟叔奖励弹窗实拍回放。 |
+| 2027-01-02T05:57:25Z | Codex | 2027-01-02-1237-pet-image | BEGIN | S41 | 保存独立奖励证据及既有程序的失败用例 | started | work/auto-relay-v2/maa-pet-image-0102/EVIDENCE.md、work/replay |
+| 2027-01-02T05:57:26Z | Codex | 2027-01-02-1237-pet-image | END | S41 | 保存独立奖励证据及既有程序的失败用例 | done | work/auto-relay-v2/maa-pet-image-0102/EVIDENCE.md、work/replay · 校验原图和副本 SHA-256，10404 和 10301 原开发版都停止且无动作。已将原图及复现清单留在本机。 |
+| 2027-01-02T05:58:22Z | Codex | 2027-01-02-1237-pet-image | BEGIN | S42 | 核对提交范围并保存离线复验日志 | started | git diff、git status、docs/AGENT_DEVELOPMENT_LOG.md |
+| 2027-01-02T05:58:23Z | Codex | 2027-01-02-1237-pet-image | END | S42 | 核对提交范围并保存离线复验日志 | done | git diff、git status、docs/AGENT_DEVELOPMENT_LOG.md · 仅日志变动，实拍和清单留在忽略目录。已验证无业务代码变化，不并入主线，不推送。 |
 ## DeepSeek
 
 | Time (UTC) | Agent | Session | Event | Step | Action | Status | Files / evidence |
