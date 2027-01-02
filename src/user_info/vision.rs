@@ -10,7 +10,7 @@ use windows::{
     Security::Cryptography::CryptographicBuffer,
 };
 
-pub(super) type Area = [u32; 4]; // left, top, right, bottom (exclusive)
+pub(crate) type Area = [u32; 4]; // left, top, right, bottom (exclusive)
 pub(super) const HEADER: Area = [0, 0, 530, 330];
 pub(super) const ACTION: Area = [418, 1777, 662, 1862];
 pub(super) const SELECTED: Area = [456, 1600, 624, 1690];
@@ -31,7 +31,7 @@ pub(super) enum Page {
     Unknown,
 }
 
-pub(super) struct Reader(OcrEngine);
+pub(crate) struct Reader(OcrEngine);
 
 pub(super) fn validate(f: &Frame) -> Result<(), String> {
     if !(720..=2160).contains(&f.width)
@@ -93,7 +93,7 @@ fn bright_header(f: &Frame) -> bool {
 }
 
 #[derive(Debug)]
-pub(super) struct Label {
+pub(crate) struct Label {
     pub text: String,
     pub center: (u32, u32),
 }
@@ -179,7 +179,7 @@ impl Reader {
         }))
     }
 
-    pub fn page(&self, f: &Frame) -> Result<Page, String> {
+    pub(super) fn page(&self, f: &Frame) -> Result<Page, String> {
         validate(f)?;
         let labels = self.labels(f, HEADER, false, 10)?;
         let has = |s: &str| labels.iter().any(|l| l.text == s);
@@ -219,7 +219,7 @@ impl Reader {
         Ok(Page::Unknown)
     }
 
-    pub fn entry(&self, f: &Frame, page: Page, partner: &str) -> Result<Entry, String> {
+    pub(super) fn entry(&self, f: &Frame, page: Page, partner: &str) -> Result<Entry, String> {
         let get = |area, inv, z| {
             self.single(f, area, inv, z)?
                 .map(|l| l.text)

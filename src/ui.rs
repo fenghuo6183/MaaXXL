@@ -89,11 +89,13 @@ const TAB_DAILY: usize = 129;
 const TAB_SETTINGS: usize = 131;
 const TAB_BATTLE: usize = 171;
 const TAB_TOOLS: usize = 172;
+const QUICK_PET: usize = 193;
+const QUICK_STORY: usize = 194;
+const QUICK_STOP: usize = 195;
+const QUICK_ACTIONS: [usize; 3] = [QUICK_PET, QUICK_STORY, QUICK_STOP];
 const BATTLE_TITLE: usize = 173;
 const BATTLE_HINT: usize = 174;
 const BATTLE_DETAIL: usize = 175;
-const TOOLS_TITLE: usize = 176;
-const TOOLS_HINT: usize = 177;
 const PAGE_DAILY: u8 = 0;
 const PAGE_BATTLE: u8 = 1;
 const PAGE_TOOLS: u8 = 2;
@@ -1110,6 +1112,11 @@ enum Request {
     Quest(Device),
     Guild(Device),
     Pet(Device),
+    Push(
+        Device,
+        std::sync::Arc<std::sync::atomic::AtomicBool>,
+        mpsc::Sender<String>,
+    ),
     Work(Device),
     Sausage(Device),
     CloseGame(Device),
@@ -1201,6 +1208,7 @@ enum Response {
     Quest(Device, Result<QuestOutcome, String>),
     Guild(Device, Result<GuildOutcome, String>),
     Pet(Device, Result<Settlement, String>),
+    Push(Device, Result<String, String>),
     Work(Device, WorkOutcome),
     Sausage(Device, Result<SausageOutcome, String>),
     Screenshot(Device, Result<ScreenshotOutcome, String>),
@@ -1219,6 +1227,7 @@ impl Request {
             Self::Quest(..) => Some("任务"),
             Self::Guild(..) => Some("公会"),
             Self::Pet(..) => Some("培欲"),
+            Self::Push(..) => Some("一键过主线"),
             Self::Work(..) => Some("打工"),
             Self::Sausage(..) => Some("香肠伯"),
             _ => None,
@@ -1235,6 +1244,7 @@ impl Request {
             | Self::Quest(d)
             | Self::Guild(d)
             | Self::Pet(d)
+            | Self::Push(d, ..)
             | Self::Work(d)
             | Self::Sausage(d)
             | Self::CloseGame(d) => Some(d),
@@ -1413,6 +1423,12 @@ impl Request {
                 let outcome = quest::run(adb, &device);
                 Ok(Response::Quest(device, outcome))
             }
+            Self::Push(device, stop, events) => {
+                let result = maa_xxl::story::push_story(adb, &device, &stop, |line| {
+                    let _ = events.send(line.to_string());
+                });
+                Ok(Response::Push(device, result))
+            }
             Self::Pet(device) => {
                 let result = pet::run(adb, &device);
                 Ok(Response::Pet(device, result))
@@ -1454,6 +1470,9 @@ struct SceneCache {
 
 struct App {
     info: InfoPanel,
+    push_stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    push_events: RefCell<Option<Receiver<String>>>,
+    quick_status: RefCell<String>,
     hwnd: HWND,
     fonts: Cell<Fonts>,
     scale: Cell<f32>,
@@ -1549,6 +1568,9 @@ pub fn run() -> Result<(), String> {
         set_ui_scale(scale);
         let app = App {
             info: InfoPanel::default(),
+            push_stop: Default::default(),
+            push_events: Default::default(),
+            quick_status: Default::default(),
             hwnd,
             fonts: Cell::new(Fonts::new(scale)),
             scale: Cell::new(scale),
@@ -1698,6 +1720,9 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
     }
     if msg == WM_DESTROY {
+        if let Some(app) = (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const App).as_ref() {
+            app.push_stop.store(true, Ordering::Release);
+        }
         PostQuitMessage(0);
         return 0;
     }
@@ -1825,8 +1850,9 @@ impl App {
             let handle = match id {
                 HEADER => f.title,
                 TASKS_TITLE | PANEL_TITLE | SETTINGS_TITLE | SETTINGS_HELP_TITLE | REPORT_TITLE
-                | WALLPAPER_TITLE | NAV_TITLE | BATTLE_TITLE | TOOLS_TITLE | INFO_TITLE
-                | UPDATES_TITLE => f.section,
+                | WALLPAPER_TITLE | NAV_TITLE | BATTLE_TITLE | INFO_TITLE | UPDATES_TITLE => {
+                    f.section
+                }
                 PROGRAM_TITLE | RESOURCES_TITLE => f.semibold,
                 PANEL_DESC | SETTINGS_HELP | DETAIL_BODY | BATTLE_DETAIL | INFO_RESULTS => {
                     f.regular
@@ -1834,7 +1860,6 @@ impl App {
                 LOG => f.log,
                 DEV_EMPTY
                 | BATTLE_HINT
-                | TOOLS_HINT
                 | INFO_HELP
                 | startup::ST_HINT
                 | startup::ST_MUMU_HINT
@@ -2021,19 +2046,21 @@ impl App {
             (REPORT_TITLE, w!("STATIC"), "运行日志", 0),
             (LOGIN, w!("BUTTON"), "运行所选任务（0）", button),
             (TAB_DAILY, w!("BUTTON"), "日常", button),
-            (TAB_BATTLE, w!("BUTTON"), "自动战斗", button),
+            (TAB_BATTLE, w!("BUTTON"), "一键功能", button),
             (TAB_TOOLS, w!("BUTTON"), "工具", button),
             (TAB_SETTINGS, w!("BUTTON"), "设置", button),
-            (BATTLE_TITLE, w!("STATIC"), "自动战斗", 0),
+            (BATTLE_TITLE, w!("STATIC"), "一键功能", 0),
             (
                 BATTLE_HINT,
                 w!("STATIC"),
-                "仅执行出击流程；请先在“工具”或“日常”连接并选择设备。",
+                "培欲只结算契合度。普通主线自动跳过剧情，每战消耗 10 体力，不补体力。",
                 SS_NOPREFIX,
             ),
             (BATTLE_DETAIL, w!("EDIT"), "", memo),
+            (QUICK_PET, w!("BUTTON"), "一键培欲", button),
+            (QUICK_STORY, w!("BUTTON"), "一键过主线", button),
+            (QUICK_STOP, w!("BUTTON"), "停止推图", button),
             (INFO_START, w!("BUTTON"), "开始识别", button),
-            (INFO_DEVICES, w!("BUTTON"), "设备工具", button),
             (INFO_TITLE, w!("STATIC"), "角色识别", SS_NOPREFIX),
             (INFO_HELP, w!("STATIC"), "", SS_NOPREFIX),
             (INFO_OUTFITS, w!("BUTTON"), "角色识别", button),
@@ -2046,13 +2073,6 @@ impl App {
             (UPDATE_ROLES, w!("BUTTON"), "角色识别", button),
             (UPDATE_BAG, w!("BUTTON"), "背包识别", button),
             (INFO_RESULTS,w!("EDIT"),"",memo),
-            (TOOLS_TITLE, w!("STATIC"), "设备工具", 0),
-            (
-                TOOLS_HINT,
-                w!("STATIC"),
-                "使用 MuMu 自带的 adb.exe 或手动选择路径。自动检测可在“设置 → 连接设置”中开关。",
-                SS_NOPREFIX,
-            ),
             (CHECK_LOGIN, w!("BUTTON"), "登录", button),
             (CHECK_GUILD, w!("BUTTON"), "公会", button),
             (CHECK_PET, w!("BUTTON"), "培欲", button),
@@ -2311,6 +2331,9 @@ impl App {
             visible[BATTLE_TITLE] = true;
             visible[BATTLE_HINT] = true;
             visible[BATTLE_DETAIL] = true;
+            for id in QUICK_ACTIONS {
+                visible[id] = true;
+            }
             for id in SORTIE_MODE_CONTROLS {
                 visible[id] = true;
             }
@@ -2324,34 +2347,10 @@ impl App {
                 }
             }
         } else if self.tab.get() == PAGE_TOOLS {
-            for id in INFO_TABS {
+            for id in INFO_TABS.into_iter().chain(INFO_CONTROLS) {
                 visible[id] = true;
             }
             visible[LOGIN] = self.shutdown.active();
-            if self.info.recognition() {
-                for id in INFO_CONTROLS {
-                    visible[id] = true;
-                }
-                return visible;
-            }
-            for id in [
-                TOOLS_TITLE,
-                TOOLS_HINT,
-                PATH_LABEL,
-                PATH,
-                BROWSE,
-                PORT_LABEL,
-                PORT,
-                CONNECT,
-                REFRESH,
-                DIAGNOSE,
-                CONNECTION_STATUS,
-                DEV_LABEL,
-                DEVICES,
-            ] {
-                visible[id] = true;
-            }
-            visible[DEV_EMPTY] = self.devices.borrow().is_empty();
         } else {
             visible[NAV_TITLE] = true;
             for id in SETTINGS_NAV {
@@ -2523,7 +2522,12 @@ impl App {
     unsafe fn refresh_sortie_detail(&self) {
         let desc = self.sortie_target_desc();
         let detail = sortie_detail(self.sortie_mode.get(), self.sortie_difficulty.get(), &desc);
-        self.set(BATTLE_DETAIL, &detail);
+        let status = self.quick_status.borrow();
+        if status.is_empty() {
+            self.set(BATTLE_DETAIL, &detail);
+        } else {
+            self.set(BATTLE_DETAIL, &format!("{status}\r\n\r\n{detail}"));
+        }
         if self.focus_task.get() == 3 {
             self.set(DETAIL_BODY, &detail);
         }
@@ -2642,7 +2646,7 @@ impl App {
         match self.tab.get() {
             PAGE_DAILY => self.layout_daily(w, h),
             PAGE_BATTLE => self.layout_battle(w, h),
-            PAGE_TOOLS => self.layout_tools(w, h),
+            PAGE_TOOLS => self.layout_info(geo.tools_card()),
             _ => self.layout_settings(w, h),
         }
         self.flush_moves();
@@ -2827,7 +2831,20 @@ impl App {
         let gap = 8;
         let mode_w = ((inner.w - gap * 3) / 4 - 1).max(48);
         let mode_h = 36;
-        let mode_y = inner.y;
+        let stop_w = 114;
+        let action_w = (inner.w - stop_w - 2 * gap) / 2;
+        for (index, id) in QUICK_ACTIONS.iter().enumerate() {
+            self.place(
+                *id,
+                B4 {
+                    x: inner.x + index as i32 * (action_w + gap),
+                    y: inner.y,
+                    w: if *id == QUICK_STOP { stop_w } else { action_w },
+                    h: 38,
+                },
+            );
+        }
+        let mode_y = inner.y + 56;
         for (i, id) in SORTIE_MODE_CONTROLS.iter().enumerate() {
             self.place(
                 *id,
@@ -2907,70 +2924,6 @@ impl App {
         );
     }
 
-    unsafe fn layout_tools(&self, w: i32, h: i32) {
-        let g = Geometry::new(w, h).for_tools();
-        self.layout_info(&g);
-        if self.info.recognition() {
-            return;
-        }
-        let card = g.set_card;
-        self.place(
-            TOOLS_TITLE,
-            B4 {
-                x: card.x + 24,
-                y: card.y + 16,
-                w: card.w - 48,
-                h: 26,
-            },
-        );
-        self.place(
-            TOOLS_HINT,
-            B4 {
-                x: card.x + 24,
-                y: card.y + 46,
-                w: card.w - 48,
-                h: 20,
-            },
-        );
-        self.place(
-            PATH_LABEL,
-            B4 {
-                x: card.x + 24,
-                y: card.y + 78,
-                w: 200,
-                h: 20,
-            },
-        );
-        self.place(PATH, g.set_path_box.inset(10, 4));
-        self.place(BROWSE, g.set_browse);
-        self.place(
-            PORT_LABEL,
-            B4 {
-                x: card.x + 24,
-                y: card.y + 152,
-                w: 200,
-                h: 20,
-            },
-        );
-        self.place_port(g.set_port_box);
-        self.place(CONNECT, g.set_connect);
-        self.place(REFRESH, g.set_refresh);
-        self.place(DIAGNOSE, g.set_diagnose);
-        self.place(
-            CONNECTION_STATUS,
-            B4 {
-                x: card.x + 24,
-                y: card.y + 222,
-                w: card.w - 48,
-                h: 44,
-            },
-        );
-        self.place_picker(g.set_devices, false);
-        self.place_devices(g.set_devices);
-    }
-
-    // STATIC wraps at physical pixel boundaries. Measure using its actual font
-    // before placing either the controls or the painted card behind them.
     unsafe fn task_panel(&self, g: &Geometry) -> (B4, B4) {
         let width = g.middle.w - 44;
         let dc = GetDC(self.hwnd);
@@ -3337,8 +3290,8 @@ impl App {
                 | RESOURCES_STATUS
                 | startup::ST_STATUS => ACCENT_DEEP,
                 HEADER | TASKS_TITLE | PANEL_TITLE | SETTINGS_TITLE | SETTINGS_HELP_TITLE
-                | REPORT_TITLE | WALLPAPER_TITLE | NAV_TITLE | BATTLE_TITLE | TOOLS_TITLE
-                | UPDATES_TITLE | PROGRAM_TITLE | RESOURCES_TITLE => INK,
+                | REPORT_TITLE | WALLPAPER_TITLE | NAV_TITLE | BATTLE_TITLE | UPDATES_TITLE
+                | PROGRAM_TITLE | RESOURCES_TITLE => INK,
                 PATH_LABEL
                 | PORT_LABEL
                 | DEV_LABEL
@@ -3684,7 +3637,7 @@ impl App {
                 self.paint_battle_cards(hdc, &geo);
             }
             PAGE_TOOLS => {
-                self.paint_tools_cards(hdc, &geo.for_tools());
+                self.paint_tools_card(hdc, geo.tools_card());
             }
             _ => {
                 self.paint_settings_cards(hdc, &geo);
@@ -3981,34 +3934,19 @@ impl App {
         }
     }
 
-    unsafe fn paint_tools_cards(&self, hdc: HDC, g: &Geometry) {
-        let glass = self.glass();
+    unsafe fn paint_tools_card(&self, hdc: HDC, card: B4) {
         let gp = gfx(hdc);
         if !gp.is_null() {
-            gp_card(gp, rect_of(g.set_card), glass);
-            if self.info.recognition() {
-                gp_round_rect(
-                    gp,
-                    rect_of(info_results_box(g.set_card)),
-                    10.0,
-                    Some((INNER_BG, 255)),
-                    Some((HAIRLINE, 255, 1.0)),
-                );
-                GdipDeleteGraphics(gp);
-                return;
-            }
-            for &field in &[g.set_path_box, g.set_devices] {
-                gp_round_rect(
-                    gp,
-                    rect_of(field),
-                    10.0,
-                    Some((INNER_BG, 255)),
-                    Some((HAIRLINE, 255, 1.0)),
-                );
-            }
+            gp_card(gp, rect_of(card), self.glass());
+            gp_round_rect(
+                gp,
+                rect_of(info_results_box(card)),
+                10.0,
+                Some((INNER_BG, 255)),
+                Some((HAIRLINE, 255, 1.0)),
+            );
             GdipDeleteGraphics(gp);
         }
-        self.paint_port(hdc, g.set_port_box);
     }
 
     unsafe fn draw_settings_nav(&self, ds: &DRAWITEMSTRUCT, id: usize) {
@@ -4341,6 +4279,8 @@ impl App {
             id,
             CONNECT
                 | SORTIE_ACTION
+                | QUICK_PET
+                | QUICK_STORY
                 | PROGRAM_CHECK
                 | RESOURCES_CHECK
                 | PROGRAM_APPLY
@@ -5084,24 +5024,20 @@ impl App {
                 .unwrap_or_else(|| "请先选择就绪设备".into());
             let mode = self.sortie_mode.get();
             let order = if mode.available() {
-                format!("自动战斗：{}", mode.label())
+                format!("单次出击：{}", mode.label())
             } else {
-                format!("自动战斗：{}（挑战尚未接入）", mode.label())
+                format!("单次出击：{}（挑战尚未接入）", mode.label())
             };
-            format!("{target}    {order}\r\n仅执行出击流程，不改动“日常”任务勾选")
+            format!("{target}    {order}\r\n上方一键功能独立运行，下方为单次出击设置。运行记录见“日常”。")
         } else if self.tab.get() == PAGE_TOOLS {
             let target = selected
                 .filter(|d| d.state == "device")
                 .map(|d| self.target_label(d))
                 .unwrap_or_else(|| "请先选择就绪设备".into());
-            if self.info.recognition() {
-                format!(
-                    "{target}    {}\r\n切换游戏内账号前请先清空记录。",
-                    self.text(self.info.tab.get())
-                )
-            } else {
-                format!("{target}    设备工具\r\n刷新、连接并诊断本机 MuMu 实例")
-            }
+            format!(
+                "{target}    {}\r\n切换游戏内账号前请先清空记录。",
+                self.text(self.info.tab.get())
+            )
         } else {
             let names = self
                 .daily
@@ -5194,6 +5130,12 @@ impl App {
         self.enable_info(idle, ready);
         let on_daily = self.tab.get() == PAGE_DAILY;
         let on_battle = self.tab.get() == PAGE_BATTLE;
+        self.set_enabled(QUICK_PET, idle && ready && on_battle);
+        self.set_enabled(QUICK_STORY, idle && ready && on_battle);
+        self.set_enabled(
+            QUICK_STOP,
+            on_battle && self.task_kind.get() == 10 && !self.push_stop.load(Ordering::Acquire),
+        );
         let count = self.daily.runnable_count(sortie_mode);
         let valid_update =
             !check_state(CHECK_UPDATE) || UPDATE_OPTIONS.into_iter().any(check_state);
@@ -5232,7 +5174,7 @@ impl App {
         self.devices.borrow_mut().clear();
         self.clear_picker();
         SendMessageW(self.control(DEVICES), LB_RESETCONTENT, 0, 0);
-        if self.tab.get() == PAGE_TOOLS
+        if (self.tab.get() == PAGE_DAILY && self.focus_task.get() == 0)
             || (self.tab.get() == PAGE_SETTINGS && self.settings_section.get() == NAV_CONNECTION)
         {
             self.show(DEVICES, true);
@@ -5315,19 +5257,23 @@ impl App {
         if event == 0
             && matches!(
                 id,
-                INFO_START
-                    | INFO_DEVICES
-                    | INFO_ITEMS
-                    | INFO_OUTFITS
-                    | INFO_CURRENT
-                    | INFO_CLEAR
-                    | INFO_STOP
+                INFO_START | INFO_ITEMS | INFO_OUTFITS | INFO_CURRENT | INFO_CLEAR | INFO_STOP
             )
         {
             self.info_command(id);
             return;
         }
         // Disabled controls can still receive queued notifications and programmatic edits.
+        if id == QUICK_STOP
+            && event == 0
+            && self.tab.get() == PAGE_BATTLE
+            && self.task_kind.get() == 10
+        {
+            self.push_stop.store(true, Ordering::Release);
+            self.quick_message("正在停止推图，已发出的游戏操作无法撤回。");
+            self.enable_actions();
+            return;
+        }
         if self.shutdown.active() && id == LOGIN && event == 0 {
             self.cancel_shutdown();
             return;
@@ -5505,6 +5451,21 @@ impl App {
                     && self.sortie_mode.get() == SortieMode::Story
                 {
                     self.refresh_sortie_detail();
+                }
+            }
+            (QUICK_STORY, 0) if self.tab.get() == PAGE_BATTLE => {
+                if let Some(d) = self.selected().filter(|d| d.state == "device") {
+                    self.push_stop.store(false, Ordering::Release);
+                    let (send, receive) = mpsc::channel();
+                    self.start(Request::Push(d, self.push_stop.clone(), send));
+                    if self.task_kind.get() == 10 {
+                        self.push_events.replace(Some(receive));
+                    }
+                }
+            }
+            (QUICK_PET, 0) if self.tab.get() == PAGE_BATTLE => {
+                if let Some(d) = self.selected().filter(|d| d.state == "device") {
+                    self.start(Request::Pet(d));
                 }
             }
             (SORTIE_ACTION, 0)
@@ -5767,6 +5728,7 @@ impl App {
             Request::Quest(..) => 5u8,
             Request::Guild(..) => 8u8,
             Request::Pet(..) => 9u8,
+            Request::Push(..) => 10u8,
             Request::Work(..) => 6u8,
             Request::Sausage(..) => 7u8,
             _ => 0u8,
@@ -5826,6 +5788,7 @@ impl App {
                 "运行任务“打工”：{}（先识别并执行一键领取，再识别并执行一键打工）",
                 d.serial
             ),
+            Request::Push(..) => "开始连续推图。仅普通主线 NEW 关卡，跳过剧情，只用现有体力，不速通、不补充。".to_owned(),
             Request::Pet(d) => format!("运行任务“培欲”：{}（只结算全部已配置房间的契合度，不消耗 PLAY）",d.serial),
             Request::Guild(d) => format!(
                 "运行任务“公会”：{}（已加入时确认每日签到收据并领取一次达标档位奖励；未加入或入口无响应时跳过；不许愿、不捐献）",
@@ -5874,6 +5837,10 @@ impl App {
         }
         self.discard.set(false);
         self.task_kind.set(task_kind);
+        if task_kind == 10 || (task_kind == 9 && self.tab.get() == PAGE_BATTLE) {
+            self.quick_status.replace(start_msg.clone());
+            self.refresh_sortie_detail();
+        }
         self.login_started.set(if task_kind != 0 {
             Some(Instant::now())
         } else {
@@ -5896,7 +5863,24 @@ impl App {
         }
     }
 
+    unsafe fn quick_message(&self, line: &str) {
+        self.append_log(line);
+        self.quick_status.replace(line.to_owned());
+        if self.tab.get() == PAGE_BATTLE {
+            self.refresh_sortie_detail();
+        }
+    }
+
+    unsafe fn push_progress(&self) {
+        if let Some(events) = self.push_events.borrow().as_ref() {
+            for line in events.try_iter() {
+                self.quick_message(&line);
+            }
+        }
+    }
+
     unsafe fn poll(&self) {
+        self.push_progress();
         self.info_progress();
         let outcome = match self.pending.borrow().as_ref().map(Receiver::try_recv) {
             None => return,
@@ -5912,6 +5896,13 @@ impl App {
         self.pending.take();
         self.login_started.set(None);
         self.login_shown_secs.set(0);
+        self.push_progress();
+        self.push_events.take();
+        if self.task_kind.get() == 10 && !matches!(outcome, Ok(Response::Push(..))) {
+            self.quick_status
+                .replace("推图已中断，请查看日常日志并核对游戏画面。".to_string());
+            self.refresh_sortie_detail();
+        }
         self.task_kind.set(0);
         let changed = self.active.borrow().as_ref().is_some_and(|run| {
             self.selected().as_ref() != Some(&run.device)
@@ -6090,17 +6081,26 @@ impl App {
                         }
                     }
                 }
+                Ok(Response::Push(d, result)) if self.selected().as_ref() == Some(&d) => {
+                    match result {
+                        Ok(line) => self.quick_message(&line),
+                        Err(reason) => {
+                            failed = true;
+                            self.quick_message(&format!("推图停止：{reason}"));
+                        }
+                    }
+                }
                 Ok(Response::Pet(d, result)) if self.selected().as_ref() == Some(&d) => {
                     match result {
                         Ok(Settlement::Claimed) => {
-                            self.append_log("培欲完成：契合度已结算 1 次，已回大厅。")
+                            self.quick_message("培欲完成：契合度已结算 1 次，已回大厅。")
                         }
                         Ok(Settlement::Empty) => {
-                            self.append_log("培欲跳过：暂无可结算契合度，已回大厅。")
+                            self.quick_message("培欲跳过：暂无可结算契合度，已回大厅。")
                         }
                         Err(error) => {
                             failed = true;
-                            self.append_log(&format!("培欲失败：{error}"));
+                            self.quick_message(&format!("培欲失败：{error}"));
                         }
                     }
                 }
@@ -6263,6 +6263,8 @@ impl App {
                 self.append_log(&format!("正在进行打工流程…（已用时 {secs} 秒）"));
             } else if self.task_kind.get() == 7 {
                 self.append_log(&format!("正在进行香肠伯体力领取…（已用时 {secs} 秒）"));
+            } else if self.task_kind.get() == 10 {
+                self.append_log(&format!("正在核对主线进度…（已用时 {secs} 秒）"));
             } else if self.task_kind.get() == 9 {
                 self.append_log(&format!(
                     "正在核对培欲契合度结算与返回状态…（已用时 {secs} 秒）"

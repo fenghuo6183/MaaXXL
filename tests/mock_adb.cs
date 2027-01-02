@@ -252,6 +252,7 @@ class PreviewTest {
         string workActive = Path.Combine(here, "work_active");
         string guildActive = Path.Combine(here, "guild_active");
         string petStage = Path.Combine(here, "pet_stage");
+        string storyFrames = Path.Combine(here, "story_frames");
         if (cmd.Contains("force-stop")) {
             File.AppendAllText(Path.Combine(here, "stop_requests"), cmd + Environment.NewLine);
             return cmd == "-t 2 shell am force-stop --user 0 com.nightfun.xxlwoofia" ? 0 : 10;
@@ -302,7 +303,15 @@ class PreviewTest {
                     System.Threading.Thread.Sleep(1200);
                 }
                 string screen;
-                if (File.Exists(petStage))
+                if (File.Exists(storyFrames)) {
+                    string counter = Path.Combine(here, "story_index");
+                    int number = ReadInt(counter);
+                    string[] names = File.ReadAllLines(storyFrames);
+                    string name = names[Math.Min(number / 2, names.Length - 1)];
+                    File.WriteAllText(counter, (number + 1).ToString());
+                    screen = Path.Combine(here, "story-" + name + ".png");
+                }
+                else if (File.Exists(petStage))
                     screen = Path.Combine(here, "pet-" + ReadText(petStage) + ".png");
                 else if (File.Exists(guildActive))
                     screen = GuildScreen(here);
@@ -354,6 +363,13 @@ class PreviewTest {
                 const string tapPrefix = "-s 127.0.0.1:16384 shell input tap ";
                 if (cmd.StartsWith(tapPrefix)) {
                     string coords = cmd.Substring(tapPrefix.Length);
+                    if (File.Exists(storyFrames)) {
+                        string[] names = File.ReadAllLines(storyFrames);
+                        int index = (ReadInt(Path.Combine(here, "story_index")) - 1) / 2;
+                        File.AppendAllText(Path.Combine(here, "story_taps"),
+                            names[Math.Min(index, names.Length - 1)] + " " + coords + "\n");
+                        return 0;
+                    }
                     string route = Path.Combine(here, "info_route");
                     if (File.Exists(route)) {
                         string stepFile = Path.Combine(here, "info_step");

@@ -91,13 +91,13 @@ callback = C.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
  SORTIE_MODE_CHALLENGE, SORTIE_ACTION,
  SORTIE_DIFF_NORMAL, SORTIE_DIFF_HARD, SORTIE_TARGET_CAPTION,
  SORTIE_CHAPTER, SORTIE_STAGE, CHECK_SAUSAGE,
- TAB_BATTLE, TAB_TOOLS, BATTLE_TITLE, BATTLE_HINT, BATTLE_DETAIL,
- TOOLS_TITLE, TOOLS_HINT) = (
+ TAB_BATTLE, TAB_TOOLS, BATTLE_TITLE, BATTLE_HINT, BATTLE_DETAIL) = (
  100, 101, 102, 103, 104, 106, 108, 109, 111, 112, 113, 114, 115, 127, 128,
  129, 131, 132, 133, 134, 135, 136, 137, 138, 139, 116, 117, 118, 119, 120,
  121, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153,
  160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170,
- 171, 172, 173, 174, 175, 176, 177)
+ 171, 172, 173, 174, 175)
+QUICK_PET, QUICK_STORY, QUICK_STOP = 193, 194, 195
 TASKS = [CHECK_LOGIN, CHECK_GUILD, CHECK_PET, CHECK_SORTIE, CHECK_WORK,
          CHECK_SUMMON, CHECK_QUEST, CHECK_MARKET, CHECK_SAUSAGE]
 TASK_NAMES = ["登录", "公会", "培欲", "出击", "打工", "召唤", "任务", "市集", "香肠伯"]
@@ -133,7 +133,7 @@ ST_SCREENSHOT, ST_REPORT, ST_STATUS, ST_MUMU_HINT = 368, 369, 370, 371
 
 OWNER_BUTTONS = [TAB_DAILY, TAB_BATTLE, TAB_TOOLS, TAB_SETTINGS, CONNECT, REFRESH, DIAGNOSE, CLEAR,
                  BROWSE, LOGIN, ALL, NONE, ST_TAB_GENERAL, ST_TAB_ADVANCED, ST_MUMU_BROWSE, ST_SCREENSHOT, ST_REPORT] + TASKS + MARKET_OPTIONS + SORTIE_MODES + [SORTIE_ACTION] + SORTIE_DIFFS
-REMOVED = [105, 107, 110, 113, 122, 123, 124, 125, 126, 144, 149, 154, 155, 156, 157, 158]
+REMOVED = [176, 177, 179, 105, 107, 110, 113, 122, 123, 124, 125, 126, 144, 149, 154, 155, 156, 157, 158]
 LB_GETCURSEL, LB_GETTEXT, LB_GETTEXTLEN, LB_GETCOUNT = range(0x188, 0x18c)
 BM_GETCHECK, BM_CLICK = 0xF0, 0xF5
 LB_SETCURSEL = 0x186
@@ -283,7 +283,7 @@ def check_visible_layout(label):
     if settings:
         assert sum(i in ids for i in (SETTINGS_TITLE, WALLPAPER_TITLE, UPDATES_TITLE, SETTINGS_HELP_TITLE)) == 1, label
     else:
-        assert not daily or not any(i in ids for i in (BATTLE_TITLE, BATTLE_HINT, BATTLE_DETAIL, TOOLS_TITLE, TOOLS_HINT)), label
+        assert not daily or not any(i in ids for i in (BATTLE_TITLE, BATTLE_HINT, BATTLE_DETAIL, 188)), label
     assert RUN_STATUS in ids and not set(ids).intersection(range(305, 314)), label
     rects = {i: client_rect(i) for i in ids}
     for i, (x1, y1, x2, y2) in rects.items():
@@ -914,7 +914,7 @@ def check_daily_membership():
     assert add[2] < select[0] and select[2] < clear[0]
     assert add[2] - add[0] <= round(40 * dpi_scale()) and read(ADD_TASK) == "添加任务"
     assert max(abs(add[edge] - select[edge]) for edge in (1, 3)) <= 1, (add, select)
-    assert all(visible(i) and enabled(i) for i in REMOVE_TASK)
+    assert all(visible(i) and enabled(i) for i in REMOVE_TASK), [(i, visible(i), enabled(i)) for i in REMOVE_TASK]
     click(REMOVE_TASK[0])
     assert not visible(CHECK_LOGIN) and not visible(REMOVE_TASK[0])
     assert read(PANEL_TITLE) == "任务设置 · 公会"
@@ -1635,7 +1635,7 @@ def check_ui_opacity(sdk, appdata, restart):
 
 
 def check_four_tabs():
-    labels = [(TAB_DAILY, "日常"), (TAB_BATTLE, "自动战斗"), (TAB_TOOLS, "工具"), (TAB_SETTINGS, "设置")]
+    labels = [(TAB_DAILY, "日常"), (TAB_BATTLE, "一键功能"), (TAB_TOOLS, "工具"), (TAB_SETTINGS, "设置")]
     for i, label in labels:
         assert visible(i) and enabled(i) and ctrl_text(i) == label, (i, ctrl_text(i))
     rects, cw, ch = check_visible_layout("four-tabs-daily")
@@ -1644,18 +1644,20 @@ def check_four_tabs():
     gaps = [b[0] - a[2] for a, b in zip(boxes, boxes[1:])]
     assert min(gaps) > 0 and max(gaps) - min(gaps) <= 1, gaps
     assert len({r[2] - r[0] for r in boxes}) == 1 and boxes[-1][2] > cw * 0.95
-    assert visible(LOG) and not visible(BATTLE_TITLE) and not visible(TOOLS_TITLE)
+    assert visible(LOG) and not visible(BATTLE_TITLE) and not visible(188)
 
-    # 自动战斗: reuses the sortie controls and only runs the sortie request.
+    # Independent shortcuts and the original sortie controls.
     click(TAB_BATTLE)
     assert visible(BATTLE_TITLE) and visible(BATTLE_HINT) and visible(BATTLE_DETAIL)
-    assert ctrl_text(BATTLE_TITLE) == "自动战斗"
-    assert ctrl_text(BATTLE_HINT).startswith("仅执行出击流程")
+    assert ctrl_text(BATTLE_TITLE) == "一键功能"
+    assert "不补体力" in ctrl_text(BATTLE_HINT)
+    for button, title in ((QUICK_PET, "一键培欲"), (QUICK_STORY, "一键过主线"), (QUICK_STOP, "停止推图")):
+        assert visible(button) and ctrl_text(button) == title and not enabled(button), button
     for i in SORTIE_MODES + [SORTIE_ACTION]:
         assert visible(i), i
     assert visible(SORTIE_MODE_STORY) and enabled(SORTIE_MODE_STORY)
     assert not visible(LOG) and not visible(TASKS_TITLE) and not visible(DETAIL_BODY)
-    assert not visible(TOOLS_TITLE) and not visible(PATH) and not visible(DEVICES)
+    assert not visible(188) and not visible(PATH) and not visible(DEVICES)
     assert visible(LOGIN) and not enabled(LOGIN), "batch run button stays disabled on battle tab"
     detail = read(BATTLE_DETAIL)
     assert "活动" in detail, detail
@@ -1671,34 +1673,32 @@ def check_four_tabs():
     assert not visible(SORTIE_DIFF_NORMAL) and not visible(SORTIE_CHAPTER)
     assert not enabled(SORTIE_ACTION), "sortie action needs a ready device"
 
-    # Tools open on the first recognition tab, with shared device settings on the third.
+    # Only the two recognition tools occupy the secondary tab row.
     click(TAB_TOOLS)
-    assert all(visible(i) and enabled(i) for i in (182, 183, 179))
-    assert [ctrl_text(i) for i in (182, 183, 179)] == ["角色识别", "背包识别", "设备工具"]
-    assert visible(188) and not visible(DEVICES) and not visible(PATH)
-    assert visible(178) and not enabled(178) and ctrl_text(178) == "开始识别"
-    assert "设备工具" in ctrl_text(187)
-    check_visible_layout("tools-user-info")
-    click(179)
-    assert ctrl_text(TOOLS_TITLE) == "设备工具"
-    assert ctrl_text(TOOLS_HINT).startswith("使用 MuMu 自带的 adb.exe")
-    for i in [PATH_LABEL, PATH, BROWSE, PORT_LABEL, PORT, CONNECT, REFRESH, DIAGNOSE, DEV_LABEL, DEVICES]:
-        assert visible(i), i
-    assert visible(DEV_EMPTY)
-    assert enabled(REFRESH) and enabled(PORT) and enabled(PATH) and not enabled(DIAGNOSE)
-    assert not visible(LOG) and not visible(TASKS_TITLE) and not visible(BATTLE_TITLE)
-    assert not visible(BATTLE_DETAIL) and not visible(SETTINGS_TITLE) and not visible(NAV_CONNECTION)
-    assert not visible(LOGIN) and not enabled(LOGIN), "daily batch action is hidden on the tools page"
-    check_port_alignment()
-    check_visible_layout("tools-empty")
-    assert visible(DEVICES) and not visible(188)
+    assert not any(visible(i) for i in (QUICK_PET, QUICK_STORY, QUICK_STOP))
+    assert all(visible(i) and enabled(i) for i in (182, 183))
+    assert [ctrl_text(i) for i in (182, 183)] == ["角色识别", "背包识别"]
+    assert not {176, 177, 179}.intersection(all_child_ids())
+    assert not visible(LOGIN) and not enabled(LOGIN)
+    for tab in (182, 183):
+        click(tab)
+        assert visible(188) and ctrl_text(tab) in ctrl_text(180)
+        assert visible(178) and not enabled(178) and ctrl_text(178) == "开始识别"
+        assert "连接设置" in ctrl_text(187)
+        assert not any(visible(i) for i in (PATH, BROWSE, PORT, CONNECT, REFRESH, DIAGNOSE, DEVICES))
+        check_visible_layout(f"recognition-{tab}")
+    click(182)
     screenshot("ui-tools.png")
 
     click(TAB_SETTINGS)
     assert visible(SETTINGS_TITLE) and visible(NAV_CONNECTION)
+    click(NAV_CONNECTION)
+    assert all(visible(i) for i in (PATH, BROWSE, PORT, CONNECT, REFRESH, DIAGNOSE, DEVICES))
+    check_port_alignment()
+    check_visible_layout("recognition-to-settings")
     click(TAB_DAILY)
-    assert visible(LOG) and visible(TASKS_TITLE) and not visible(BATTLE_TITLE) and not visible(TOOLS_TITLE)
-    passed("four tabs order, battle sortie controls, tools connection controls and return to daily")
+    assert visible(LOG) and visible(TASKS_TITLE) and not visible(BATTLE_TITLE) and not visible(188)
+    passed("four tabs order, battle sortie controls, two recognition tools and return to daily")
 
 
 def check_startup_options(appdata):
@@ -1823,7 +1823,7 @@ def test(adb, appdata):
     passed("startup tab texts, login panel, log timestamp and removed recognition controls")
 
     # Native control contract: owner-drawn buttons keep BUTTON semantics; log stays a memo.
-    for i in OWNER_BUTTONS + SETTINGS_NAV + [178, 179, 182, 183, 184, 185, 186, 190, 191, 192, 341, 302, 303, PROGRAM_CHECK, PROGRAM_LOCAL, PROGRAM_APPLY, RESOURCES_CHECK, RESOURCES_LOCAL, RESOURCES_APPLY, RESTORE_RESOURCES]:
+    for i in OWNER_BUTTONS + SETTINGS_NAV + [178, 182, 183, 184, 185, 186, 190, 191, 192, 341, 302, 303, PROGRAM_CHECK, PROGRAM_LOCAL, PROGRAM_APPLY, RESOURCES_CHECK, RESOURCES_LOCAL, RESOURCES_APPLY, RESTORE_RESOURCES]:
         assert class_name(i) == "Button", (i, class_name(i))
         st = style(i)
         assert st & 0xF == 0xB, (i, hex(st))  # BS_OWNERDRAW
@@ -2357,6 +2357,65 @@ def test(adb, appdata):
             (clear / "pet_stage").unlink()
             passed("cultivation desktop queue: " + stage + " with exact tap sequence")
         click(NONE)
+        click(CHECK_QUEST)
+        click(CLEAR)
+        (clear / "pet_stage").write_text("home")
+        (clear / "pet_taps").write_text("")
+        click(TAB_BATTLE)
+        assert enabled(QUICK_PET) and not enabled(QUICK_STOP)
+        click(QUICK_PET)
+        wait(lambda: not enabled(QUICK_PET) and not enabled(SORTIE_ACTION), "quick action lock")
+        log_has("培欲完成：契合度已结算 1 次，已回大厅。", 40)
+        wait(lambda: enabled(QUICK_PET), "quick action ended")
+        assert [row.split()[0] for row in (clear / "pet_taps").read_text().splitlines()] == ["home", "gold", "overlay", "gray"]
+        assert "运行任务“任务”" not in read(LOG) and not (clear / "unknown_tap").exists()
+        (clear / "pet_stage").unlink()
+        click(TAB_DAILY)
+        assert send(CHECK_QUEST, BM_GETCHECK) == 1 and send(CHECK_PET, BM_GETCHECK) == 0
+        passed("one-click cultivation leaves daily queue unchanged")
+        click(NONE)
+
+    if os.getenv("MAAXXL_STORY_REPLAY"):
+        frames = Path(os.environ["MAAXXL_STORY_REPLAY"])
+        route = clear / "story_frames"
+        taps = clear / "story_taps"
+        for names, result, expected in [
+            ("new story story confirm confirm prepare off on win lobby entry chapters two prepare on win next refill",
+             "未补充体力", ["new", "story", "confirm", "prepare", "off", "win", "lobby",
+                         "entry", "chapters", "two", "prepare", "win", "next"]),
+            ("new prepare on fail", "战败", ["new", "prepare"]),
+            ("new prepare on win new", "重复或倒退", ["new", "prepare", "win"]),
+            ("new prepare on", "手动停止", ["new", "prepare"]),
+        ]:
+            click(CLEAR)
+            wait(lambda: not read(LOG), "clear prior story run")
+            for name in set(names.split()):
+                (clear / f"story-{name}.png").write_bytes((frames / f"{name}.png").read_bytes())
+            route.write_text("\n".join(names.split()), encoding="ascii")
+            (clear / "story_index").write_text("0")
+            taps.write_text("")
+            click(TAB_BATTLE)
+            assert enabled(QUICK_STORY) and not enabled(QUICK_STOP)
+            click(QUICK_STORY)
+            wait(lambda: enabled(QUICK_STOP), "story can stop")
+            assert not any(enabled(i) for i in [QUICK_PET, QUICK_STORY, SORTIE_ACTION])
+            if result == "手动停止":
+                wait(lambda: "prepare " in taps.read_text(), "second action", 25)
+                click(QUICK_STOP)
+            log_has(result, 90)
+            wait(lambda: enabled(QUICK_STORY) and not enabled(QUICK_STOP), "story idle")
+            assert result in read(BATTLE_DETAIL), read(BATTLE_DETAIL)
+            rows = [line.split() for line in taps.read_text().splitlines()]
+            assert [r[0] for r in rows] == expected, rows
+            if "confirm" in expected:
+                assert "12-1 胜利" in read(LOG) and "12-2 胜利" in read(LOG)
+                assert "13-1" in read(LOG)
+                assert all(25 < int(x) < 150 and 85 < int(y) < 188 for n,x,y in rows if n == "story")
+                assert all(575 < int(x) < 805 and 1145 < int(y) < 1228 for n,x,y in rows if n == "confirm")
+            assert not (clear / "unknown_tap").exists()
+            route.unlink()
+            click(TAB_DAILY)
+            passed("one-click story: " + result)
 
     # 公会 run: enters from lobby, confirms the auto sign receipt once, claims one eligible tier reward, closes popup and returns home.
     guild_files = ["guild_active", "guild_stage", "guild_taps"]
