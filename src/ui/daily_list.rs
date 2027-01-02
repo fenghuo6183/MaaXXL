@@ -499,8 +499,14 @@ impl App {
         if height != field {
             SendMessageW(combo, CB_SETITEMHEIGHT, usize::MAX, height);
         }
-        SendMessageW(combo, CB_SETITEMHEIGHT, 0, sp(30) as isize);
-        SendMessageW(combo, CB_SETDROPPEDWIDTH, sp(144) as usize, 0);
+        let item_height = sp(30) as isize;
+        if SendMessageW(combo, CB_GETITEMHEIGHT, 0, 0) != item_height {
+            SendMessageW(combo, CB_SETITEMHEIGHT, 0, item_height);
+        }
+        let dropped_width = sp(144) as usize;
+        if SendMessageW(combo, CB_GETDROPPEDWIDTH, 0, 0) as usize != dropped_width {
+            SendMessageW(combo, CB_SETDROPPEDWIDTH, dropped_width, 0);
+        }
         self.place(
             ADD_TASK,
             B4 {

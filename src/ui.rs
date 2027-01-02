@@ -197,7 +197,22 @@ const TASK_SCROLL: usize = 331;
 const REMOVE_TASK: usize = 332;
 const CONTROL_LIMIT: usize = REMOVE_TASK + TASK_CONTROLS.len();
 const NO_TASK: usize = TASK_CONTROLS.len();
+fn tab_id(page: u8) -> usize {
+    match page {
+        PAGE_DAILY => TAB_DAILY,
+        PAGE_BATTLE => TAB_BATTLE,
+        PAGE_TOOLS => TAB_TOOLS,
+        _ => TAB_SETTINGS,
+    }
+}
 use completion::{Completion, ShutdownCountdown};
+
+thread_local! {
+    // While SetWindowTextW is running, static controls may ask for their colors
+    // synchronously; do not rebuild the whole scene from inside that call.
+static SETTING_TEXT: Cell<u32> = const { Cell::new(0) };
+static LAYOUT_BUSY: Cell<u32> = const { Cell::new(0) };
+}
 
 mod completion;
 mod daily_list;
@@ -1341,6 +1356,10 @@ struct App {
     wallpaper_version: Cell<u32>,
     wallpaper_saved: Cell<bool>,
     ui_transparency: Cell<u8>,
+    visible_controls: Cell<[bool; CONTROL_LIMIT]>,
+    placed: RefCell<Vec<Option<[i32; 4]>>>,
+    pending_moves: RefCell<Vec<(usize, HWND, [i32; 4])>>,
+    texts: RefCell<Vec<Option<String>>>,
     scene: RefCell<Option<SceneCache>>,
 }
 
@@ -1430,6 +1449,12 @@ pub fn run() -> Result<(), String> {
             wallpaper_version: Cell::new(0),
             wallpaper_saved: Cell::new(false),
             ui_transparency: Cell::new(load_ui_transparency()),
+            // Every child is created with WS_VISIBLE, so the cache must start true
+            // or the first layout would never hide inactive pages.
+            visible_controls: Cell::new([true; CONTROL_LIMIT]),
+            placed: RefCell::new(vec![None; CONTROL_LIMIT]),
+            pending_moves: RefCell::default(),
+            texts: RefCell::new(vec![None; CONTROL_LIMIT]),
             scene: RefCell::default(),
         };
         if let Err(e) = app.create_controls() {
@@ -1445,6 +1470,7 @@ pub fn run() -> Result<(), String> {
         ShowWindow(hwnd, SW_SHOW);
         UpdateWindow(hwnd);
         app.append_log("MaaXXL 已启动。");
+        app.start_resource_auto_update();
         let path = app.text(PATH);
         if !path.trim().is_empty() {
             app.append_log(&format!("已载入 ADB：{}", path.trim()));
@@ -1613,7 +1639,9 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 0
             }
             WM_COMMAND => {
-                app.command(wp & 0xffff, (wp >> 16) as u32);
+                let id = wp & 0xffff;
+                let event = (wp >> 16) as u32;
+                app.command(id, event);
                 0
             }
             WM_TIMER if wp == completion::SHUTDOWN_TIMER => {
@@ -1622,6 +1650,10 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             }
             WM_TIMER if wp == UPDATE_TIMER => {
                 app.poll_update();
+                0
+            }
+            WM_TIMER if wp == AUTO_UPDATE_TIMER => {
+                app.poll_auto_update();
                 0
             }
             WM_TIMER if wp == daily_list::TASK_DRAG_TIMER => {
@@ -1971,11 +2003,29 @@ impl App {
     unsafe fn show(&self, id: usize, visible: bool) {
         let hwnd = self.control(id);
         if !hwnd.is_null() {
-            ShowWindow(hwnd, if visible { SW_SHOW } else { SW_HIDE });
+            let mut cache = self.visible_controls.get();
+            if cache[id] != visible {
+                cache[id] = visible;
+                self.visible_controls.set(cache);
+                let flags = SWP_NOMOVE
+                    | SWP_NOSIZE
+                    | SWP_NOZORDER
+                    | SWP_NOACTIVATE
+                    | SWP_NOREDRAW
+                    | if visible {
+                        SWP_SHOWWINDOW
+                    } else {
+                        SWP_HIDEWINDOW
+                    };
+                SetWindowPos(hwnd, ptr::null_mut(), 0, 0, 0, 0, flags);
+                if visible {
+                    InvalidateRect(hwnd, ptr::null(), 0);
+                }
+            }
         }
     }
 
-    unsafe fn apply_visibility(&self) {
+    unsafe fn visibility(&self) -> [bool; CONTROL_LIMIT] {
         let mut visible = [false; CONTROL_LIMIT];
         // The native title bar already names the application.
         visible[RUN_STATUS] = true;
@@ -2115,18 +2165,108 @@ impl App {
         for id in [INSTANCE, APP_LABEL, APPLICATION, ROLE_LABEL, ROLE] {
             visible[id] = visible[DEVICES];
         }
-        for (id, &is_visible) in visible.iter().enumerate().skip(100) {
-            self.show(id, is_visible);
+        visible
+    }
+
+    unsafe fn hide_for_layout(&self) {
+        let visible = self.visibility();
+        let mut pending = Vec::new();
+        {
+            let mut cache = self.visible_controls.get();
+            for (id, &is_visible) in visible.iter().enumerate().skip(100) {
+                if cache[id] && !is_visible {
+                    cache[id] = false;
+                    let hwnd = self.control(id);
+                    if !hwnd.is_null() {
+                        pending.push(hwnd);
+                    }
+                }
+            }
+            self.visible_controls.set(cache);
+        }
+        if pending.is_empty() {
+            return;
+        }
+        let flags =
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW | SWP_HIDEWINDOW;
+        let mut hdwp = BeginDeferWindowPos(pending.len() as i32);
+        if !hdwp.is_null() {
+            for &hwnd in &pending {
+                hdwp = DeferWindowPos(hdwp, hwnd, ptr::null_mut(), 0, 0, 0, 0, flags);
+                if hdwp.is_null() {
+                    break;
+                }
+            }
+        }
+        if hdwp.is_null() || EndDeferWindowPos(hdwp) == 0 {
+            for &hwnd in &pending {
+                SetWindowPos(hwnd, ptr::null_mut(), 0, 0, 0, 0, flags);
+            }
+        }
+    }
+
+    unsafe fn apply_visibility(&self) {
+        let visible = self.visibility();
+        let mut pending = Vec::new();
+        {
+            let mut cache = self.visible_controls.get();
+            for (id, &is_visible) in visible.iter().enumerate().skip(100) {
+                if cache[id] != is_visible {
+                    cache[id] = is_visible;
+                    let hwnd = self.control(id);
+                    if !hwnd.is_null() {
+                        pending.push((hwnd, is_visible));
+                    }
+                }
+            }
+            self.visible_controls.set(cache);
+        }
+        if !pending.is_empty() {
+            let flags = |visible: bool| {
+                SWP_NOMOVE
+                    | SWP_NOSIZE
+                    | SWP_NOZORDER
+                    | SWP_NOACTIVATE
+                    | SWP_NOREDRAW
+                    | if visible {
+                        SWP_SHOWWINDOW
+                    } else {
+                        SWP_HIDEWINDOW
+                    }
+            };
+            let mut hdwp = BeginDeferWindowPos(pending.len() as i32);
+            if !hdwp.is_null() {
+                for &(hwnd, is_visible) in &pending {
+                    hdwp =
+                        DeferWindowPos(hdwp, hwnd, ptr::null_mut(), 0, 0, 0, 0, flags(is_visible));
+                    if hdwp.is_null() {
+                        break;
+                    }
+                }
+            }
+            if hdwp.is_null() || EndDeferWindowPos(hdwp) == 0 {
+                for &(hwnd, is_visible) in &pending {
+                    SetWindowPos(hwnd, ptr::null_mut(), 0, 0, 0, 0, flags(is_visible));
+                }
+            }
+            for &(hwnd, is_visible) in &pending {
+                if is_visible {
+                    InvalidateRect(hwnd, ptr::null(), 0);
+                }
+            }
         }
     }
 
     unsafe fn set_tab(&self, tab: u8) {
+        let previous = self.tab.get();
         self.tab.set(tab.min(PAGE_SETTINGS));
         if self.tab.get() == PAGE_BATTLE {
             self.refresh_sortie_detail();
         }
         for id in TABS {
-            InvalidateRect(self.control(id), ptr::null(), 1);
+            if id == tab_id(previous) || id == tab_id(self.tab.get()) {
+                InvalidateRect(self.control(id), ptr::null(), 0);
+            }
         }
         self.layout();
         self.enable_actions();
@@ -2192,6 +2332,7 @@ impl App {
     }
 
     unsafe fn set_focus_task(&self, index: usize) {
+        let previous = self.focus_task.get();
         if index == NO_TASK {
             self.focus_task.set(NO_TASK);
             self.set(PANEL_TITLE, "任务列表为空");
@@ -2199,6 +2340,7 @@ impl App {
                 PANEL_DESC,
                 "点左侧圆圈加号“添加任务”，选择缺失的任务加入列表，再勾选本次要运行的项目。",
             );
+            self.invalidate_task_row(previous);
             self.layout();
             self.enable_actions();
             return;
@@ -2206,6 +2348,7 @@ impl App {
         if !self.daily.includes(index) {
             return;
         }
+        self.invalidate_task_row(previous);
         self.focus_task.set(index);
         let task = &TASKS[index];
         self.set(PANEL_TITLE, &format!("任务设置 · {}", task.name));
@@ -2231,11 +2374,23 @@ impl App {
                 self.set(DETAIL_BODY, &detail_text(task));
             }
         }
-        for id in TASK_CONTROLS {
-            InvalidateRect(self.control(id), ptr::null(), 1);
+        if previous != index {
+            InvalidateRect(self.control(TASK_CONTROLS[index]), ptr::null(), 0);
         }
         self.layout();
         self.enable_actions();
+    }
+
+    unsafe fn invalidate_task_row(&self, index: usize) {
+        if index >= TASK_CONTROLS.len() {
+            return;
+        }
+        if self.visible_controls.get()[TASK_CONTROLS[index]] {
+            InvalidateRect(self.control(TASK_CONTROLS[index]), ptr::null(), 0);
+        }
+        if self.visible_controls.get()[REMOVE_TASK + index] {
+            InvalidateRect(self.control(REMOVE_TASK + index), ptr::null(), 0);
+        }
     }
 
     unsafe fn client_size(&self) -> (i32, i32) {
@@ -2249,10 +2404,11 @@ impl App {
     }
 
     unsafe fn layout(&self) {
+        LAYOUT_BUSY.with(|v| v.set(v.get() + 1));
         let (w, h) = self.client_size();
         let geo = Geometry::new(w, h);
         self.daily.resize(&geo);
-        self.apply_visibility();
+        self.hide_for_layout();
         self.place_topbar(w);
         self.place(LOGIN, geo.login);
         self.place(
@@ -2270,18 +2426,97 @@ impl App {
             PAGE_TOOLS => self.layout_tools(w, h),
             _ => self.layout_settings(w, h),
         }
+        self.flush_moves();
+        self.apply_visibility();
         InvalidateRect(self.hwnd, ptr::null(), 0);
+        LAYOUT_BUSY.with(|v| v.set(v.get().saturating_sub(1)));
+    }
+
+    unsafe fn move_control(&self, id: usize, x: i32, y: i32, w: i32, h: i32) {
+        let rect = [x, y, w.max(1), h.max(1)];
+        let mut cache = self.placed.borrow_mut();
+        if cache.get(id).copied().flatten() == Some(rect) {
+            return;
+        }
+        if cache.len() <= id {
+            cache.resize(id + 1, None);
+        }
+        cache[id] = Some(rect);
+        let hwnd = self.control(id);
+        self.pending_moves.borrow_mut().push((id, hwnd, rect));
+    }
+
+    unsafe fn flush_moves(&self) {
+        let moves = mem::take(&mut *self.pending_moves.borrow_mut());
+        if moves.is_empty() {
+            return;
+        }
+        let future = self.visibility();
+        let mut active = Vec::new();
+        {
+            let mut placed = self.placed.borrow_mut();
+            for m in moves {
+                if future[m.0] {
+                    active.push(m);
+                } else if placed.len() > m.0 {
+                    placed[m.0] = None;
+                }
+            }
+        }
+        let moves = active;
+        if moves.is_empty() {
+            return;
+        }
+        let mut visible = self.visible_controls.get();
+        let mut hide = Vec::new();
+        for &(id, hwnd, _) in &moves {
+            if visible[id] {
+                visible[id] = false;
+                hide.push(hwnd);
+            }
+        }
+        self.visible_controls.set(visible);
+        if !hide.is_empty() {
+            let hide_flags = SWP_NOMOVE
+                | SWP_NOSIZE
+                | SWP_NOZORDER
+                | SWP_NOACTIVATE
+                | SWP_NOREDRAW
+                | SWP_HIDEWINDOW;
+            let mut hdwp = BeginDeferWindowPos(hide.len() as i32);
+            if !hdwp.is_null() {
+                for &hwnd in &hide {
+                    hdwp = DeferWindowPos(hdwp, hwnd, ptr::null_mut(), 0, 0, 0, 0, hide_flags);
+                    if hdwp.is_null() {
+                        break;
+                    }
+                }
+            }
+            if hdwp.is_null() || EndDeferWindowPos(hdwp) == 0 {
+                for &hwnd in &hide {
+                    SetWindowPos(hwnd, ptr::null_mut(), 0, 0, 0, 0, hide_flags);
+                }
+            }
+        }
+        let flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW;
+        let mut hdwp = BeginDeferWindowPos(moves.len() as i32);
+        if !hdwp.is_null() {
+            for &(_, hwnd, r) in &moves {
+                hdwp = DeferWindowPos(hdwp, hwnd, ptr::null_mut(), r[0], r[1], r[2], r[3], flags);
+                if hdwp.is_null() {
+                    break;
+                }
+            }
+        }
+        if hdwp.is_null() || EndDeferWindowPos(hdwp) == 0 {
+            for &(_, hwnd, r) in &moves {
+                SetWindowPos(hwnd, ptr::null_mut(), r[0], r[1], r[2], r[3], flags);
+            }
+        }
     }
 
     unsafe fn place(&self, id: usize, b: B4) {
-        MoveWindow(
-            self.control(id),
-            sp(b.x),
-            sp(b.y),
-            sp(b.w).max(1),
-            sp(b.h).max(1),
-            1,
-        );
+        self.move_control(id, sp(b.x), sp(b.y), sp(b.w), sp(b.h));
     }
 
     unsafe fn place_port(&self, field: B4) {
@@ -2294,13 +2529,12 @@ impl App {
         let mut rc = mem::zeroed::<RECT>();
         GetWindowRect(combo, &mut rc);
         let x = field.x + FIELD_PAD + prefix;
-        MoveWindow(
-            combo,
+        self.move_control(
+            PORT,
             sp(x),
             sp(field.y) + (sp(field.h) - (rc.bottom - rc.top)) / 2,
             sp(field.right() - x - 10),
             sp(field.h) + 6 * sp(PORT_ROW),
-            1,
         );
     }
 
@@ -2313,14 +2547,7 @@ impl App {
         } else {
             sp(list.h)
         };
-        MoveWindow(
-            self.control(DEVICES),
-            sp(list.x),
-            sp(list.y),
-            sp(list.w),
-            height,
-            1,
-        );
+        self.move_control(DEVICES, sp(list.x), sp(list.y), sp(list.w), height);
         self.place(DEV_EMPTY, field.inset(12, (field.h - 24) / 2));
     }
 
@@ -2883,7 +3110,11 @@ impl App {
     unsafe fn control_color(&self, msg: u32, hdc: HDC, child: HWND) -> LRESULT {
         let id = GetDlgCtrlID(child) as usize;
         if msg == WM_CTLCOLORSTATIC {
-            self.paint_child_scene(hdc, child);
+            if SETTING_TEXT.with(|v| v.get()) == 0 {
+                if LAYOUT_BUSY.with(|v| v.get()) == 0 {
+                    self.paint_child_scene(hdc, child);
+                }
+            }
             let fg = match id {
                 DONE_LABEL | RUN_STATUS | CONNECTION_STATUS | PROGRAM_STATUS | RESOURCES_STATUS => {
                     ACCENT_DEEP
@@ -2952,6 +3183,10 @@ impl App {
 
     unsafe fn paint_surface(&self, hdc: HDC) {
         set_ui_scale(self.scale.get());
+        if SETTING_TEXT.with(|v| v.get()) > 0 {
+            InvalidateRect(self.hwnd, ptr::null(), 0);
+            return;
+        }
         if !self.ensure_scene() {
             return;
         }
@@ -2992,6 +3227,10 @@ impl App {
     }
 
     unsafe fn ensure_scene(&self) -> bool {
+        if LAYOUT_BUSY.with(|v| v.get()) > 0 {
+            InvalidateRect(self.hwnd, ptr::null(), 0);
+            return false;
+        }
         let s = self.scale.get();
         let mut rc = mem::zeroed::<RECT>();
         GetClientRect(self.hwnd, &mut rc);
@@ -3027,10 +3266,21 @@ impl App {
         let need_new = !matches!(sc.as_ref(), Some(c) if c.cw == cw && c.ch == ch);
         if need_new {
             let screen = GetDC(self.hwnd);
-            let dc = CreateCompatibleDC(screen);
-            let bmp = CreateCompatibleBitmap(screen, cw, ch);
-            let base_dc = CreateCompatibleDC(screen);
-            let base_bmp = CreateCompatibleBitmap(screen, cw, ch);
+            unsafe fn dib(screen: HDC, w: i32, h: i32) -> (HDC, HBITMAP) {
+                let dc = CreateCompatibleDC(screen);
+                let mut bmi: BITMAPINFO = mem::zeroed();
+                bmi.bmiHeader.biSize = mem::size_of::<BITMAPINFOHEADER>() as u32;
+                bmi.bmiHeader.biWidth = w;
+                bmi.bmiHeader.biHeight = -h;
+                bmi.bmiHeader.biPlanes = 1;
+                bmi.bmiHeader.biBitCount = 32;
+                bmi.bmiHeader.biCompression = BI_RGB;
+                let mut bits: *mut std::ffi::c_void = ptr::null_mut();
+                let bmp = CreateDIBSection(dc, &bmi, DIB_RGB_COLORS, &mut bits, ptr::null_mut(), 0);
+                (dc, bmp)
+            }
+            let (dc, bmp) = dib(screen, cw, ch);
+            let (base_dc, base_bmp) = dib(screen, cw, ch);
             ReleaseDC(self.hwnd, screen);
             if dc.is_null() || bmp.is_null() || base_dc.is_null() || base_bmp.is_null() {
                 for (d, b) in [(dc, bmp), (base_dc, base_bmp)] {
@@ -3205,9 +3455,15 @@ impl App {
                 self.paint_log_card(hdc, &geo);
                 self.paint_daily_cards(hdc, &geo);
             }
-            PAGE_BATTLE => self.paint_battle_cards(hdc, &geo),
-            PAGE_TOOLS => self.paint_tools_cards(hdc, &geo),
-            _ => self.paint_settings_cards(hdc, &geo),
+            PAGE_BATTLE => {
+                self.paint_battle_cards(hdc, &geo);
+            }
+            PAGE_TOOLS => {
+                self.paint_tools_cards(hdc, &geo);
+            }
+            _ => {
+                self.paint_settings_cards(hdc, &geo);
+            }
         }
     }
 
@@ -3654,6 +3910,14 @@ impl App {
         owned.rcItem = rect_logical(owned.rcItem);
         let ds = &owned;
         if ds.hDC.is_null() {
+            return;
+        }
+        if SETTING_TEXT.with(|v| v.get()) > 0 {
+            InvalidateRect(ds.hwndItem, ptr::null(), 0);
+            return;
+        }
+        if LAYOUT_BUSY.with(|v| v.get()) > 0 {
+            InvalidateRect(ds.hwndItem, ptr::null(), 0);
             return;
         }
         let id = ds.CtlID as usize;
@@ -4363,7 +4627,30 @@ impl App {
     }
 
     unsafe fn set(&self, id: usize, text: &str) {
-        SetWindowTextW(self.control(id), wide(text).as_ptr());
+        let editable = matches!(
+            id,
+            PATH | PORT | WALLPAPER_PATH | SORTIE_CHAPTER | SORTIE_STAGE
+        );
+        if !editable {
+            let mut cache = self.texts.borrow_mut();
+            if cache.get(id).and_then(|v| v.as_deref()) == Some(text) {
+                return;
+            }
+            if cache.len() <= id {
+                cache.resize(id + 1, None);
+            }
+            cache[id] = Some(text.to_owned());
+        }
+        let hwnd = self.control(id);
+        SETTING_TEXT.with(|v| v.set(v.get() + 1));
+        SetWindowTextW(hwnd, wide(text).as_ptr());
+        SETTING_TEXT.with(|v| v.set(v.get().saturating_sub(1)));
+        if !editable {
+            // The real repaint happens after the command returns, with the
+            // rebuilt scene already in place.
+            InvalidateRect(hwnd, ptr::null(), 0);
+            InvalidateRect(self.hwnd, ptr::null(), 0);
+        }
     }
 
     unsafe fn text(&self, id: usize) -> String {
@@ -4453,13 +4740,13 @@ impl App {
             self.append_log(&format!("已设置 UI 透明度：{}。", opacity_name(level)));
         }
         for id in OPACITY_BUTTONS {
-            InvalidateRect(self.control(id), ptr::null(), 1);
+            InvalidateRect(self.control(id), ptr::null(), 0);
         }
         let _ = RedrawWindow(
             self.hwnd,
             ptr::null(),
             ptr::null_mut(),
-            RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW,
+            RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN,
         );
     }
 
@@ -4516,7 +4803,7 @@ impl App {
             self.hwnd,
             ptr::null(),
             ptr::null_mut(),
-            RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW,
+            RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN,
         );
     }
 
@@ -4602,30 +4889,41 @@ impl App {
         self.set(RUN_STATUS, &status);
     }
 
+    unsafe fn set_enabled(&self, id: usize, enabled: bool) {
+        let child = self.control(id);
+        if child.is_null() {
+            return;
+        }
+        let was_enabled = EnableWindow(child, enabled as i32) != 0;
+        if was_enabled != enabled {
+            InvalidateRect(child, ptr::null(), 0);
+        }
+    }
+
     unsafe fn enable_actions(&self) {
         let countdown = self.shutdown.active();
         let idle = self.pending.borrow().is_none() && !countdown && !self.updates.busy();
         self.enable_updates(idle);
         self.enable_daily_list(idle);
-        EnableWindow(self.control(DONE_LABEL), idle.into());
+        self.set_enabled(DONE_LABEL, idle);
         for id in
             MARKET_OPTION_IDS
                 .into_iter()
                 .chain([CONNECT, PORT, PATH, BROWSE, DEVICES, AUTO_DETECT])
         {
-            EnableWindow(self.control(id), idle as i32);
+            self.set_enabled(id, idle);
         }
-        EnableWindow(self.control(WALLPAPER_BROWSE), idle as i32);
-        EnableWindow(
-            self.control(WALLPAPER_CLEAR),
-            (idle && (self.wallpaper_saved.get() || self.wallpaper.borrow().is_some())) as i32,
+        self.set_enabled(WALLPAPER_BROWSE, idle);
+        self.set_enabled(
+            WALLPAPER_CLEAR,
+            idle && (self.wallpaper_saved.get() || self.wallpaper.borrow().is_some()),
         );
         for id in OPACITY_BUTTONS {
-            EnableWindow(self.control(id), idle as i32);
+            self.set_enabled(id, idle);
         }
         let selected = self.selected();
         self.update_status(selected.as_ref());
-        EnableWindow(self.control(DIAGNOSE), (idle && selected.is_some()) as i32);
+        self.set_enabled(DIAGNOSE, idle && selected.is_some());
         self.enable_picker(idle);
         let ready =
             selected.is_some_and(|d| d.state == "device") && self.picker.app.get().is_some();
@@ -4640,69 +4938,28 @@ impl App {
         } else {
             self.set(LOGIN, &format!("运行所选任务（{count}）"));
         }
-        EnableWindow(
-            self.control(LOGIN),
-            (countdown || (idle && ready && runnable && on_daily)) as i32,
-        );
+        self.set_enabled(LOGIN, countdown || (idle && ready && runnable && on_daily));
         let editing_sortie = (on_daily && focus == 3) || on_battle;
         let editing_pet = on_daily && focus == 2;
-        EnableWindow(self.control(PET_DAILY_ROUND), (idle && editing_pet) as i32);
+        self.set_enabled(PET_DAILY_ROUND, idle && editing_pet);
         for id in PET_ROOM_CONTROLS {
-            EnableWindow(
-                self.control(id),
-                (idle && editing_pet && check_state(PET_DAILY_ROUND)) as i32,
-            );
+            self.set_enabled(id, idle && editing_pet && check_state(PET_DAILY_ROUND));
         }
         for id in SORTIE_MODE_CONTROLS {
-            EnableWindow(self.control(id), (idle && editing_sortie) as i32);
+            self.set_enabled(id, idle && editing_sortie);
         }
         let story_controls = editing_sortie && sortie_mode == SortieMode::Story;
         for id in SORTIE_DIFF_CONTROLS
             .into_iter()
             .chain(SORTIE_TARGET_CONTROLS)
         {
-            EnableWindow(self.control(id), (idle && story_controls) as i32);
+            self.set_enabled(id, idle && story_controls);
         }
-        EnableWindow(
-            self.control(SORTIE_ACTION),
-            (idle && ready && editing_sortie && sortie_mode.available()) as i32,
-        );
-        EnableWindow(self.control(REFRESH), idle as i32);
-        for id in [
-            LOGIN,
-            CONNECT,
-            REFRESH,
-            DIAGNOSE,
-            BROWSE,
-            WALLPAPER_BROWSE,
-            WALLPAPER_CLEAR,
-            ALL,
-            NONE,
-            CLEAR,
-            CHECK_LOGIN,
-            CHECK_GUILD,
-            CHECK_PET,
-            CHECK_SORTIE,
-            CHECK_WORK,
-            CHECK_SUMMON,
-            CHECK_QUEST,
-            CHECK_MARKET,
-            CHECK_SAUSAGE,
-            SORTIE_MODE_STORY,
-            SORTIE_MODE_SIDE,
-            SORTIE_MODE_ACTIVITY,
-            SORTIE_MODE_CHALLENGE,
+        self.set_enabled(
             SORTIE_ACTION,
-            SORTIE_DIFF_NORMAL,
-            SORTIE_DIFF_HARD,
-            SORTIE_CHAPTER,
-            SORTIE_STAGE,
-        ] {
-            let child = self.control(id);
-            if !child.is_null() {
-                InvalidateRect(child, ptr::null(), 0);
-            }
-        }
+            idle && ready && editing_sortie && sortie_mode.available(),
+        );
+        self.set_enabled(REFRESH, idle);
         InvalidateRect(self.hwnd, ptr::null(), 0);
     }
 
@@ -4762,14 +5019,14 @@ impl App {
 
     unsafe fn command(&self, id: usize, event: u32) {
         if self.tab.get() == PAGE_SETTINGS && event == 0 && SETTINGS_NAV.contains(&id) {
-            if self.settings_section.replace(id) != id {
+            let previous = self.settings_section.replace(id);
+            if previous != id {
+                for nav in SETTINGS_NAV {
+                    if nav == previous || nav == id {
+                        InvalidateRect(self.control(nav), ptr::null(), 0);
+                    }
+                }
                 self.layout();
-                RedrawWindow(
-                    self.hwnd,
-                    ptr::null(),
-                    ptr::null_mut(),
-                    RDW_INVALIDATE | RDW_ALLCHILDREN,
-                );
             }
             return;
         }
@@ -4884,6 +5141,9 @@ impl App {
                 for index in self.daily.runnable() {
                     let check = TASK_CONTROLS[index];
                     set_check_state(check, id == ALL);
+                    if self.visible_controls.get()[check] {
+                        InvalidateRect(self.control(check), ptr::null(), 0);
+                    }
                     names.push(TASKS[index].name);
                 }
                 if id == ALL && !names.is_empty() {
@@ -5668,7 +5928,7 @@ impl App {
             return;
         }
         if count > 0 {
-            ShowWindow(self.control(DEV_EMPTY), SW_HIDE);
+            self.show(DEV_EMPTY, false);
         }
         if failed > 0 {
             self.connection_feedback(&format!(

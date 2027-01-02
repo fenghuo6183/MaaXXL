@@ -22,15 +22,24 @@ class PackageTests(unittest.TestCase):
         self.exe.write_bytes(b"MZ-test-fixture")
         self.channels = self.project / "channels"
         self.channels.mkdir()
-        self.resource = self.channels / "MaaXXL-resources.zip"
-        with ZipFile(self.resource, "w") as archive:
-            archive.writestr("VERSION", "1.0.0")
-            archive.writestr("guild/title.png", b"test-template")
-        for kind, path in (("resources", self.resource), ("program", self.exe)):
+        self.packs = []
+        entries = []
+        for pack_id, name, version in (("guild", "公会模板", "1.0.0"), ("help", "帮助模板", "1.0.1")):
+            path = self.channels / f"MaaXXL-resources-{pack_id}.zip"
+            with ZipFile(path, "w") as archive:
+                archive.writestr("VERSION", version)
+                archive.writestr("ID", pack_id)
+                archive.writestr(f"{pack_id}/title.png", b"test-template")
             data = path.read_bytes()
-            manifest = dict(kind=kind, version="1.0.0", size=len(data),
-                            sha256=hashlib.sha256(data).hexdigest())
-            (self.channels / f"{kind}.json").write_text(json.dumps(manifest), encoding="utf-8")
+            entries.append(dict(id=pack_id, name=name, version=version, file=path.name,
+                                size=len(data), sha256=hashlib.sha256(data).hexdigest()))
+            self.packs.append(path)
+        resources = dict(kind="resources", packs=entries)
+        (self.channels / "resources.json").write_text(json.dumps(resources), encoding="utf-8")
+        data = self.exe.read_bytes()
+        program = dict(kind="program", version="1.0.0", size=len(data),
+                       sha256=hashlib.sha256(data).hexdigest())
+        (self.channels / "program.json").write_text(json.dumps(program), encoding="utf-8")
 
     def save(self, number):
         return save_package(self.project, self.exe, str(number) * 40, self.channels)
@@ -44,22 +53,29 @@ class PackageTests(unittest.TestCase):
             self.assertIsNone(archive.testzip())
             self.assertEqual(set(archive.namelist()), {
                 "MaaXXL.exe", "README.md", "LICENSE", "NOTICE",
-                "MaaXXL-resources.zip", "program.json", "resources.json",
+                "MaaXXL-resources-guild.zip", "MaaXXL-resources-help.zip",
+                "program.json", "resources.json",
             })
-            self.assertEqual(archive.read("MaaXXL-resources.zip"), self.resource.read_bytes())
+            for path in self.packs:
+                self.assertEqual(archive.read(path.name), path.read_bytes())
             for name in ("program.json", "resources.json"):
                 self.assertEqual(archive.read(name), (self.channels / name).read_bytes())
             self.assertEqual(archive.read("MaaXXL.exe"), self.exe.read_bytes())
             notes = archive.read("README.md").decode("utf-8")
             self.assertIn("4" * 40, notes)
             self.assertIn(hashlib.sha256(self.exe.read_bytes()).hexdigest(), notes)
+            self.assertIn("2 个分类资源包", notes)
+            self.assertIn("v1.0.0", notes)
+            self.assertIn("v1.0.1", notes)
 
     def test_missing_or_corrupt_resources_never_replace_a_good_delivery(self):
         versions = {self.save(i) for i in range(1, 4)}
-        self.resource.write_bytes(b"broken")
+        original = self.packs[0].read_bytes()
+        self.packs[0].write_bytes(b"broken")
         with self.assertRaises(ValueError):
             self.save(4)
-        self.resource.unlink()
+        self.packs[0].write_bytes(original)
+        self.packs[1].unlink()
         with self.assertRaises(FileNotFoundError):
             self.save(4)
         self.assertEqual(set(self.output.iterdir()), versions)
@@ -103,3 +119,16 @@ class PackageTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.save(1)
         self.assertEqual(list(elsewhere.iterdir()), [])
+
+    def test_rejects_pack_whose_id_or_version_disagrees_with_manifest(self):
+        with ZipFile(self.packs[0], "w") as archive:
+            archive.writestr("VERSION", "9.9.9")
+            archive.writestr("ID", "guild")
+            archive.writestr("guild/title.png", b"test-template")
+        resources = json.loads((self.channels / "resources.json").read_text(encoding="utf-8"))
+        data = self.packs[0].read_bytes()
+        resources["packs"][0].update(size=len(data), sha256=hashlib.sha256(data).hexdigest())
+        (self.channels / "resources.json").write_text(json.dumps(resources), encoding="utf-8")
+        with self.assertRaises(ValueError):
+            self.save(1)
+        self.assertFalse(self.output.exists())

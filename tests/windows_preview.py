@@ -2740,7 +2740,7 @@ def main():
         pref.parent.mkdir()
         pref.write_text("off", encoding="utf-8")
         fixture_env = {**os.environ, "ANDROID_SDK_ROOT": str(sdk), "ANDROID_HOME": str(sdk),
-                       "LOCALAPPDATA": str(appdata),
+                       "LOCALAPPDATA": str(appdata), "MAAXXL_NO_AUTO_UPDATE": "1",
                        "PATH": str(adb.parent) + os.pathsep + str(Path(os.environ["WINDIR"]) / "System32")}
         # Match Explorer launch. Only the fixture generator uses the source tree.
         proc = subprocess.Popen([str(EXE)], cwd=EXE.parent, env=fixture_env)
