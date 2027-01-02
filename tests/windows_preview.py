@@ -97,6 +97,7 @@ callback = C.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
  121, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153,
  160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170,
  171, 172, 173, 174, 175)
+QUICK_PET, QUICK_STORY, QUICK_STOP = 193, 194, 195
 TASKS = [CHECK_LOGIN, CHECK_GUILD, CHECK_PET, CHECK_SORTIE, CHECK_WORK,
          CHECK_SUMMON, CHECK_QUEST, CHECK_MARKET, CHECK_SAUSAGE]
 TASK_NAMES = ["登录", "公会", "培欲", "出击", "打工", "召唤", "任务", "市集", "香肠伯"]
@@ -1610,7 +1611,7 @@ def check_ui_opacity(sdk, appdata, restart):
 
 
 def check_four_tabs():
-    labels = [(TAB_DAILY, "日常"), (TAB_BATTLE, "自动战斗"), (TAB_TOOLS, "工具"), (TAB_SETTINGS, "设置")]
+    labels = [(TAB_DAILY, "日常"), (TAB_BATTLE, "一键功能"), (TAB_TOOLS, "工具"), (TAB_SETTINGS, "设置")]
     for i, label in labels:
         assert visible(i) and enabled(i) and ctrl_text(i) == label, (i, ctrl_text(i))
     rects, cw, ch = check_visible_layout("four-tabs-daily")
@@ -1621,11 +1622,13 @@ def check_four_tabs():
     assert len({r[2] - r[0] for r in boxes}) == 1 and boxes[-1][2] > cw * 0.95
     assert visible(LOG) and not visible(BATTLE_TITLE) and not visible(188)
 
-    # 自动战斗: reuses the sortie controls and only runs the sortie request.
+    # Independent shortcuts and the original sortie controls.
     click(TAB_BATTLE)
     assert visible(BATTLE_TITLE) and visible(BATTLE_HINT) and visible(BATTLE_DETAIL)
-    assert ctrl_text(BATTLE_TITLE) == "自动战斗"
-    assert ctrl_text(BATTLE_HINT).startswith("仅执行出击流程")
+    assert ctrl_text(BATTLE_TITLE) == "一键功能"
+    assert "不补体力" in ctrl_text(BATTLE_HINT)
+    for button, title in ((QUICK_PET, "一键培欲"), (QUICK_STORY, "一键过主线"), (QUICK_STOP, "停止推图")):
+        assert visible(button) and ctrl_text(button) == title and not enabled(button), button
     for i in SORTIE_MODES + [SORTIE_ACTION]:
         assert visible(i), i
     assert visible(SORTIE_MODE_STORY) and enabled(SORTIE_MODE_STORY)
@@ -1648,6 +1651,7 @@ def check_four_tabs():
 
     # Only the two recognition tools occupy the secondary tab row.
     click(TAB_TOOLS)
+    assert not any(visible(i) for i in (QUICK_PET, QUICK_STORY, QUICK_STOP))
     assert all(visible(i) and enabled(i) for i in (182, 183))
     assert [ctrl_text(i) for i in (182, 183)] == ["角色识别", "背包识别"]
     assert not {176, 177, 179}.intersection(all_child_ids())
@@ -2223,6 +2227,65 @@ def test(adb, appdata):
             (clear / "pet_stage").unlink()
             passed("cultivation desktop queue: " + stage + " with exact tap sequence")
         click(NONE)
+        click(CHECK_QUEST)
+        click(CLEAR)
+        (clear / "pet_stage").write_text("home")
+        (clear / "pet_taps").write_text("")
+        click(TAB_BATTLE)
+        assert enabled(QUICK_PET) and not enabled(QUICK_STOP)
+        click(QUICK_PET)
+        wait(lambda: not enabled(QUICK_PET) and not enabled(SORTIE_ACTION), "quick action lock")
+        log_has("培欲完成：契合度已结算 1 次，已回大厅。", 40)
+        wait(lambda: enabled(QUICK_PET), "quick action ended")
+        assert [row.split()[0] for row in (clear / "pet_taps").read_text().splitlines()] == ["home", "gold", "overlay", "gray"]
+        assert "运行任务“任务”" not in read(LOG) and not (clear / "unknown_tap").exists()
+        (clear / "pet_stage").unlink()
+        click(TAB_DAILY)
+        assert send(CHECK_QUEST, BM_GETCHECK) == 1 and send(CHECK_PET, BM_GETCHECK) == 0
+        passed("one-click cultivation leaves daily queue unchanged")
+        click(NONE)
+
+    if os.getenv("MAAXXL_STORY_REPLAY"):
+        frames = Path(os.environ["MAAXXL_STORY_REPLAY"])
+        route = clear / "story_frames"
+        taps = clear / "story_taps"
+        for names, result, expected in [
+            ("new story story confirm confirm prepare off on win lobby entry chapters two prepare on win next refill",
+             "未补充体力", ["new", "story", "confirm", "prepare", "off", "win", "lobby",
+                         "entry", "chapters", "two", "prepare", "win", "next"]),
+            ("new prepare on fail", "战败", ["new", "prepare"]),
+            ("new prepare on win new", "重复或倒退", ["new", "prepare", "win"]),
+            ("new prepare on", "手动停止", ["new", "prepare"]),
+        ]:
+            click(CLEAR)
+            wait(lambda: not read(LOG), "clear prior story run")
+            for name in set(names.split()):
+                (clear / f"story-{name}.png").write_bytes((frames / f"{name}.png").read_bytes())
+            route.write_text("\n".join(names.split()), encoding="ascii")
+            (clear / "story_index").write_text("0")
+            taps.write_text("")
+            click(TAB_BATTLE)
+            assert enabled(QUICK_STORY) and not enabled(QUICK_STOP)
+            click(QUICK_STORY)
+            wait(lambda: enabled(QUICK_STOP), "story can stop")
+            assert not any(enabled(i) for i in [QUICK_PET, QUICK_STORY, SORTIE_ACTION])
+            if result == "手动停止":
+                wait(lambda: "prepare " in taps.read_text(), "second action", 25)
+                click(QUICK_STOP)
+            log_has(result, 90)
+            wait(lambda: enabled(QUICK_STORY) and not enabled(QUICK_STOP), "story idle")
+            assert result in read(BATTLE_DETAIL), read(BATTLE_DETAIL)
+            rows = [line.split() for line in taps.read_text().splitlines()]
+            assert [r[0] for r in rows] == expected, rows
+            if "confirm" in expected:
+                assert "12-1 胜利" in read(LOG) and "12-2 胜利" in read(LOG)
+                assert "13-1" in read(LOG)
+                assert all(25 < int(x) < 150 and 85 < int(y) < 188 for n,x,y in rows if n == "story")
+                assert all(575 < int(x) < 805 and 1145 < int(y) < 1228 for n,x,y in rows if n == "confirm")
+            assert not (clear / "unknown_tap").exists()
+            route.unlink()
+            click(TAB_DAILY)
+            passed("one-click story: " + result)
 
     # 公会 run: enters from lobby, confirms the auto sign receipt once, claims one eligible tier reward, closes popup and returns home.
     guild_files = ["guild_active", "guild_stage", "guild_taps"]

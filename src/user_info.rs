@@ -94,7 +94,7 @@ impl Entry {
 #[cfg(windows)]
 mod scan;
 #[cfg(windows)]
-mod vision;
+pub(crate) mod vision;
 #[cfg(windows)]
 pub use scan::{scan, Mode, Progress};
 #[cfg(windows)]

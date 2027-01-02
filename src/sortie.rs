@@ -752,6 +752,15 @@ fn wait_energy_outcome<T: Transport>(
     }
 }
 
+pub(crate) fn energy_prompt(frame: &Frame) -> bool {
+    templates().is_ok_and(|t| energy_dialog(t, frame).is_some())
+}
+
+pub(crate) fn lobby_sortie_target(frame: &Frame) -> Option<(u32, u32)> {
+    let [x, y, w, h] = LOBBY_SORTIE_AREA;
+    is_lobby_frame(frame).then_some((x + w / 2, y + h / 2))
+}
+
 pub(crate) fn is_lobby_frame(frame: &Frame) -> bool {
     templates().is_ok_and(|tpl| is_lobby(tpl, frame))
 }
