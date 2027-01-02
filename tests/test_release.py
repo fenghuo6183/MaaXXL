@@ -58,7 +58,8 @@ class ReleaseTests(unittest.TestCase):
         resources = io.BytesIO()
         with ZipFile(resources, "w") as archive:
             archive.writestr("VERSION", resources_version)
-            archive.writestr("templates/example.png", b"template")
+            archive.writestr("ID", "guild")
+            archive.writestr("guild/example.png", b"template")
         resource_bytes = resources.getvalue()
         resource_sha = "0" * 64 if corrupt_resources else hashlib.sha256(resource_bytes).hexdigest()
         program_manifest = json.dumps({
@@ -66,17 +67,21 @@ class ReleaseTests(unittest.TestCase):
             "sha256": hashlib.sha256(exe).hexdigest(),
         }).encode("utf-8")
         resource_manifest = json.dumps({
-            "kind": "resources", "version": resources_version, "size": len(resource_bytes),
-            "sha256": resource_sha,
+            "kind": "resources",
+            "packs": [{
+                "id": "guild", "name": "公会模板", "version": resources_version,
+                "file": "MaaXXL-resources-guild.zip",
+                "size": len(resource_bytes), "sha256": resource_sha,
+            }],
         }).encode("utf-8")
         readme = f"# MaaXXL\n\n- 源码提交 `{readme_commit}`\n".encode("utf-8")
         name = f"MaaXXL-{number:06d}-20270102-130000-{commit[:12]}.zip"
         path = self.complete / name
         with ZipFile(path, "w") as archive:
             archive.writestr("MaaXXL.exe", exe)
-            archive.writestr("MaaXXL-resources.zip", resource_bytes)
+            archive.writestr("resource/MaaXXL-resources-guild.zip", resource_bytes)
             archive.writestr("program.json", program_manifest)
-            archive.writestr("resources.json", resource_manifest)
+            archive.writestr("resource/resources.json", resource_manifest)
             archive.writestr("README.md", readme)
             archive.writestr("LICENSE", "license")
             archive.writestr("NOTICE", "notice")
@@ -155,7 +160,7 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "源码提交"):
             release_github.validate_package(wrong_commit, "0.1.2", self.commit, "1.0.1")
         corrupt = self.make_package(3, corrupt_resources=True)
-        with self.assertRaisesRegex(ValueError, "与更新清单不匹配"):
+        with self.assertRaisesRegex(ValueError, "与资源清单不匹配"):
             release_github.validate_package(corrupt, "0.1.2", self.commit, "1.0.1")
 
     def test_preview_validates_delivery_without_github(self):
@@ -173,7 +178,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn("would publish v0.1.2 MaaXXL-v0.1.2-win-x64.zip", text)
         self.assertIn(f"package {self.package.name}", text)
         self.assertIn("program-stable program v0.1.2", text)
-        self.assertIn("resources-stable resources v1.0.1", text)
+        self.assertIn("resources-stable resources 1 个资源包: MaaXXL-resources-guild.zip v1.0.1", text)
 
     def test_publish_dry_run_does_not_create_release(self):
         self.tag()
@@ -188,7 +193,7 @@ class ReleaseTests(unittest.TestCase):
                 release_github.publish(self.root, "v0.1.2", dry_run=True)
         text = output.getvalue()
         self.assertIn("would publish v0.1.2 MaaXXL-v0.1.2-win-x64.zip", text)
-        self.assertIn("resources-stable resources v1.0.1", text)
+        self.assertIn("resources-stable resources 1 个资源包: MaaXXL-resources-guild.zip v1.0.1", text)
 
     def test_publish_creates_versioned_release_then_updates_stable_channels(self):
         self.tag()

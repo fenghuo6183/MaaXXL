@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -78,12 +79,29 @@ def main():
     exe_bytes = ui.EXE.read_bytes()
     with tempfile.TemporaryDirectory(dir=ui.ART, prefix="Updates ") as tmp:
         base = Path(tmp)
-        profile = base / "MaaXXL"
-        profile.mkdir()
-        pref = profile / "auto-detect.txt"
+        source_dir = ui.EXE.parent
+        packaged = ((source_dir / "resource/resources.json").is_file()
+                    and (source_dir / "config").is_dir() and (source_dir / "data").is_dir())
+        if packaged:
+            # Exercise the folder layout on a disposable copy of the delivered app.
+            root = base / "app"
+            (root / "config").mkdir(parents=True)
+            (root / "data").mkdir()
+            (root / "cache").mkdir()
+            (root / "logs").mkdir()
+            shutil.copytree(source_dir / "resource", root / "resource")
+            shutil.copyfile(source_dir / "MaaXXL.exe", root / "MaaXXL.exe")
+            ui.EXE = root / "MaaXXL.exe"
+            profile = root
+            pref = profile / "config" / "auto-detect.txt"
+            target = profile / "data" / "updates"
+        else:
+            profile = base / "MaaXXL"
+            profile.mkdir()
+            pref = profile / "auto-detect.txt"
+            target = profile / "updates"
         pref.write_text("off", encoding="utf8")
         env = {**os.environ, "LOCALAPPDATA": tmp, "APPDATA": tmp, "MAAXXL_NO_AUTO_UPDATE": "1"}
-        target = profile / "updates"
         app = base / "MaaXXL.exe"
         app.write_bytes(exe_bytes)
         write_manifest(app, "program", "91.0.2")
@@ -186,6 +204,10 @@ def main():
             title = ui.read(ui.RESOURCES_TITLE)
             assert "v93.2.0" in title and "已安装 · 2 个包" in title, title
             assert pref.read_bytes() == b"off" and ui.EXE.read_bytes() == exe_bytes
+            if packaged:
+                assert (profile / "logs" / "MaaXXL.log").is_file()
+                assert "MaaXXL 已启动" in (profile / "logs" / "MaaXXL.log").read_text(encoding="utf8")
+                assert not (base / "MaaXXL" / "updates").exists()
             print("PASS two category packs install, activate and keep preferences unchanged")
             close()
 

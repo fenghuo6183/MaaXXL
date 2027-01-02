@@ -15,15 +15,15 @@ MaaXXL 启动后会在后台检查一次 `resources-stable` 资源清单，不�
 
 ## 使用本地包
 
-先把同一来源的清单与文件放在同一目录。在相应行点「选择本地包」，程序渠道选 EXE，资源渠道选该目录中的任意一个资源包 ZIP；同目录需有对应清单和清单列出的全部资源包文件。确认来源和版本后，再点「保存新版」「安装资源」或「安装全部」。同版或更早的包不会安装；某个包失败时其余包仍会尝试，已成功的包保留并显示部分失败。
+先把同一来源的清单与文件放在同一目录。在相应行点「选择本地包」：程序渠道选根目录的 `MaaXXL.exe`，资源渠道选 `resource/` 目录中的任意一个资源包 ZIP；同目录需有对应清单和清单列出的全部资源包文件。确认来源和版本后，再点「保存新版」「安装资源」或「安装全部」。同版或更早的包不会安装；某个包失败时其余包仍会尝试，已成功的包保留并显示部分失败。
 
-- 程序需要 `MaaXXL.exe` 与 `program.json`。项目「完成」目录的整包用于解压直接运行，不能当作资源包。
-- 资源需要 `resources.json` 及清单中列出的每个资源 ZIP，例如 `MaaXXL-resources-guild.zip`。请保留 ZIP 原样。旧版单资源包 `MaaXXL-resources.zip` 与单对象 `resources.json` 仍可被客户端识别，用于兼容已有本地包和旧发布。
+- 程序需要根目录的 `MaaXXL.exe` 与 `program.json`。项目「完成」目录的整包用于解压直接运行，不能当作资源包。
+- 资源需要 `resource/` 中的 `resources.json` 及清单中列出的每个资源 ZIP，例如 `resource/MaaXXL-resources-guild.zip`。请保留 ZIP 原样。旧版单资源包 `MaaXXL-resources.zip` 与单对象 `resources.json` 仍可被客户端识别，用于兼容已有本地包和旧发布。
 - 只使用可信来源。SHA-256 校验清单与文件是否一致，无法证明本地清单的发布者身份。应用不自动启动下载的程序。
 
 ## 更新文件与回退
 
-更新文件保存在 `%LOCALAPPDATA%\MaaXXL\updates`，没有 LOCALAPPDATA 时使用 APPDATA。不同安装目录下的 MaaXXL 共享本机用户数据。新版主程序在 `versions\<版本>\MaaXXL.exe`，运行历史保留旧程序。
+使用文件夹布局（解压后存在 `resource/resources.json`、`config/` 与 `data/`）时，设置保存在旁边的 `config/`，更新文件保存在 `data/updates/`，运行日志保存在 `logs/MaaXXL.log`。未使用文件夹布局时，更新文件保存在 `%LOCALAPPDATA%\MaaXXL\updates`（没有 LOCALAPPDATA 时使用 APPDATA），不同安装目录共享本机用户数据。新版主程序在 `updates/versions/<版本>/MaaXXL.exe`，运行历史保留旧程序。
 
 资源列表安装的包保存在 `packs\<id>-<版本>.zip`，启用的包登记在 `packs.json`；恢复内置资源时把 `packs.json` 改名为 `packs.previous.json`。兼容旧版的全量资源包仍使用 `resources.zip`，恢复时改名为 `resources.previous.zip`。成功安装新包后，旧版本的归档文件会被清理。恢复不清空账号标记、壁纸、UI 透明度或设备设置。程序自带一套模板，外部包须版本更新、字段兼容且完整才启用；任意已登记资源包损坏或缺失时整体回到内置模板并显示提醒。运行期间所有模块共用启动时的资源，避免已缓存的模板和新模板混用。
 
@@ -41,6 +41,8 @@ python -X utf8 -B tests/windows_auto_update.py dist/program/MaaXXL.exe
 ```
 
 `resources` 分支会生成 `resources.json` 和全部分类资源包 `MaaXXL-resources-<id>.zip`，每个 ZIP 使用 Store 方式，内含 `VERSION`、`ID` 和该分类目录下的全部允许 PNG。资源清单最多 16 个包，每个包 1 字节至 16 MiB；程序文件上限 128 MiB，清单上限 64 KiB。
+
+交付 ZIP 的目录布局为：根目录 `MaaXXL.exe`、`program.json`、`README.md`、`LICENSE`、`NOTICE`；`resource/` 内含 `resources.json` 与全部分类资源包；`config/`、`data/`、`cache/`、`logs/` 各带一份 `README.txt` 说明用途。客户端会优先使用解压目录旁的 `config/`、`data/updates/` 与 `logs/MaaXXL.log`；直接运行未带该目录布局的开发构建时仍使用 `%LOCALAPPDATA%\MaaXXL`。
 
 窗口复验使用隔离的应用数据和临时测试版本号，并设置 `MAAXXL_NO_AUTO_UPDATE=1` 隔离启动自动检查；通过实际文件选择框确认程序与多分类资源互不影响、部分失败不阻止其余包、校验失败不落盘、重启后启用、恢复以及损坏回退。不会运行保存的测试版、连接真实设备或发布文件。`windows_auto_update.py` 需要能访问 GitHub Releases，不设置该开关，检查真实启动后台检查、下载暂存、状态提示与重启生效；网络不可达时测试失败而不是跳过。完整窗口回归另见 [开发与验收指南](DEVELOPMENT.md)。
 
