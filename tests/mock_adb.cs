@@ -273,12 +273,14 @@ class PreviewTest {
             case "-s 127.0.0.1:16384 shell am get-current-user":
             case "-s 127.0.0.1:15556 shell am get-current-user":
                 Console.WriteLine("0"); break;
-            case "-s 127.0.0.1:16384 shell pm list packages --user 0 nightfun":
-            case "-s 127.0.0.1:15556 shell pm list packages --user 0 nightfun":
+            case "-s 127.0.0.1:16384 shell pm list packages --user 0":
+            case "-s 127.0.0.1:15556 shell pm list packages --user 0":
                 if (File.Exists(Path.Combine(here, "no_supported_app"))) break;
                 Console.WriteLine("package:com.nightfun.xxlwoofia");
                 if (File.Exists(Path.Combine(here, "two_apps")))
                     Console.WriteLine("package:com.nightfun.xxl.offline");
+                if (File.Exists(Path.Combine(here, "global_app")))
+                    Console.WriteLine("package:com.megagames.xxlwoofia");
                 break;
             case "-s 127.0.0.1:16384 shell dumpsys activity activities":
                 Console.WriteLine("topResumedActivity=ActivityRecord{ab u0 com.nightfun.xxlwoofia/.Main t1}");

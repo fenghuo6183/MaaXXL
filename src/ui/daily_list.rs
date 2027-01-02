@@ -89,6 +89,10 @@ impl DailyList {
         self.drag.get().is_some_and(|d| d.moved && d.task == index)
     }
 
+    pub(super) fn pressing(&self, index: usize) -> bool {
+        self.drag.get().is_some_and(|d| d.task == index)
+    }
+
     pub(super) fn drop_slot(&self) -> Option<usize> {
         self.drag.get().filter(|d| d.moved).map(|d| d.slot)
     }
@@ -443,6 +447,14 @@ impl App {
             moved: false,
             slot: 0,
         }));
+        // Give immediate pressed feedback under the pointer while capture is held.
+        InvalidateRect(self.hwnd, ptr::null(), 0);
+        RedrawWindow(
+            self.hwnd,
+            ptr::null(),
+            ptr::null_mut(),
+            RDW_INVALIDATE | RDW_ALLCHILDREN,
+        );
     }
 
     pub(super) unsafe fn move_task_pointer(&self, y: i32, released: bool) {

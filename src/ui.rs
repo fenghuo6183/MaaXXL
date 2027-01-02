@@ -3,10 +3,11 @@
 #[cfg(not(target_arch = "x86_64"))]
 compile_error!("MaaXXL requires a Windows x64 target.");
 
-use maa_xxl::adb::{find_adb, Adb, Device, Program, Version, MIN_API};
+use maa_xxl::adb::{find_adb, Adb, Device, Program, Transport, Version, MIN_API};
 use maa_xxl::guild::{self, GuildOutcome};
 use maa_xxl::login::{self, LoginOutcome};
 use maa_xxl::market::{self, MarketOptions, MarketOutcome};
+use maa_xxl::mumu_capture::{self, CaptureConfig};
 use maa_xxl::pet::{self, Settlement};
 use maa_xxl::ports::{self, Discovery};
 use maa_xxl::profiles::{self, AppTransport, GameApp};
@@ -197,7 +198,8 @@ const ROLE_LABEL: usize = 329;
 const ADD_TASK: usize = 330;
 const TASK_SCROLL: usize = 331;
 const REMOVE_TASK: usize = 332;
-const CONTROL_LIMIT: usize = REMOVE_TASK + TASK_CONTROLS.len();
+const TASK_END: usize = REMOVE_TASK + TASK_CONTROLS.len();
+const CONTROL_LIMIT: usize = 400;
 const NO_TASK: usize = TASK_CONTROLS.len();
 fn tab_id(page: u8) -> usize {
     match page {
@@ -218,6 +220,7 @@ static LAYOUT_BUSY: Cell<u32> = const { Cell::new(0) };
 
 mod completion;
 mod daily_list;
+mod startup;
 mod targets;
 mod user_info;
 use user_info::*;
@@ -370,7 +373,7 @@ fn opacity_label(level: u8) -> String {
     format!("UI 透明度 · 当前 {}", opacity_name(level))
 }
 
-const LOGIN_DESC: &str = "打开 XXL，等待开场动画结束；如出现版本更新确认，只点击确认更新，然后点击标题画面 TAP TO START 进入游戏大厅并停在大厅；若弹出「主页推荐」公告（底部有「今日不再显示」），未勾选时先点复选框，再点左下角返回按钮关闭弹窗；如出现平台会员登录表单、滑块验证或「已登入」提示，立即报错并暂停，请先在模拟器中手动登录后重试。";
+const STARTUP_DESC: &str = "配置启动客户端、连接、触控与 MuMu；修改自动保存。";
 const MARKET_DESC: &str = "进入每日市集，自动领取带 FREE 标识的免费商品，并按下方勾选尝试购买打折或金币出售的金、银酒铃；每次购买只买 1 件，默认不勾选任何付费项。购买前会在购买面板复核币种与按钮，无法确认结果时立即停止并提示人工核对。";
 const SUMMON_NOTE: &str = "卡池：只执行底部已选中的「常驻召唤」卡池，未选中即停止。\r\n免费次数：只有单抽按钮显示 Free（免费）时才点击 1 次；显示铃铛价格视为今日免费次数已用，本次不进行召唤。\r\n揭示与结果：免费单抽后若出现揭示画面，只点击一次继续；结果画面只关闭一次，不重复召唤。\r\n恢复与停止：若检测到上次中断留下的揭示或结果画面，会先关闭收尾并确认单抽恢复铃铛价格；局面无法确认或画面不符即报错停止，不会消耗付费铃铛。";
 const MARKET_NOTE: &str = "免费商品：带 FREE 标识且未售完的直接领取 1 件。\r\n付费铃铛：只购买下方已勾选的类别，每类至多 1 件；默认全部不勾选。\r\n打折铃铛使用钻石（彩色宝石）支付；金币铃铛使用金币支付。\r\n每次购买只买 1 件，不会点击数量加号；面板校验不符会取消并跳过。";
@@ -442,7 +445,7 @@ struct Task {
 const TASKS: [Task; 10] = [
     Task {
         name: "登录",
-        desc: LOGIN_DESC,
+        desc: STARTUP_DESC,
         plan: &[],
     },
     Task {
@@ -1117,7 +1120,49 @@ enum Request {
     Work(Device),
     Sausage(Device),
     CloseGame(Device),
+    Screenshot(Device, Option<Result<CaptureConfig, String>>),
 }
+
+/// 启动选项在任务线程中的运行时快照。
+#[derive(Clone, Debug)]
+struct RunOptions {
+    launch_client: bool,
+    capture: Option<Result<CaptureConfig, String>>,
+}
+
+impl Default for RunOptions {
+    fn default() -> Self {
+        Self {
+            launch_client: true,
+            capture: None,
+        }
+    }
+}
+
+struct ScreenshotOutcome {
+    path: PathBuf,
+    width: u32,
+    height: u32,
+    enhanced: bool,
+}
+
+/// 任务截图拦截：开启 MuMu 截屏增强时，把 `exec-out screencap -p` 改走 MuMu IPC。
+struct CaptureTransport<'a, T: Transport> {
+    inner: AppTransport<'a, T>,
+    capture: Option<CaptureConfig>,
+}
+
+impl<T: Transport> Transport for CaptureTransport<'_, T> {
+    fn run(&self, args: &[&str]) -> Result<Vec<u8>, String> {
+        if let Some(config) = &self.capture {
+            if matches!(args, ["-s", _, "exec-out", "screencap", "-p"]) {
+                return mumu_capture::capture_png(config).map(|frame| frame.png);
+            }
+        }
+        self.inner.run(args)
+    }
+}
+
 struct ActiveRun {
     completion: Option<Completion>,
     app: GameApp,
@@ -1166,6 +1211,7 @@ enum Response {
     Push(Device, Result<String, String>),
     Work(Device, WorkOutcome),
     Sausage(Device, Result<SausageOutcome, String>),
+    Screenshot(Device, Result<ScreenshotOutcome, String>),
 }
 type Outcome = Result<Response, String>;
 
@@ -1206,7 +1252,13 @@ impl Request {
         }
     }
 
-    fn run(self, adb: Adb<Program>, auto_detect: bool, selected: Option<GameApp>) -> Outcome {
+    fn run(
+        self,
+        adb: Adb<Program>,
+        auto_detect: bool,
+        selected: Option<GameApp>,
+        options: RunOptions,
+    ) -> Outcome {
         let Some(device) = self.task_device().cloned() else {
             return self.connection(&adb, auto_detect);
         };
@@ -1228,10 +1280,39 @@ impl Request {
                 "所选应用或 Android 用户已变化。".into(),
             ));
         }
-        let guarded = Adb(AppTransport { adb: &adb, app });
+        let base = AppTransport { adb: &adb, app };
         if !matches!(self, Self::Login(_)) {
-            guarded.0.check_foreground(&device.serial)?;
+            if let Err(reason) = base.check_foreground(&device.serial) {
+                if !options.launch_client {
+                    return Err(reason);
+                }
+                adb.launch(&device, app.package)
+                    .map_err(|e| format!("自动启动客户端失败：{e}"))?;
+                let mut foreground = false;
+                for _ in 0..20 {
+                    if base.check_foreground(&device.serial).is_ok() {
+                        foreground = true;
+                        break;
+                    }
+                    thread::sleep(std::time::Duration::from_millis(300));
+                }
+                if !foreground {
+                    return Err(format!(
+                        "已请求启动 XXL {}，但未能确认应用进入前台，请检查模拟器画面后重试。",
+                        app.label()
+                    ));
+                }
+            }
         }
+        let capture = match options.capture {
+            Some(Ok(config)) => Some(config),
+            Some(Err(reason)) => return Err(reason),
+            None => None,
+        };
+        let guarded = Adb(CaptureTransport {
+            inner: base,
+            capture,
+        });
         let result = self.execute(&guarded, app);
         match verify() {
             Ok(()) => result,
@@ -1264,6 +1345,43 @@ impl Request {
             Self::Apps(device) => {
                 let apps = profiles::apps(adb, &device);
                 Ok(Response::Apps(device, apps))
+            }
+            Self::Screenshot(device, capture) => {
+                if !adb.devices()?.iter().any(|item| item == &device) {
+                    return Ok(Response::TargetLost("设备已断开或连接身份已变化。".into()));
+                }
+                let outcome = (|| -> Result<ScreenshotOutcome, String> {
+                    let (width, height, png, enhanced) = match capture {
+                        Some(Ok(config)) => {
+                            let frame = mumu_capture::capture_png(&config)?;
+                            (frame.width, frame.height, frame.png, true)
+                        }
+                        Some(Err(reason)) => return Err(reason),
+                        None => {
+                            let frame = adb.quick_screenshot(&device)?;
+                            let png = mumu_capture::encode_bgra_png(
+                                frame.width,
+                                frame.height,
+                                &frame.bgra,
+                            )?;
+                            (frame.width, frame.height, png, false)
+                        }
+                    };
+                    let path =
+                        config_path("startup-screenshot.png").ok_or("无法定位截图保存目录。")?;
+                    if let Some(dir) = path.parent() {
+                        std::fs::create_dir_all(dir)
+                            .map_err(|e| format!("无法创建截图目录：{e}"))?;
+                    }
+                    std::fs::write(&path, png).map_err(|e| format!("无法保存截图：{e}"))?;
+                    Ok(ScreenshotOutcome {
+                        path,
+                        width,
+                        height,
+                        enhanced,
+                    })
+                })();
+                Ok(Response::Screenshot(device, outcome))
             }
             _ => Err("无效的连接请求。".into()),
         }
@@ -1381,6 +1499,7 @@ struct App {
     wallpaper_version: Cell<u32>,
     wallpaper_saved: Cell<bool>,
     ui_transparency: Cell<u8>,
+    startup: RefCell<startup::StartupState>,
     visible_controls: Cell<[bool; CONTROL_LIMIT]>,
     placed: RefCell<Vec<Option<[i32; 4]>>>,
     pending_moves: RefCell<Vec<(usize, HWND, [i32; 4])>>,
@@ -1455,7 +1574,7 @@ pub fn run() -> Result<(), String> {
             hwnd,
             fonts: Cell::new(Fonts::new(scale)),
             scale: Cell::new(scale),
-            tab: Cell::new(0),
+            tab: Cell::new(PAGE_DAILY),
             settings_section: Cell::new(NAV_CONNECTION),
             updates: Updates::default(),
             focus_task: Cell::new(0),
@@ -1478,6 +1597,7 @@ pub fn run() -> Result<(), String> {
             wallpaper_version: Cell::new(0),
             wallpaper_saved: Cell::new(false),
             ui_transparency: Cell::new(load_ui_transparency()),
+            startup: RefCell::new(startup::load_startup()),
             // Every child is created with WS_VISIBLE, so the cache must start true
             // or the first layout would never hide inactive pages.
             visible_controls: Cell::new([true; CONTROL_LIMIT]),
@@ -1738,10 +1858,25 @@ impl App {
                     f.regular
                 }
                 LOG => f.log,
-                DEV_EMPTY | BATTLE_HINT | INFO_HELP => f.small,
+                DEV_EMPTY
+                | BATTLE_HINT
+                | INFO_HELP
+                | startup::ST_HINT
+                | startup::ST_MUMU_HINT
+                | startup::ST_STATUS => f.small,
                 DONE_LABEL => f.label_bold,
-                PATH_LABEL | PORT_LABEL | DEV_LABEL | APP_LABEL | ROLE_LABEL | WALLPAPER_LABEL
-                | OPACITY_LABEL => f.label_bold,
+                PATH_LABEL
+                | PORT_LABEL
+                | DEV_LABEL
+                | APP_LABEL
+                | ROLE_LABEL
+                | WALLPAPER_LABEL
+                | OPACITY_LABEL
+                | startup::ST_CLIENT_LABEL
+                | startup::ST_PROFILE_LABEL
+                | startup::ST_TOUCH_LABEL
+                | startup::ST_MUMU_LABEL
+                | startup::ST_BRIDGE_LABEL => f.label_bold,
                 _ => f.regular,
             };
             SendMessageW(child, WM_SETFONT, handle as usize, 1);
@@ -1779,6 +1914,11 @@ impl App {
             SendMessageW(combo, CB_SETITEMHEIGHT, 0, sp(32) as isize);
             SendMessageW(combo, CB_SETITEMHEIGHT, usize::MAX, sp(28) as isize);
         }
+        for id in startup::STARTUP_COMBOS {
+            let combo = self.control(id);
+            SendMessageW(combo, CB_SETITEMHEIGHT, 0, sp(32) as isize);
+            SendMessageW(combo, CB_SETITEMHEIGHT, usize::MAX, sp(28) as isize);
+        }
         let list = self.control(DEVICES);
         if !list.is_null() {
             SendMessageW(list, LB_SETITEMHEIGHT, 0, sp(DEVICE_ROW) as isize);
@@ -1792,12 +1932,18 @@ impl App {
             SORTIE_CHAPTER,
             SORTIE_STAGE,
             WALLPAPER_PATH,
+            startup::ST_MUMU_PATH,
+            startup::ST_BRIDGE_INDEX,
         ] {
             let hwnd = self.control(id);
             if hwnd.is_null() {
                 continue;
             }
-            let margin = if id == PATH || id == WALLPAPER_PATH {
+            let margin = if id == PATH
+                || id == WALLPAPER_PATH
+                || id == startup::ST_MUMU_PATH
+                || id == startup::ST_BRIDGE_INDEX
+            {
                 10.0
             } else if id == DETAIL_BODY {
                 0.0 // Already inset inside the task card.
@@ -1878,7 +2024,7 @@ impl App {
             (RESTORE_RESOURCES, w!("BUTTON"), "恢复内置资源", button),
             (CONNECTION_STATUS, w!("STATIC"), "请确认 ADB 路径后刷新设备列表。", SS_NOPREFIX),
             (WALLPAPER_TITLE, w!("STATIC"), "界面壁纸", 0),
-            (AUTO_DETECT, w!("BUTTON"), "自动检测 MuMu", button),
+            (AUTO_DETECT, w!("BUTTON"), "自动检测连接", button),
             (PATH, w!("EDIT"), "", edit),
             (PORT, w!("COMBOBOX"), "", port_combo),
             (CONNECT, w!("BUTTON"), "连接端口", button),
@@ -1949,7 +2095,7 @@ impl App {
             (DONE_LABEL, w!("COMBOBOX"), "", dropdown),
             (TASKS_TITLE, w!("STATIC"), "任务列表", 0),
             (PANEL_TITLE, w!("STATIC"), "任务设置 · 登录", 0),
-            (PANEL_DESC, w!("STATIC"), LOGIN_DESC, SS_NOPREFIX),
+            (PANEL_DESC, w!("STATIC"), STARTUP_DESC, SS_NOPREFIX),
             (DEV_LABEL, w!("STATIC"), "执行设备", 0),
             (SETTINGS_TITLE, w!("STATIC"), "连接设置", 0),
             (SETTINGS_HELP_TITLE, w!("STATIC"), "使用说明", 0),
@@ -1985,8 +2131,29 @@ impl App {
             (OPACITY_LIGHT, w!("BUTTON"), "25%", button),
             (OPACITY_MEDIUM, w!("BUTTON"), "50%", button),
             (OPACITY_HIGH, w!("BUTTON"), "75%", button),
+            (startup::ST_HINT, w!("STATIC"), "", SS_NOPREFIX),
+            (startup::ST_TAB_GENERAL, w!("BUTTON"), "常规设置", button),
+            (startup::ST_TAB_ADVANCED, w!("BUTTON"), "高级设置", button),
+            (startup::ST_CLIENT_LABEL, w!("STATIC"), "客户端类型", 0),
+            (startup::ST_CLIENT, w!("COMBOBOX"), "", dropdown),
+            (startup::ST_LAUNCH, w!("BUTTON"), "启动客户端", button),
+            (startup::ST_PROFILE_LABEL, w!("STATIC"), "连接配置", 0),
+            (startup::ST_PROFILE, w!("COMBOBOX"), "", dropdown),
+            (startup::ST_TOUCH_LABEL, w!("STATIC"), "触控模式", 0),
+            (startup::ST_TOUCH, w!("COMBOBOX"), "", dropdown),
+            (startup::ST_ENHANCE, w!("BUTTON"), "启用 MuMu 截屏增强", button),
+            (startup::ST_MUMU_LABEL, w!("STATIC"), "MuMu 安装路径", 0),
+            (startup::ST_MUMU_PATH, w!("EDIT"), "", edit),
+            (startup::ST_MUMU_BROWSE, w!("BUTTON"), "选择", button),
+            (startup::ST_BRIDGE, w!("BUTTON"), "MuMu 网络桥接模式", button),
+            (startup::ST_BRIDGE_LABEL, w!("STATIC"), "网桥实例序号", 0),
+            (startup::ST_BRIDGE_INDEX, w!("EDIT"), "", edit),
+            (startup::ST_SCREENSHOT, w!("BUTTON"), "截图测试", button),
+            (startup::ST_REPORT, w!("BUTTON"), "作战日报", button),
+            (startup::ST_STATUS, w!("STATIC"), "就绪。", SS_NOPREFIX),
+            (startup::ST_MUMU_HINT, w!("STATIC"), "", SS_NOPREFIX),
         ];
-        let remove = (REMOVE_TASK..CONTROL_LIMIT).map(|id| (id, w!("BUTTON"), "移除", button));
+        let remove = (REMOVE_TASK..TASK_END).map(|id| (id, w!("BUTTON"), "移除", button));
         for (id, class, text, style) in items.into_iter().chain(remove) {
             let child = CreateWindowExW(
                 0,
@@ -2010,12 +2177,22 @@ impl App {
                     id,
                     PORT | ADD_TASK | INSTANCE | APPLICATION | ROLE | DONE_LABEL
                 )
+                || startup::STARTUP_COMBOS.contains(&id)
             {
                 self.attach_widget(child, id);
             }
         }
         self.apply_fonts();
         self.apply_metrics();
+        self.init_startup();
+        self.set(
+            AUTO_DETECT,
+            if self.tab.get() == PAGE_DAILY {
+                "自动检测连接"
+            } else {
+                "自动检测 MuMu"
+            },
+        );
         self.init_picker();
         self.init_completion()?;
         self.init_updates();
@@ -2091,13 +2268,38 @@ impl App {
             visible[PANEL_DESC] = true;
             if self.focus_task.get() == 0 {
                 for id in [
-                    DEV_LABEL, PATH_LABEL, PATH, BROWSE, PORT_LABEL, PORT, CONNECT, REFRESH,
-                    DIAGNOSE,
+                    startup::ST_HINT,
+                    startup::ST_TAB_GENERAL,
+                    startup::ST_TAB_ADVANCED,
+                    startup::ST_SCREENSHOT,
+                    startup::ST_REPORT,
+                    startup::ST_STATUS,
+                    startup::ST_CLIENT_LABEL,
+                    startup::ST_CLIENT,
+                    startup::ST_LAUNCH,
+                    AUTO_DETECT,
+                    startup::ST_PROFILE_LABEL,
+                    startup::ST_PROFILE,
+                    PATH_LABEL,
+                    PATH,
+                    BROWSE,
+                    PORT_LABEL,
+                    PORT,
+                    CONNECT,
+                    REFRESH,
+                    startup::ST_TOUCH_LABEL,
+                    startup::ST_TOUCH,
+                    startup::ST_ENHANCE,
+                    startup::ST_MUMU_LABEL,
+                    startup::ST_MUMU_PATH,
+                    startup::ST_MUMU_BROWSE,
+                    startup::ST_BRIDGE,
+                    startup::ST_BRIDGE_LABEL,
+                    startup::ST_BRIDGE_INDEX,
+                    startup::ST_MUMU_HINT,
                 ] {
                     visible[id] = true;
                 }
-                visible[DEVICES] = true;
-                visible[DEV_EMPTY] = self.devices.borrow().is_empty();
             } else if self.focus_task.get() != NO_TASK {
                 visible[DETAIL_BODY] = true;
                 if self.focus_task.get() == UPDATE_INDEX {
@@ -2288,6 +2490,14 @@ impl App {
     unsafe fn set_tab(&self, tab: u8) {
         let previous = self.tab.get();
         self.tab.set(tab.min(PAGE_SETTINGS));
+        self.set(
+            AUTO_DETECT,
+            if self.tab.get() == PAGE_DAILY {
+                "自动检测连接"
+            } else {
+                "自动检测 MuMu"
+            },
+        );
         if self.tab.get() == PAGE_BATTLE {
             self.refresh_sortie_detail();
         }
@@ -2296,6 +2506,7 @@ impl App {
                 InvalidateRect(self.control(id), ptr::null(), 0);
             }
         }
+        InvalidateRect(self.control(AUTO_DETECT), ptr::null(), 1);
         self.layout();
         self.enable_actions();
     }
@@ -2527,6 +2738,10 @@ impl App {
         }
     }
 
+    fn startup_panel_active(&self) -> bool {
+        self.tab.get() == PAGE_DAILY && self.focus_task.get() == 0
+    }
+
     unsafe fn place(&self, id: usize, b: B4) {
         self.move_control(id, sp(b.x), sp(b.y), sp(b.w), sp(b.h));
     }
@@ -2564,7 +2779,8 @@ impl App {
     }
 
     unsafe fn place_topbar(&self, w: i32) {
-        let width = (w - 48 - 3 * 8) / 4;
+        let count = TABS.len() as i32;
+        let width = (w - 48 - (count - 1) * 8) / count;
         for (i, id) in TABS.into_iter().enumerate() {
             self.place(
                 id,
@@ -2733,14 +2949,10 @@ impl App {
             h: (height as f32 / self.scale.get()).ceil() as i32,
         };
         let mut y = desc.bottom() + 12;
-        let h = if self.focus_task.get() == 0 {
-            // The instance row and the app/role row sit above the device list.
-            y += 66;
-            let rows = ((g.path_box.y - 8 - y - 2 * DEVICE_PAD) / DEVICE_ROW).max(1);
-            rows * DEVICE_ROW + 2 * DEVICE_PAD
-        } else {
-            g.middle.bottom() - 12 - y
-        };
+        if self.focus_task.get() == 0 {
+            y = desc.bottom() + 8;
+        }
+        let h = g.middle.bottom() - 12 - y;
         (desc, B4 { y, h, ..desc })
     }
 
@@ -2762,25 +2974,7 @@ impl App {
         let (desc, content) = self.task_panel(&g);
         self.place(PANEL_DESC, desc);
         if self.focus_task.get() == 0 {
-            self.place_picker(content, true);
-            self.place_devices(content);
-            for (id, field) in [(PATH_LABEL, g.path_box), (PORT_LABEL, g.port_box)] {
-                self.place(
-                    id,
-                    B4 {
-                        x: desc.x,
-                        y: field.y + 8,
-                        w: 68,
-                        h: 20,
-                    },
-                );
-            }
-            self.place(PATH, g.path_box.inset(10, 4));
-            self.place(BROWSE, g.browse);
-            self.place_port(g.port_box);
-            self.place(CONNECT, g.connect);
-            self.place(REFRESH, g.refresh);
-            self.place(DIAGNOSE, g.diagnose);
+            self.layout_startup_panel(content);
         } else {
             let inner = content.inset(10, 10);
             if self.focus_task.get() == UPDATE_INDEX {
@@ -3068,7 +3262,8 @@ impl App {
         let proc = if matches!(
             id,
             PORT | ADD_TASK | INSTANCE | APPLICATION | ROLE | DONE_LABEL
-        ) {
+        ) || startup::STARTUP_COMBOS.contains(&id)
+        {
             combo_proc
         } else {
             button_proc
@@ -3088,9 +3283,12 @@ impl App {
                 self.paint_child_scene(hdc, child);
             }
             let fg = match id {
-                DONE_LABEL | RUN_STATUS | CONNECTION_STATUS | PROGRAM_STATUS | RESOURCES_STATUS => {
-                    ACCENT_DEEP
-                }
+                DONE_LABEL
+                | RUN_STATUS
+                | CONNECTION_STATUS
+                | PROGRAM_STATUS
+                | RESOURCES_STATUS
+                | startup::ST_STATUS => ACCENT_DEEP,
                 HEADER | TASKS_TITLE | PANEL_TITLE | SETTINGS_TITLE | SETTINGS_HELP_TITLE
                 | REPORT_TITLE | WALLPAPER_TITLE | NAV_TITLE | BATTLE_TITLE | UPDATES_TITLE
                 | PROGRAM_TITLE | RESOURCES_TITLE => INK,
@@ -3103,7 +3301,12 @@ impl App {
                 | OPACITY_LABEL
                 | PANEL_DESC
                 | SETTINGS_HELP
-                | SORTIE_TARGET_CAPTION => INK_2,
+                | SORTIE_TARGET_CAPTION
+                | startup::ST_CLIENT_LABEL
+                | startup::ST_PROFILE_LABEL
+                | startup::ST_TOUCH_LABEL
+                | startup::ST_MUMU_LABEL
+                | startup::ST_BRIDGE_LABEL => INK_2,
                 _ => MUTED,
             };
             let fg = readable(fg, self.ui_transparency.get());
@@ -3144,10 +3347,10 @@ impl App {
         if item.CtlType == ODT_LISTBOX_RAW && item.CtlID as usize == DEVICES {
             item.itemHeight = sp(DEVICE_ROW) as u32;
         } else if item.CtlType == ODT_COMBOBOX_RAW
-            && matches!(
+            && (matches!(
                 item.CtlID as usize,
                 INSTANCE | APPLICATION | ROLE | DONE_LABEL | PORT | ADD_TASK
-            )
+            ) || startup::STARTUP_COMBOS.contains(&(item.CtlID as usize)))
         {
             item.itemHeight = sp(32) as u32;
         }
@@ -3211,6 +3414,9 @@ impl App {
         let checked = self.daily.selected().count() as u8;
         let key = (
             match self.tab.get() {
+                PAGE_DAILY if self.focus_task.get() == 0 => {
+                    500 + self.startup.borrow().paint_key() as usize
+                }
                 PAGE_DAILY => 0,
                 PAGE_BATTLE => 1,
                 PAGE_TOOLS => self.info.tab.get(),
@@ -3571,13 +3777,6 @@ impl App {
                     Some((INNER_BG, 255)),
                     Some((HAIRLINE, 255, 1.0)),
                 );
-                gp_round_rect(
-                    gp,
-                    rect_of(g.path_box),
-                    10.0,
-                    Some((INNER_BG, 255)),
-                    Some((HAIRLINE, 255, 1.0)),
-                );
             } else if focus != NO_TASK {
                 gp_round_rect(
                     gp,
@@ -3642,7 +3841,7 @@ impl App {
             DT_CENTER | DT_VCENTER | DT_SINGLELINE,
         );
         if focus == 0 {
-            self.paint_port(hdc, g.port_box);
+            self.paint_startup_panel(hdc, content);
         }
     }
 
@@ -3887,7 +4086,8 @@ impl App {
         if matches!(
             id,
             DEVICES | PORT | INSTANCE | APPLICATION | ROLE | DONE_LABEL | ADD_TASK
-        ) {
+        ) || startup::STARTUP_COMBOS.contains(&id)
+        {
             FillRect(ds.hDC, &(*item).rcItem, cached_brush(INNER_BG) as HBRUSH);
             if ds.itemID == u32::MAX {
                 return;
@@ -3896,7 +4096,9 @@ impl App {
                 self.draw_instance(ds);
                 return;
             }
-            if matches!(id, PORT | ADD_TASK | APPLICATION | ROLE | DONE_LABEL) {
+            if matches!(id, PORT | ADD_TASK | APPLICATION | ROLE | DONE_LABEL)
+                || startup::STARTUP_COMBOS.contains(&id)
+            {
                 self.draw_combo_option(ds);
                 return;
             }
@@ -3907,13 +4109,16 @@ impl App {
             self.draw_list_item(ds);
         } else if INFO_TABS.contains(&id) {
             self.draw_info_tab(ds, id);
-        } else if TABS.contains(&id) {
+        } else if TABS.contains(&id)
+            || id == startup::ST_TAB_GENERAL
+            || id == startup::ST_TAB_ADVANCED
+        {
             self.draw_tab_item(ds, id);
         } else if SETTINGS_NAV.contains(&id) {
             self.draw_settings_nav(ds, id);
         } else if id == CHECK_LOGIN || CHECK_TASKS.contains(&id) {
             self.draw_check_item(ds, id);
-        } else if (REMOVE_TASK..CONTROL_LIMIT).contains(&id) {
+        } else if (REMOVE_TASK..TASK_END).contains(&id) {
             let enabled = ds.itemState & ODS_DISABLED_RAW == 0;
             let color = if !enabled {
                 DISABLED_TEXT
@@ -3932,6 +4137,7 @@ impl App {
             }
         } else if id == AUTO_DETECT
             || MARKET_OPTION_IDS.contains(&id)
+            || startup::STARTUP_CHECKS.contains(&id)
             || UPDATE_OPTIONS.contains(&id)
             || id == INFO_CURRENT
         {
@@ -3944,7 +4150,7 @@ impl App {
         let focusable = !(id == DEVICES
             || id == CHECK_LOGIN
             || CHECK_TASKS.contains(&id)
-            || (REMOVE_TASK..CONTROL_LIMIT).contains(&id));
+            || (REMOVE_TASK..TASK_END).contains(&id));
         if focusable && ds.hwndItem == GetFocus() {
             let gp = gfx(ds.hDC);
             if !gp.is_null() {
@@ -3983,25 +4189,22 @@ impl App {
         if ds.itemID == u32::MAX {
             return;
         }
-        let selected = match id {
-            TAB_DAILY => self.tab.get() == PAGE_DAILY,
-            TAB_BATTLE => self.tab.get() == PAGE_BATTLE,
-            TAB_TOOLS => self.tab.get() == PAGE_TOOLS,
-            _ => self.tab.get() == PAGE_SETTINGS,
+        let (selected, kind, iconed) = match id {
+            TAB_DAILY => (self.tab.get() == PAGE_DAILY, 0, true),
+            TAB_BATTLE => (self.tab.get() == PAGE_BATTLE, 1, true),
+            TAB_TOOLS => (self.tab.get() == PAGE_TOOLS, 2, true),
+            startup::ST_TAB_GENERAL => (self.startup_panel_active(), 0, false),
+            startup::ST_TAB_ADVANCED => (false, 0, false),
+            _ => (self.tab.get() == PAGE_SETTINGS, 3, true),
         };
-        let pressed = ds.itemState & ODS_SELECTED_RAW != 0;
-        let hovered = hover_id() == id;
+        let disabled = ds.itemState & ODS_DISABLED_RAW != 0;
+        let pressed = !disabled && ds.itemState & ODS_SELECTED_RAW != 0;
+        let hovered = !disabled && hover_id() == id;
         let label = self.text(id);
-        let kind = match id {
-            TAB_DAILY => 0,
-            TAB_BATTLE => 1,
-            TAB_TOOLS => 2,
-            _ => 3,
-        };
         let face = self.fonts().semibold;
         let tw = text_width(hdc, &label, face);
-        let icon_w = 16;
-        let gap = 8;
+        let icon_w = if iconed { 16 } else { 0 };
+        let gap = if iconed { 8 } else { 0 };
         let total = icon_w + gap + tw;
         let pill = RECT {
             left: rect.left + 5,
@@ -4009,7 +4212,9 @@ impl App {
             right: rect.right - 5,
             bottom: rect.bottom - 5,
         };
-        let color = if selected {
+        let color = if disabled {
+            DISABLED_TEXT
+        } else if selected {
             ACCENT
         } else if hovered {
             INK
@@ -4018,7 +4223,7 @@ impl App {
         };
         let gp = gfx(hdc);
         if !gp.is_null() {
-            if selected {
+            if selected && !disabled {
                 gp_shadow(gp, pill, 11.0, 14);
                 gp_round_rect(
                     gp,
@@ -4034,7 +4239,9 @@ impl App {
             }
             let sx = (rect.left + rect.right - total) / 2;
             let iy = (rect.top + rect.bottom) / 2 - 1 - icon_w / 2;
-            gp_icon(gp, kind, sx, iy, icon_w, color, 1.7);
+            if iconed && !disabled {
+                gp_icon(gp, kind, sx, iy, icon_w, color, 1.7);
+            }
             GdipDeleteGraphics(gp);
         }
         draw_text(
@@ -4046,7 +4253,13 @@ impl App {
                 right: rect.right,
                 bottom: rect.bottom - 4,
             },
-            if selected { ACCENT_DEEP } else { color },
+            if disabled {
+                DISABLED_TEXT
+            } else if selected {
+                ACCENT_DEEP
+            } else {
+                color
+            },
             face,
             DT_LEFT | DT_VCENTER | DT_SINGLELINE,
         );
@@ -4202,14 +4415,14 @@ impl App {
         let supported = task_index(id).is_some_and(|i| RUNNABLE_TASKS.contains(&i));
         let checked = supported && check_state(id);
         let focused = task_index(id) == Some(self.focus_task.get());
+        let pressing = task_index(id).is_some_and(|i| self.daily.pressing(i));
         let dragging = task_index(id).is_some_and(|i| self.daily.moving(i));
         let full = self.text(id);
         let (base, badge) = full.split_once(" · ").unwrap_or((full.as_str(), ""));
-        let grip = enabled;
-        let text_right = rect.right - if supported { 6 } else { 52 } - if grip { 26 } else { 0 };
+        let text_right = rect.right - if supported { 6 } else { 52 };
         let fg = if !enabled {
             MUTED
-        } else if focused || dragging {
+        } else if focused || pressing || dragging {
             INK
         } else {
             INK_2
@@ -4225,7 +4438,29 @@ impl App {
                 right: rect.right - 2,
                 bottom: rect.bottom - 2,
             };
-            if focused {
+            if pressing {
+                // Held state: a stronger fill and border than the normal selected row.
+                gp_shadow(gp, row, 10.0, 18);
+                gp_round_rect(
+                    gp,
+                    row,
+                    10.0,
+                    Some((ACCENT_LINE, 255)),
+                    Some((ACCENT, 255, 1.8)),
+                );
+                gp_round_rect(
+                    gp,
+                    RECT {
+                        left: row.left + 1,
+                        right: row.left + 5,
+                        top: row.top + 8,
+                        bottom: row.bottom - 8,
+                    },
+                    1.8,
+                    Some((ACCENT, 255)),
+                    None,
+                );
+            } else if focused {
                 gp_shadow(gp, row, 10.0, 12);
                 gp_round_rect(
                     gp,
@@ -4273,29 +4508,9 @@ impl App {
             if keyboard {
                 gp_round_rect(gp, row, 10.0, None, Some((ACCENT, 190, 1.5)));
             }
-            if grip {
-                let gx = rect.right - 15;
-                let dot = if dragging { ACCENT_DEEP } else { MUTED };
-                for row in 0..3 {
-                    for dx in [-3, 3] {
-                        let dy = (row - 1) * 5;
-                        gp_ellipse(
-                            gp,
-                            RECT {
-                                left: gx + dx - 1,
-                                top: cy + dy - 1,
-                                right: gx + dx + 2,
-                                bottom: cy + dy + 2,
-                            },
-                            Some((dot, 255)),
-                            None,
-                        );
-                    }
-                }
-            }
             GdipDeleteGraphics(gp);
         }
-        let face = if focused || dragging {
+        let face = if focused || pressing || dragging {
             self.fonts().semibold
         } else {
             self.fonts().regular
@@ -4316,7 +4531,7 @@ impl App {
         if !supported {
             let tw = text_width(hdc, badge, self.fonts().small);
             let sw = (tw + 16).clamp(40, 56);
-            let bx = rect.right - 10 - sw - if grip { 22 } else { 0 };
+            let bx = rect.right - 10 - sw;
             let pill = RECT {
                 left: bx,
                 top: cy - 10,
@@ -4879,6 +5094,23 @@ impl App {
         {
             self.set_enabled(id, idle);
         }
+        for id in startup::STARTUP_COMBOS {
+            self.set_enabled(id, idle);
+        }
+        for id in startup::STARTUP_CHECKS {
+            self.set_enabled(id, idle);
+        }
+        for id in [
+            startup::ST_MUMU_PATH,
+            startup::ST_MUMU_BROWSE,
+            startup::ST_BRIDGE_INDEX,
+            startup::ST_SCREENSHOT,
+            startup::ST_REPORT,
+            startup::ST_TAB_GENERAL,
+        ] {
+            self.set_enabled(id, idle);
+        }
+        self.set_enabled(startup::ST_TAB_ADVANCED, false);
         self.set_enabled(WALLPAPER_BROWSE, idle);
         self.set_enabled(
             WALLPAPER_CLEAR,
@@ -4958,6 +5190,9 @@ impl App {
 
     unsafe fn connection_feedback(&self, message: &str) {
         self.set(CONNECTION_STATUS, message);
+        if self.startup_panel_active() {
+            self.set(startup::ST_STATUS, message);
+        }
         self.append_log(message);
     }
 
@@ -5077,6 +5312,28 @@ impl App {
             (TAB_BATTLE, 0) => self.set_tab(PAGE_BATTLE),
             (TAB_TOOLS, 0) => self.set_tab(PAGE_TOOLS),
             (TAB_SETTINGS, 0) => self.set_tab(PAGE_SETTINGS),
+            (
+                startup::ST_CLIENT | startup::ST_PROFILE | startup::ST_TOUCH,
+                CBN_SELCHANGE | CBN_SELENDOK,
+            ) => {
+                if event == CBN_SELENDOK
+                    || SendMessageW(self.control(id), CB_GETDROPPEDSTATE, 0, 0) == 0
+                {
+                    match id {
+                        startup::ST_CLIENT => self.startup_client_changed(),
+                        startup::ST_PROFILE => self.startup_profile_changed(),
+                        _ => self.startup_touch_changed(),
+                    }
+                }
+            }
+            (startup::ST_LAUNCH | startup::ST_ENHANCE | startup::ST_BRIDGE, 0) => {
+                self.startup_toggle(id)
+            }
+            (startup::ST_MUMU_PATH, EN_CHANGE) => self.startup_mumu_path_changed(),
+            (startup::ST_BRIDGE_INDEX, EN_CHANGE) => self.startup_bridge_index_changed(),
+            (startup::ST_MUMU_BROWSE, 0) => self.startup_choose_mumu(),
+            (startup::ST_SCREENSHOT, 0) => self.startup_screenshot(),
+            (startup::ST_REPORT, 0) => self.startup_report(),
             (id, 0)
                 if UPDATE_OPTIONS.contains(&id)
                     && self.tab.get() == PAGE_DAILY
@@ -5258,6 +5515,8 @@ impl App {
                     self.connection_feedback(
                         "自动检测已关闭。请确认 ADB 路径后刷新，或手动连接端口。",
                     );
+                } else if self.startup_panel_active() {
+                    self.refresh_mumu();
                 } else if self.manual_path.get()
                     || !self.text(PORT).is_empty()
                     || self.selected().is_some()
@@ -5539,6 +5798,13 @@ impl App {
                 "运行任务“香肠伯”：{}（免费掷骰拼一波领取一次体力，最长等待 120 秒）",
                 d.serial
             ),
+            Request::Screenshot(d, capture) => {
+                if matches!(capture, Some(Ok(_))) {
+                    format!("正在通过 MuMu 截屏增强测试 {} 的截图…", d.serial)
+                } else {
+                    format!("正在通过 ADB 测试 {} 的截图…", d.serial)
+                }
+            }
         };
 
         let auto_detect = check_state(AUTO_DETECT);
@@ -5559,6 +5825,8 @@ impl App {
         self.append_log(&start_msg);
         let adb = Adb(Program(program));
         let target = self.active.borrow().as_ref().map(|run| run.app);
+        let target_device = request.task_device().cloned().or_else(|| self.selected());
+        let options = self.startup_run_options(target_device.as_ref());
         let (send, receive) = mpsc::channel();
         if SetTimer(self.hwnd, TIMER, 40, None) == 0 {
             self.queue.borrow_mut().clear();
@@ -5587,7 +5855,7 @@ impl App {
         // A dropped receiver discards the result. No HWND or pointer crosses threads.
         if thread::Builder::new()
             .spawn(move || {
-                let _ = send.send(request.run(adb, auto_detect, target));
+                let _ = send.send(request.run(adb, auto_detect, target, options));
             })
             .is_err()
         {
@@ -5911,6 +6179,26 @@ impl App {
                         }
                     }
                 }
+                Ok(Response::Screenshot(d, outcome)) => match outcome {
+                    Ok(outcome) => {
+                        let mode = if outcome.enhanced {
+                            "MuMu 截屏增强"
+                        } else {
+                            "ADB"
+                        };
+                        self.startup_feedback(&format!(
+                            "截图测试成功（{mode}）：{}×{}，已保存到 {}。",
+                            outcome.width,
+                            outcome.height,
+                            outcome.path.display()
+                        ));
+                        self.append_log(&format!("已对设备 {} 执行截图测试（{mode}）。", d.serial));
+                    }
+                    Err(error) => {
+                        failed = true;
+                        self.startup_feedback(&format!("截图测试失败：{error}"));
+                    }
+                },
                 _ => {
                     failed = true;
                     self.append_log("选择已变化，上一条结果已丢弃。");
@@ -6045,6 +6333,17 @@ impl App {
             self.append_log(hint);
         }
         self.layout();
+        if self.startup_panel_active() && self.selected().is_none() {
+            let position = self
+                .devices
+                .borrow()
+                .iter()
+                .position(|d| d.state == "device");
+            if let Some(position) = position {
+                SendMessageW(self.control(DEVICES), LB_SETCURSEL, position, 0);
+                self.select_device();
+            }
+        }
     }
 }
 

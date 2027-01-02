@@ -1,13 +1,15 @@
 //! Select an installed XXL app independently of its local, user-assigned role.
 
 use crate::adb::{Adb, Device, Transport};
-use crate::login::{OFFLINE_PACKAGE, PACKAGE};
+pub use crate::login::{OFFLINE_PACKAGE, PACKAGE};
 use crate::ports::Instance;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 pub const OFFPLUS_PACKAGE: &str = "com.nightfun.xxl.offplus";
-const SUPPORTED: [&str; 3] = [PACKAGE, OFFLINE_PACKAGE, OFFPLUS_PACKAGE];
+/// 国际服（Google Play）包名；尚未在真机验证。
+pub const GLOBAL_PACKAGE: &str = "com.megagames.xxlwoofia";
+const SUPPORTED: [&str; 4] = [PACKAGE, OFFLINE_PACKAGE, OFFPLUS_PACKAGE, GLOBAL_PACKAGE];
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -36,9 +38,10 @@ pub struct GameApp {
 impl GameApp {
     pub fn label(self) -> &'static str {
         match self.package {
-            PACKAGE => "正式版",
+            PACKAGE => "官服",
             OFFLINE_PACKAGE => "离线版",
             OFFPLUS_PACKAGE => "offplus",
+            GLOBAL_PACKAGE => "国际服",
             _ => "未知应用",
         }
     }
@@ -112,7 +115,6 @@ pub fn apps<T: Transport>(adb: &Adb<T>, device: &Device) -> Result<Vec<GameApp>,
         "packages",
         "--user",
         &user.to_string(),
-        "nightfun",
     ])?;
     let apps = installed(user, &packages);
     if apps.is_empty() {
