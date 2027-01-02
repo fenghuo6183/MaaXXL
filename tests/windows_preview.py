@@ -40,6 +40,10 @@ U.GetWindowLongW.argtypes = [W.HWND, C.c_int]
 U.GetWindowLongW.restype = W.LONG
 U.IsWindowVisible.argtypes = [W.HWND]
 U.IsWindowVisible.restype = W.BOOL
+U.IsIconic.argtypes = [W.HWND]
+U.IsIconic.restype = W.BOOL
+U.ShowWindow.argtypes = [W.HWND, C.c_int]
+U.ShowWindow.restype = W.BOOL
 U.IsWindowEnabled.argtypes = [W.HWND]
 U.IsWindowEnabled.restype = W.BOOL
 U.GetWindowTextW.argtypes = [W.HWND, W.LPWSTR, C.c_int]
@@ -301,17 +305,27 @@ def check_visible_layout(label):
 
 def screenshot(name):
     time.sleep(0.08)
+    if U.IsIconic(window):
+        U.ShowWindow(window, 4)  # SW_SHOWNOACTIVATE: restore our own preview window without focus theft.
+        wait(lambda: not U.IsIconic(window), f"{name} window restored", 3)
     assert U.RedrawWindow(window, None, None, 0x185)  # invalidate, erase, children, now
     C.windll.dwmapi.DwmFlush()
+    grab_errors = []
     def read_client():
         try:
             return ImageGrab.grab(window=window)
-        except OSError:
+        except OSError as exc:
+            grab_errors[:] = [repr(exc)]
             if not U.IsWindow(window) or not U.IsWindowVisible(window):
                 raise
+            if U.IsIconic(window):
+                U.ShowWindow(window, 4)
             C.windll.dwmapi.DwmFlush()
             return None
-    image = wait(read_client, f"native screenshot {name}", 3)
+    try:
+        image = wait(read_client, f"native screenshot {name}", 3)
+    except AssertionError as exc:
+        raise AssertionError(f"{exc}; iconic={bool(U.IsIconic(window))}; grab={grab_errors[-1] if grab_errors else 'none'}") from exc
     image.save(ART / name)
     colors = image.convert("RGB").getcolors(4_000_000) or []
     assert len(colors) > 20, (name, len(colors))
@@ -845,6 +859,9 @@ RUN_STATUS = 304
 
 def task_pointer(i, checkbox=False):
     """Target the visible name or the separate check area within one native row."""
+    if U.IsIconic(window):
+        U.ShowWindow(window, 4)
+        wait(lambda: not U.IsIconic(window), "pointer window restored", 3)
     cid = TASKS[i]
     assert visible(cid)
     x1, y1, x2, y2 = client_rect(cid)
@@ -855,6 +872,11 @@ def task_pointer(i, checkbox=False):
         # Windows routes input over disabled children to their parent.
         target = window
         x, y = x + x1, y + y1
+    if checkbox and target != window:
+        # BM_CLICK toggles the check box without racing a queued physical mouse move
+        # against the default BUTTON's SetCapture between separate DOWN and UP messages.
+        send(cid, BM_CLICK)
+        return
     point = (y << 16) | x
     U.SendMessageW(target, 0x201, 1, point)
     if not checkbox and target != window:
@@ -2496,9 +2518,12 @@ def test(adb, appdata):
     assert send(CHECK_SORTIE, BM_GETCHECK) == 1
     log_has("已勾选“出击”。")
     assert enabled(LOGIN)
-    detail = read(DETAIL_BODY)
+    detail = wait(
+        lambda: read(DETAIL_BODY) if "当前模式：活动" in read(DETAIL_BODY) else "",
+        "sortie activity detail",
+    )
     for needle in ["当前模式：活动", "出包-4", "速通", "补充能量至满"]:
-        assert needle in detail, needle
+        assert needle in detail, (needle, detail)
     for i, label in zip(SORTIE_MODES, SORTIE_LABELS):
         assert visible(i) and enabled(i) and ctrl_text(i) == label, (i, ctrl_text(i))
     assert visible(SORTIE_ACTION) and ctrl_text(SORTIE_ACTION) == "仅运行出击"
