@@ -12,7 +12,7 @@ type Point = (u32, u32);
 
 /// All regions use the portrait 720 × 1280 reference canvas. No device coordinates
 /// or action targets leave this module.
-struct Marker {
+pub(super) struct Marker {
     image: Frame,
     // Sparse prefilter only. Every surviving candidate is checked on all pixels.
     probes: Vec<(usize, [u8; 3])>,
@@ -20,7 +20,7 @@ struct Marker {
 }
 
 impl Marker {
-    fn new(image: Frame, rms: u32) -> Self {
+    pub(super) fn new(image: Frame, rms: u32) -> Self {
         let mut probes = Vec::new();
         for y in (1..image.height).step_by(6) {
             for x in (1..image.width).step_by(6) {
@@ -71,7 +71,7 @@ impl Marker {
 
     /// RGB RMS retains brightness. Normalized correlation alone accepts the same
     /// icon behind a modal. Search every offset, including both ROI edges.
-    fn locate(&self, frame: &Frame, region: Region) -> Option<Point> {
+    pub(super) fn locate(&self, frame: &Frame, region: Region) -> Option<Point> {
         self.locate_with_rms(frame, region, self.rms)
     }
 
@@ -212,7 +212,12 @@ pub enum SettlementState {
     Unavailable,
 }
 
-fn color_count(frame: &Frame, [x, y, w, h]: Region, low: [u8; 3], high: [u8; 3]) -> usize {
+pub(super) fn color_count(
+    frame: &Frame,
+    [x, y, w, h]: Region,
+    low: [u8; 3],
+    high: [u8; 3],
+) -> usize {
     let mut count = 0;
     for row in y..y + h {
         let start = ((row * 720 + x) * 4) as usize;
@@ -231,14 +236,14 @@ struct Ends {
 }
 
 impl Ends {
-    fn aligned(&self, f: &Frame, min_span: u32) -> bool {
-        let Some((x1, y1)) = self.left.locate(f, [363, 1178, 50, 67]) else {
-            return false;
-        };
-        let Some((x2, y2)) = self.right.locate(f, [493, 1178, 50, 67]) else {
-            return false;
-        };
-        (min_span..=132).contains(&(x2 - x1)) && y1.abs_diff(y2) <= 2
+    fn center(&self, f: &Frame) -> Option<Point> {
+        let (x1, y1) = self.left.locate(f, [363, 1178, 50, 67])?;
+        let (x2, y2) = self.right.locate(f, [493, 1178, 50, 67])?;
+        // The native cultivation control spans 127 px between corners.
+        ((127..=132).contains(&(x2 - x1)) && y1.abs_diff(y2) <= 2).then_some((
+            (x1 + x2 + self.right.image.width) / 2,
+            (y1 + y2 + self.left.image.height) / 2,
+        ))
     }
 }
 
@@ -282,8 +287,7 @@ pub struct PetVision {
     empty_dark: Marker,
     cleaning: Option<Marker>,
     maxed: Option<Marker>,
-    gold: Ends,
-    gray: Ends,
+    button: SettlementButton,
     previous: Option<ListEvidence>,
 }
 
@@ -319,26 +323,7 @@ impl PetVision {
                 decode(crate::resources::template("guild/nav_back.png")?)?,
                 17,
             ),
-            gold: Ends {
-                left: Marker::new(
-                    decode(crate::resources::template("guild/claim_gold_left.png")?)?,
-                    14,
-                ),
-                right: Marker::new(
-                    decode(crate::resources::template("guild/claim_gold_right.png")?)?,
-                    14,
-                ),
-            },
-            gray: Ends {
-                left: Marker::new(
-                    decode(crate::resources::template("guild/claim_gray_left.png")?)?,
-                    18,
-                ),
-                right: Marker::new(
-                    decode(crate::resources::template("guild/claim_gray_right.png")?)?,
-                    19,
-                ),
-            },
+            button: SettlementButton::load()?,
             previous: None,
         })
     }
@@ -417,7 +402,10 @@ impl PetVision {
         let rooms = std::array::from_fn(|i| self.room(frame, i, locks[i].is_some()));
         let observation = PetObservation {
             page: PetPage::List,
-            settlement: self.settlement(frame),
+            settlement: self
+                .button
+                .locate(frame)
+                .map_or(SettlementState::Unknown, |(state, _)| state),
             rooms,
         };
         Some(ListEvidence {
@@ -465,17 +453,49 @@ impl PetVision {
             _ => RoomState::Unknown,
         }
     }
+}
 
-    fn settlement(&self, f: &Frame) -> SettlementState {
+pub(super) struct SettlementButton {
+    gold: Ends,
+    gray: Ends,
+}
+
+impl SettlementButton {
+    pub(super) fn load() -> Result<Self, String> {
+        Ok(Self {
+            gold: Ends {
+                left: Marker::new(
+                    decode(crate::resources::template("guild/claim_gold_left.png")?)?,
+                    21,
+                ),
+                right: Marker::new(
+                    decode(crate::resources::template("guild/claim_gold_right.png")?)?,
+                    23,
+                ),
+            },
+            gray: Ends {
+                left: Marker::new(
+                    decode(crate::resources::template("guild/claim_gray_left.png")?)?,
+                    18,
+                ),
+                right: Marker::new(
+                    decode(crate::resources::template("guild/claim_gray_right.png")?)?,
+                    19,
+                ),
+            },
+        })
+    }
+
+    pub(super) fn locate(&self, f: &Frame) -> Option<(SettlementState, Point)> {
         // UI_Yiff/AutoButton is the right-hand control. ImproveButton on the
         // left can have the same artwork, so never broaden this search.
         const FILL: Region = [376, 1188, 153, 46];
         let gold = color_count(f, FILL, [233, 205, 50], [255, 239, 85]) >= 4600;
         let gray = color_count(f, FILL, [116, 112, 109], [143, 138, 139]) >= 4600;
         match (gold, gray) {
-            (true, false) if self.gold.aligned(f, 128) => SettlementState::Available,
-            (false, true) if self.gray.aligned(f, 127) => SettlementState::Unavailable,
-            _ => SettlementState::Unknown,
+            (true, false) => Some((SettlementState::Available, self.gold.center(f)?)),
+            (false, true) => Some((SettlementState::Unavailable, self.gray.center(f)?)),
+            _ => None,
         }
     }
 }

@@ -10,6 +10,8 @@
 
 每次开发还必须先读取 [docs/AGENT_DEVELOPMENT_LOG.md](docs/AGENT_DEVELOPMENT_LOG.md)，并按其中的固定格式逐步记录。Codex 只写 `Codex` 区块，DeepSeek 只写 `DeepSeek` 区块。每个动作先写 `BEGIN`，结束后写配对的 `END`，记录 UTC 时间、动作、状态、文件或命令和可复核证据。
 
+DeepSeek 的可直接转发专项规范见 [docs/DEEPSEEK_AGENT_DEVELOPMENT_STANDARD.md](docs/DEEPSEEK_AGENT_DEVELOPMENT_STANDARD.md)。
+
 摘要（以守则全文为准）：
 - **Git**：每次用户发消息先查当前目录是否 Git 仓库；不是则 `git init -b main` + `.gitignore` + 基线提交；在会话分支 `session/<YYYY-MM-DD-HHMM>-<主题>` 工作，不切/不动其他会话分支，并发用独立 worktree；可交付则 `--no-ff` 并入 `main`、打 annotated tag `task-<...>`、自动 `git push origin --all` 与 `--tags`（既有私有远程；无远程标注）；永不 force push、不改写历史；`session/*` 分支全部保留；回复末尾固定 Git 汇报。
 - **工作区与目录**：一工作区一文件夹；每个项目/插件/补丁文件夹必带 `README.md`；default-workspace 里的插件/技能/工具归入同名文件夹并更新根 README 索引。

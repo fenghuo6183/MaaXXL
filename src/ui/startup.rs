@@ -31,7 +31,7 @@ pub(super) const STARTUP_CHECKS: [usize; 3] = [ST_LAUNCH, ST_ENHANCE, ST_BRIDGE]
 pub(super) const CLIENT_OPTIONS: [&str; 2] = ["官服", "国际服"];
 pub(super) const PROFILE_OPTIONS: [&str; 2] = ["通用模式", "MuMu 模拟器"];
 pub(super) const TOUCH_OPTIONS: [&str; 4] = [
-    "ADB Input（默认）",
+    "ADB Input",
     "Minitouch（未接入）",
     "MaaTouch（未接入）",
     "MuMu 触控增强（未接入）",
@@ -48,7 +48,6 @@ pub(super) struct StartupState {
     pub(super) bridge: bool,
     pub(super) mumu_path: String,
     pub(super) bridge_index: String,
-    pub(super) advanced: bool,
 }
 
 impl Default for StartupState {
@@ -62,7 +61,6 @@ impl Default for StartupState {
             bridge: false,
             mumu_path: String::new(),
             bridge_index: "0".into(),
-            advanced: false,
         }
     }
 }
@@ -81,13 +79,12 @@ impl StartupState {
     }
 
     pub(super) fn paint_key(&self) -> u64 {
-        (self.advanced as u64)
-            | ((self.client as u64 & 0x7) << 1)
-            | ((self.profile as u64 & 0x7) << 4)
-            | ((self.touch as u64 & 0x7) << 7)
-            | ((self.enhance as u64) << 10)
-            | ((self.bridge as u64) << 11)
-            | ((self.launch_client as u64) << 12)
+        ((self.client as u64 & 0x7) << 0)
+            | ((self.profile as u64 & 0x7) << 3)
+            | ((self.touch as u64 & 0x7) << 6)
+            | ((self.enhance as u64) << 9)
+            | ((self.bridge as u64) << 10)
+            | ((self.launch_client as u64) << 11)
     }
 }
 
@@ -144,12 +141,12 @@ struct StartupLayout {
     report: B4,
 }
 
-fn startup_layout(panel: B4, _advanced: bool) -> StartupLayout {
+fn startup_layout(panel: B4) -> StartupLayout {
     let inner = panel.inset(14, 10);
     let col = ((inner.w - 12) / 2).max(120);
     let x2 = inner.right() - col;
     let row = 32;
-    let step = 38;
+    let gap = 6;
     let label_w = 76;
     let profile_label_w = 56;
     let auto_w = (col - 24).max(110);
@@ -158,18 +155,62 @@ fn startup_layout(panel: B4, _advanced: bool) -> StartupLayout {
     let browse_w = 64;
     let button_w = 64;
     let refresh_w = 60;
-    let gap = 6;
-    let hint = B4 {
+    let mumu_label_w = 96;
+    let mumu_browse_w = 40;
+    let mumu_gap = 2;
+    let bridge_w = 176;
+    let bridge_label_w = 92;
+    let report = B4 {
         x: inner.x,
-        y: inner.y,
-        w: inner.w,
-        h: 16,
+        y: inner.bottom() - 30,
+        w: 132,
+        h: 30,
     };
-    let y0 = inner.y + 20;
+    let status_box = B4 {
+        x: inner.x,
+        y: report.y - 6 - 66,
+        w: inner.w,
+        h: 66,
+    };
+    let tab_y = status_box.y - 6 - 28;
+    let tab_general = B4 {
+        x: inner.x,
+        y: tab_y,
+        w: 100,
+        h: 28,
+    };
+    let tab_advanced = B4 {
+        x: inner.x + 106,
+        y: tab_y,
+        w: 100,
+        h: 28,
+    };
+    let hint = B4 {
+        x: inner.x + 212,
+        y: tab_y + 3,
+        w: (inner.w - 212).max(80),
+        h: 22,
+    };
+    let screenshot = B4 {
+        x: inner.x,
+        y: tab_y - 6 - 30,
+        w: 132,
+        h: 30,
+    };
+    let mumu_hint = B4 {
+        x: inner.x,
+        y: screenshot.y - 4 - 18,
+        w: inner.w,
+        h: 18,
+    };
+    let y0 = inner.y + 2;
+    let step = ((mumu_hint.y - 4 - y0 - row) / 6).clamp(30, 38);
     let y1 = y0 + step;
     let y2 = y1 + step;
     let y3 = y2 + step;
     let y4 = y3 + step;
+    let y5 = y4 + step;
+    let y6 = y5 + step;
     let path_w = (inner.w - label_w - gap - browse_w).max(80);
     let path_box = B4 {
         x: inner.x + label_w + gap,
@@ -202,72 +243,37 @@ fn startup_layout(panel: B4, _advanced: bool) -> StartupLayout {
         w: refresh_w,
         h: row,
     };
-    let mumu_label_w = 96;
-    let mumu_browse_w = 40;
-    let mumu_gap = 2;
     let mumu_w = (inner.w - mumu_label_w - mumu_gap - mumu_browse_w).max(80);
     let mumu_box = B4 {
         x: inner.x + mumu_label_w + mumu_gap,
-        y: y1,
+        y: y5,
         w: mumu_w,
         h: row,
     };
     let mumu_browse = B4 {
         x: mumu_box.right() + mumu_gap,
-        y: y1,
+        y: y5,
         w: mumu_browse_w,
         h: row,
     };
-    let bridge_label_w = 92;
-    let bridge_index_w = (col - bridge_label_w).max(56);
+    let bridge_index_w = (inner.w - bridge_w - 4 - bridge_label_w).max(56);
     let bridge = B4 {
         x: inner.x,
-        y: y2,
-        w: col,
+        y: y6,
+        w: bridge_w,
         h: row,
     };
     let bridge_label = B4 {
-        x: x2,
-        y: y2 + 5,
+        x: inner.x + bridge_w + 4,
+        y: y6 + 5,
         w: bridge_label_w,
         h: 22,
     };
     let bridge_index = B4 {
-        x: x2 + bridge_label_w,
-        y: y2,
+        x: bridge_label.x + bridge_label_w,
+        y: y6,
         w: bridge_index_w,
         h: row,
-    };
-    let report = B4 {
-        x: inner.x,
-        y: inner.bottom() - 32,
-        w: 132,
-        h: 32,
-    };
-    let status_box = B4 {
-        x: inner.x,
-        y: report.y - 8 - 68,
-        w: inner.w,
-        h: 68,
-    };
-    let tab_y = status_box.y - 8 - 30;
-    let tab_general = B4 {
-        x: inner.x,
-        y: tab_y,
-        w: 100,
-        h: 30,
-    };
-    let tab_advanced = B4 {
-        x: inner.x + 106,
-        y: tab_y,
-        w: 100,
-        h: 30,
-    };
-    let screenshot = B4 {
-        x: inner.x,
-        y: tab_y - 8 - 32,
-        w: 132,
-        h: 32,
     };
     StartupLayout {
         hint,
@@ -333,18 +339,18 @@ fn startup_layout(panel: B4, _advanced: bool) -> StartupLayout {
         touch: B4 {
             x: inner.x + label_w + gap,
             y: y4,
-            w: inner.w - label_w - gap,
+            w: col - label_w - gap,
             h: row,
         },
         enhance: B4 {
-            x: inner.x,
-            y: y0,
-            w: inner.w,
+            x: x2,
+            y: y4,
+            w: col,
             h: row,
         },
         mumu_label: B4 {
             x: inner.x,
-            y: y1 + 5,
+            y: y5 + 5,
             w: mumu_label_w,
             h: 22,
         },
@@ -353,12 +359,7 @@ fn startup_layout(panel: B4, _advanced: bool) -> StartupLayout {
         bridge,
         bridge_label,
         bridge_index,
-        mumu_hint: B4 {
-            x: inner.x,
-            y: y2 + row + 10,
-            w: inner.w,
-            h: 62,
-        },
+        mumu_hint,
         screenshot,
         tab_general,
         tab_advanced,
@@ -386,7 +387,7 @@ impl App {
         self.set(ST_REPORT, "作战日报");
         self.set(
             ST_MUMU_HINT,
-            "安装路径填写包含 nx_main 的 MuMu 根目录，例如 D:\\Program Files\\Netease\\MuMu；端口 7555 请改为 16384；网络桥接时填写实例序号。建议开启截屏增强后立即运行截图测试。",
+            "路径填 MuMu 根目录；端口 7555 请改为 16384；桥接时填实例序号。",
         );
         self.set(ST_STATUS, "就绪；修改会自动保存。");
         for option in CLIENT_OPTIONS {
@@ -420,10 +421,6 @@ impl App {
         save_config("startup-options.json", &text).is_ok()
     }
 
-    pub(super) unsafe fn startup_notice(&self, message: &str) {
-        self.set(ST_STATUS, message);
-    }
-
     pub(super) unsafe fn startup_feedback(&self, message: &str) {
         self.set(ST_STATUS, message);
         self.append_log(message);
@@ -441,25 +438,6 @@ impl App {
     pub(super) unsafe fn startup_sync_client(&self) -> Option<GameApp> {
         let package = self.startup.borrow().desired_package();
         self.choose_app_by_package(package)
-    }
-
-    pub(super) unsafe fn set_startup_advanced(&self, advanced: bool) {
-        {
-            let mut state = self.startup.borrow_mut();
-            if state.advanced == advanced {
-                return;
-            }
-            state.advanced = advanced;
-        }
-        self.startup_save_or_warn();
-        self.layout();
-        self.enable_actions();
-        InvalidateRect(self.hwnd, ptr::null(), 0);
-        self.startup_notice(if advanced {
-            "已切换到高级设置。"
-        } else {
-            "已切换到常规设置。"
-        });
     }
 
     pub(super) unsafe fn startup_client_changed(&self) {
@@ -809,45 +787,40 @@ impl App {
     }
 
     pub(super) unsafe fn layout_startup_panel(&self, panel: B4) {
-        let advanced = self.startup.borrow().advanced;
-        let l = startup_layout(panel, advanced);
+        let l = startup_layout(panel);
         self.place(ST_HINT, l.hint);
         self.place(ST_TAB_GENERAL, l.tab_general);
         self.place(ST_TAB_ADVANCED, l.tab_advanced);
         self.place(ST_SCREENSHOT, l.screenshot);
         self.place(ST_REPORT, l.report);
         self.place(ST_STATUS, l.status);
-        if advanced {
-            self.place(ST_ENHANCE, l.enhance);
-            self.place(ST_MUMU_LABEL, l.mumu_label);
-            self.place(ST_MUMU_PATH, l.mumu_box.inset(6, 3));
-            self.place(ST_MUMU_BROWSE, l.mumu_browse);
-            self.place(ST_BRIDGE, l.bridge);
-            self.place(ST_BRIDGE_LABEL, l.bridge_label);
-            self.place(ST_BRIDGE_INDEX, l.bridge_index.inset(6, 3));
-            self.place(ST_MUMU_HINT, l.mumu_hint);
-        } else {
-            self.place(ST_CLIENT_LABEL, l.client_label);
-            self.place(ST_CLIENT, l.client);
-            self.place(ST_LAUNCH, l.launch);
-            self.place(AUTO_DETECT, l.auto_detect);
-            self.place(ST_PROFILE_LABEL, l.profile_label);
-            self.place(ST_PROFILE, l.profile);
-            self.place(PATH_LABEL, l.path_label);
-            self.place(PATH, l.path_box.inset(10, 3));
-            self.place(BROWSE, l.browse);
-            self.place(PORT_LABEL, l.port_label);
-            self.place_port(l.port_box);
-            self.place(CONNECT, l.connect);
-            self.place(REFRESH, l.refresh);
-            self.place(ST_TOUCH_LABEL, l.touch_label);
-            self.place(ST_TOUCH, l.touch);
-        }
+        self.place(ST_CLIENT_LABEL, l.client_label);
+        self.place(ST_CLIENT, l.client);
+        self.place(ST_LAUNCH, l.launch);
+        self.place(AUTO_DETECT, l.auto_detect);
+        self.place(ST_PROFILE_LABEL, l.profile_label);
+        self.place(ST_PROFILE, l.profile);
+        self.place(PATH_LABEL, l.path_label);
+        self.place(PATH, l.path_box.inset(10, 3));
+        self.place(BROWSE, l.browse);
+        self.place(PORT_LABEL, l.port_label);
+        self.place_port(l.port_box);
+        self.place(CONNECT, l.connect);
+        self.place(REFRESH, l.refresh);
+        self.place(ST_TOUCH_LABEL, l.touch_label);
+        self.place(ST_TOUCH, l.touch);
+        self.place(ST_ENHANCE, l.enhance);
+        self.place(ST_MUMU_LABEL, l.mumu_label);
+        self.place(ST_MUMU_PATH, l.mumu_box.inset(8, 3));
+        self.place(ST_MUMU_BROWSE, l.mumu_browse);
+        self.place(ST_BRIDGE, l.bridge);
+        self.place(ST_BRIDGE_LABEL, l.bridge_label);
+        self.place(ST_BRIDGE_INDEX, l.bridge_index.inset(6, 3));
+        self.place(ST_MUMU_HINT, l.mumu_hint);
     }
 
     pub(super) unsafe fn paint_startup_panel(&self, hdc: HDC, panel: B4) {
-        let advanced = self.startup.borrow().advanced;
-        let l = startup_layout(panel, advanced);
+        let l = startup_layout(panel);
         let gp = gfx(hdc);
         if !gp.is_null() {
             gp_round_rect(
@@ -857,18 +830,17 @@ impl App {
                 Some((INNER_BG, 255)),
                 Some((HAIRLINE, 255, 1.0)),
             );
-            let field = if advanced { l.mumu_box } else { l.path_box };
-            gp_round_rect(
-                gp,
-                rect_of(field),
-                10.0,
-                Some((INNER_BG, 255)),
-                Some((HAIRLINE, 255, 1.0)),
-            );
+            for field in [l.path_box, l.mumu_box] {
+                gp_round_rect(
+                    gp,
+                    rect_of(field),
+                    10.0,
+                    Some((INNER_BG, 255)),
+                    Some((HAIRLINE, 255, 1.0)),
+                );
+            }
             GdipDeleteGraphics(gp);
         }
-        if !advanced {
-            self.paint_port(hdc, l.port_box);
-        }
+        self.paint_port(hdc, l.port_box);
     }
 }

@@ -251,6 +251,7 @@ class PreviewTest {
         string questActive = Path.Combine(here, "quest_active");
         string workActive = Path.Combine(here, "work_active");
         string guildActive = Path.Combine(here, "guild_active");
+        string petStage = Path.Combine(here, "pet_stage");
         if (cmd.Contains("force-stop")) {
             File.AppendAllText(Path.Combine(here, "stop_requests"), cmd + Environment.NewLine);
             return cmd == "-t 2 shell am force-stop --user 0 com.nightfun.xxlwoofia" ? 0 : 10;
@@ -301,7 +302,9 @@ class PreviewTest {
                     System.Threading.Thread.Sleep(1200);
                 }
                 string screen;
-                if (File.Exists(guildActive))
+                if (File.Exists(petStage))
+                    screen = Path.Combine(here, "pet-" + ReadText(petStage) + ".png");
+                else if (File.Exists(guildActive))
                     screen = GuildScreen(here);
                 else if (File.Exists(sausageActive))
                     screen = Path.Combine(here, "sausage-" + SausageStage(here) + ".png");
@@ -351,6 +354,38 @@ class PreviewTest {
                 const string tapPrefix = "-s 127.0.0.1:16384 shell input tap ";
                 if (cmd.StartsWith(tapPrefix)) {
                     string coords = cmd.Substring(tapPrefix.Length);
+                    string route = Path.Combine(here, "info_route");
+                    if (File.Exists(route)) {
+                        string stepFile = Path.Combine(here, "info_step");
+                        int i = ReadInt(stepFile);
+                        string[] taps = File.ReadAllLines(route);
+                        string[] step = i < taps.Length ? taps[i].Split(' ') : new string[0];
+                        if (step.Length != 4 || !Near(coords, step[0] + " " + step[1], int.Parse(step[2]))) {
+                            File.WriteAllText(unknownTap, "recognition " + i + " " + coords);
+                            return 10;
+                        }
+                        File.Copy(Path.Combine(here, Path.GetFileName(step[3]) + ".png"),
+                                  Path.Combine(here, "screen.png"), true);
+                        File.WriteAllText(stepFile, (i + 1).ToString());
+                        return 0;
+                    }
+                    if (File.Exists(petStage)) {
+                        string stage = ReadText(petStage);
+                        File.AppendAllText(Path.Combine(here, "pet_taps"), stage + " " + coords + "\n");
+                        if (stage == "home" && Near(coords,"120 1192",5))
+                            File.WriteAllText(petStage,"gold");
+                        else if (stage == "gold" && Near(coords,"452 1211",3))
+                            File.WriteAllText(petStage,"overlay");
+                        else if (stage == "overlay" && Near(coords,"360 913",5))
+                            File.WriteAllText(petStage,"gray");
+                        else if (stage == "gray" && Near(coords,"35 1212",7))
+                            File.WriteAllText(petStage,"returned");
+                        else {
+                            File.WriteAllText(Path.Combine(here,"unknown_tap"),"pet " + stage + " " + coords);
+                            return 10;
+                        }
+                        return 0;
+                    }
                     if (File.Exists(guildActive)) {
                         if (GuildStage(here) == "blocked" && !Near(coords, "171 1617", 2)) {
                             // 公会在离线版入口无响应时会跳过并继续队列；其它任务的首次点击视为离开公会等待态。

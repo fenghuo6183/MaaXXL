@@ -159,3 +159,222 @@ fn rejects_untrusted_manifest_fields_and_unsupported_versions() {
         meta[key] = old;
     }
 }
+
+fn temp_dir(name: &str) -> std::path::PathBuf {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("maaxxl-{name}-{}-{nanos}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn resource_list_manifest_filters_each_pack_by_its_own_version_and_rejects_bad_lists() {
+    use maa_xxl::{
+        resources,
+        updates::{resources_manifest, ResourcePack},
+    };
+    let guild = resources::bundle_pack("guild", "1.2.0").unwrap();
+    let help = resources::bundle_pack("help", "1.1.0").unwrap();
+    let guild_pack = ResourcePack::new(
+        "guild",
+        "公会模板",
+        "1.2.0",
+        "MaaXXL-resources-guild.zip",
+        &guild,
+    )
+    .unwrap();
+    let help_pack = ResourcePack::new(
+        "help",
+        "帮助模板",
+        "1.1.0",
+        "MaaXXL-resources-help.zip",
+        &help,
+    )
+    .unwrap();
+    let manifest = resources_manifest(&[guild_pack.clone(), help_pack.clone()]).unwrap();
+    let check = Channel::Resources
+        .check_with(Some(&manifest), &|pkg| match pkg.pack_id() {
+            "guild" => "1.1.0".to_owned(),
+            "help" => "1.2.0".to_owned(),
+            _ => "1.0.0".to_owned(),
+        })
+        .unwrap();
+    let Check::ResourceList {
+        packages,
+        available,
+    } = check
+    else {
+        panic!("expected a resource list");
+    };
+    assert_eq!(packages.len(), 2);
+    assert_eq!(available.len(), 1);
+    assert_eq!(available[0].pack_id(), "guild");
+    assert_eq!(available[0].version(), "1.2.0");
+    assert_eq!(available[0].pack_name(), "公会模板");
+    assert_eq!(available[0].asset_file(), "MaaXXL-resources-guild.zip");
+    assert!(available[0].is_listed_resource());
+    assert!(resources_manifest(&[guild_pack.clone(), guild_pack.clone()]).is_err());
+    let mut meta: serde_json::Value = serde_json::from_slice(&manifest).unwrap();
+    for key in ["id", "name", "version", "file", "size", "sha256"] {
+        let old = meta["packs"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove(key)
+            .unwrap();
+        assert!(Channel::Resources
+            .check("1.0.0", Some(&serde_json::to_vec(&meta).unwrap()))
+            .is_err());
+        meta["packs"][0][key] = old;
+    }
+    meta["packs"][0]["url"] = serde_json::json!("https://example.invalid/");
+    assert!(Channel::Resources
+        .check("1.0.0", Some(&serde_json::to_vec(&meta).unwrap()))
+        .is_err());
+}
+
+#[test]
+fn listed_packs_stage_to_pack_dir_and_partial_failures_keep_installed_packs() {
+    use maa_xxl::{
+        resources::{self, Resources},
+        updates::{resources_manifest, ResourcePack},
+    };
+    let dir = temp_dir("multi-pack");
+    let guild = resources::bundle_pack("guild", "9.9.9").unwrap();
+    let help = resources::bundle_pack("help", "9.9.8").unwrap();
+    let guild_pack = ResourcePack::new(
+        "guild",
+        "公会模板",
+        "9.9.9",
+        "MaaXXL-resources-guild.zip",
+        &guild,
+    )
+    .unwrap();
+    let help_pack = ResourcePack::new(
+        "help",
+        "帮助模板",
+        "9.9.8",
+        "MaaXXL-resources-help.zip",
+        &help,
+    )
+    .unwrap();
+    let manifest = resources_manifest(&[guild_pack.clone(), help_pack.clone()]).unwrap();
+    let check = Channel::Resources.check("1.0.0", Some(&manifest)).unwrap();
+    let partial = maa_xxl::updates::stage_available(&dir, check, |pkg| {
+        if pkg.pack_id() == "help" {
+            Err("模拟帮助包下载失败".to_owned())
+        } else {
+            Ok(guild.clone())
+        }
+    });
+    assert_eq!(partial.total, 2);
+    assert_eq!(partial.staged.len(), 1);
+    assert_eq!(partial.staged[0].pack_id(), "guild");
+    assert!(partial.error.is_some());
+    assert!(dir.join("packs/guild-9.9.9.zip").is_file());
+    assert!(!dir.join("packs/help-9.9.8.zip").exists());
+    assert!(!dir.join("resources.zip").exists());
+    let loaded = Resources::load(&dir);
+    assert_eq!(loaded.pack_count(), 1);
+    assert_eq!(loaded.pack_version("guild"), "9.9.9");
+    assert_eq!(loaded.pack_version("help"), resources::BUILTIN_VERSION);
+    assert_eq!(loaded.version(), "9.9.9");
+    assert_eq!(loaded.warning(), None);
+    assert!(resources::install_pack(&dir, &guild, &guild_pack).is_err());
+    assert!(resources::install_pack(&dir, &guild, &help_pack).is_err());
+
+    let next_help_manifest = resources_manifest(std::slice::from_ref(&help_pack)).unwrap();
+    let Check::ResourceList { packages, .. } = Channel::Resources
+        .check("1.0.0", Some(&next_help_manifest))
+        .unwrap()
+    else {
+        panic!()
+    };
+    let one = maa_xxl::updates::stage_available(
+        &dir,
+        Check::ResourceList {
+            packages: packages.clone(),
+            available: packages,
+        },
+        |_| Ok(help.clone()),
+    );
+    assert_eq!(one.staged.len(), 1);
+    assert!(one.error.is_none());
+    let loaded = Resources::load(&dir);
+    assert_eq!(loaded.pack_count(), 2);
+    assert_eq!(loaded.pack_version("guild"), "9.9.9");
+    assert_eq!(loaded.pack_version("help"), "9.9.8");
+    assert_eq!(loaded.version(), "9.9.9");
+
+    let guild_ten = resources::bundle_pack("guild", "10.0.0").unwrap();
+    let guild_ten_pack = ResourcePack::new(
+        "guild",
+        "公会模板",
+        "10.0.0",
+        "MaaXXL-resources-guild.zip",
+        &guild_ten,
+    )
+    .unwrap();
+    let help_new = resources::bundle_pack("help", "9.9.9").unwrap();
+    let help_new_pack = ResourcePack::new(
+        "help",
+        "帮助模板",
+        "9.9.9",
+        "MaaXXL-resources-help.zip",
+        &help_new,
+    )
+    .unwrap();
+    let mixed_manifest =
+        resources_manifest(&[help_new_pack.clone(), guild_ten_pack.clone()]).unwrap();
+    let mixed_check = Channel::Resources
+        .check_with(Some(&mixed_manifest), &|pkg| match pkg.pack_id() {
+            "guild" => "9.9.9".to_owned(),
+            "help" => "9.9.8".to_owned(),
+            _ => resources::BUILTIN_VERSION.to_owned(),
+        })
+        .unwrap();
+    let mixed = maa_xxl::updates::stage_available(&dir, mixed_check, |pkg| {
+        if pkg.pack_id() == "help" {
+            Err("模拟帮助包下载失败".to_owned())
+        } else {
+            Ok(guild_ten.clone())
+        }
+    });
+    assert_eq!(mixed.total, 2);
+    assert_eq!(mixed.staged.len(), 1);
+    assert_eq!(mixed.staged[0].pack_id(), "guild");
+    let message = mixed.error.clone().unwrap_or_default();
+    assert!(message.contains("帮助模板"), "{message}");
+    assert!(message.contains("模拟帮助包下载失败"), "{message}");
+    let loaded = Resources::load(&dir);
+    assert_eq!(loaded.pack_count(), 2);
+    assert_eq!(loaded.pack_version("guild"), "10.0.0");
+    assert_eq!(loaded.pack_version("help"), "9.9.8");
+    assert_eq!(loaded.version(), "10.0.0");
+
+    let guild_eleven = resources::bundle_pack("guild", "11.0.0").unwrap();
+    let guild_eleven_pack = ResourcePack::new(
+        "guild",
+        "公会模板",
+        "11.0.0",
+        "MaaXXL-resources-guild.zip",
+        &guild_eleven,
+    )
+    .unwrap();
+    let manifest_eleven = resources_manifest(&[guild_eleven_pack]).unwrap();
+    let check_eleven = Channel::Resources
+        .check("1.0.0", Some(&manifest_eleven))
+        .unwrap();
+    let failed =
+        maa_xxl::updates::stage_available(&dir, check_eleven, |_| Ok(b"tampered".to_vec()));
+    assert_eq!(failed.total, 1);
+    assert!(failed.staged.is_empty());
+    assert!(failed.error.is_some());
+    let loaded = Resources::load(&dir);
+    assert_eq!(loaded.pack_count(), 2);
+    assert_eq!(loaded.pack_version("guild"), "10.0.0");
+    assert_eq!(loaded.pack_version("help"), "9.9.8");
+    std::fs::remove_dir_all(dir).unwrap();
+}

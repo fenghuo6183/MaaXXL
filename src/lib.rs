@@ -17,6 +17,7 @@ pub mod story;
 mod story_ocr;
 pub mod summon;
 pub mod updates;
+pub mod user_info;
 pub mod work;
 
 #[cfg(test)]

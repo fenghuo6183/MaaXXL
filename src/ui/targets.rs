@@ -61,13 +61,11 @@ impl App {
             let mut rect = mem::zeroed();
             GetWindowRect(hwnd, &mut rect);
             let center = sp(y + 14) - (rect.bottom - rect.top) / 2;
-            MoveWindow(hwnd, sp(x), center, sp(w), sp(230), 1);
-            SendMessageW(
-                hwnd,
-                CB_SETDROPPEDWIDTH,
-                sp(w.max(if id == INSTANCE { 360 } else { 160 })) as usize,
-                0,
-            );
+            self.move_control(id, sp(x), center, sp(w), sp(230));
+            let width = sp(w.max(if id == INSTANCE { 360 } else { 160 })) as usize;
+            if SendMessageW(hwnd, CB_GETDROPPEDWIDTH, 0, 0) as usize != width {
+                SendMessageW(hwnd, CB_SETDROPPEDWIDTH, width, 0);
+            }
         }
     }
 

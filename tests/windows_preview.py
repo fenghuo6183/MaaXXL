@@ -92,12 +92,12 @@ callback = C.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
  SORTIE_DIFF_NORMAL, SORTIE_DIFF_HARD, SORTIE_TARGET_CAPTION,
  SORTIE_CHAPTER, SORTIE_STAGE, CHECK_SAUSAGE,
  TAB_BATTLE, TAB_TOOLS, BATTLE_TITLE, BATTLE_HINT, BATTLE_DETAIL,
- TOOLS_TITLE, TOOLS_HINT, PET_DAILY_ROUND, PET_ROOM_1, PET_ROOM_2, PET_ROOM_3) = (
+ TOOLS_TITLE, TOOLS_HINT) = (
  100, 101, 102, 103, 104, 106, 108, 109, 111, 112, 113, 114, 115, 127, 128,
  129, 131, 132, 133, 134, 135, 136, 137, 138, 139, 116, 117, 118, 119, 120,
  121, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153,
  160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170,
- 171, 172, 173, 174, 175, 176, 177, 321, 322, 323, 324)
+ 171, 172, 173, 174, 175, 176, 177)
 TASKS = [CHECK_LOGIN, CHECK_GUILD, CHECK_PET, CHECK_SORTIE, CHECK_WORK,
          CHECK_SUMMON, CHECK_QUEST, CHECK_MARKET, CHECK_SAUSAGE]
 TASK_NAMES = ["登录", "公会", "培欲", "出击", "打工", "召唤", "任务", "市集", "香肠伯"]
@@ -109,8 +109,6 @@ SORTIE_LABELS = ["主线", "支线", "活动", "挑战"]
 SORTIE_DIFFS = [SORTIE_DIFF_NORMAL, SORTIE_DIFF_HARD]
 SORTIE_TARGETS = [SORTIE_TARGET_CAPTION, SORTIE_CHAPTER, SORTIE_STAGE]
 SORTIE_PANEL = SORTIE_MODES + [SORTIE_ACTION] + SORTIE_DIFFS + SORTIE_TARGETS
-PET_ROOMS = [PET_ROOM_1, PET_ROOM_2, PET_ROOM_3]
-PET_PANEL = [PET_DAILY_ROUND] + PET_ROOMS
 MARKET_LABELS = ["20%OFF 银酒铃", "50%OFF 银酒铃", "20%OFF 金酒铃",
                  "50%OFF 金酒铃", "金币 银酒铃", "金币 金酒铃"]
 NAV_CONNECTION, NAV_WALLPAPER, NAV_HELP = 314, 315, 316
@@ -134,7 +132,7 @@ ST_BRIDGE, ST_BRIDGE_LABEL, ST_BRIDGE_INDEX = 365, 366, 367
 ST_SCREENSHOT, ST_REPORT, ST_STATUS, ST_MUMU_HINT = 368, 369, 370, 371
 
 OWNER_BUTTONS = [TAB_DAILY, TAB_BATTLE, TAB_TOOLS, TAB_SETTINGS, CONNECT, REFRESH, DIAGNOSE, CLEAR,
-                 BROWSE, LOGIN, ALL, NONE, PET_DAILY_ROUND, ST_TAB_GENERAL, ST_TAB_ADVANCED, ST_MUMU_BROWSE, ST_SCREENSHOT, ST_REPORT] + TASKS + MARKET_OPTIONS + PET_ROOMS + SORTIE_MODES + [SORTIE_ACTION] + SORTIE_DIFFS
+                 BROWSE, LOGIN, ALL, NONE, ST_TAB_GENERAL, ST_TAB_ADVANCED, ST_MUMU_BROWSE, ST_SCREENSHOT, ST_REPORT] + TASKS + MARKET_OPTIONS + SORTIE_MODES + [SORTIE_ACTION] + SORTIE_DIFFS
 REMOVED = [105, 107, 110, 113, 122, 123, 124, 125, 126, 144, 149, 154, 155, 156, 157, 158]
 LB_GETCURSEL, LB_GETTEXT, LB_GETTEXTLEN, LB_GETCOUNT = range(0x188, 0x18c)
 BM_GETCHECK, BM_CLICK = 0xF0, 0xF5
@@ -914,16 +912,16 @@ def check_daily_membership():
     assert visible(ADD_TASK) and enabled(ADD_TASK)
     add, select, clear = map(client_rect, (ADD_TASK, ALL, NONE))
     assert add[2] < select[0] and select[2] < clear[0]
-    assert add[2] - add[0] <= round(40 * dpi_scale()) and read(ADD_TASK) == "全部任务已在列表"
+    assert add[2] - add[0] <= round(40 * dpi_scale()) and read(ADD_TASK) == "添加任务"
     assert max(abs(add[edge] - select[edge]) for edge in (1, 3)) <= 1, (add, select)
     assert all(visible(i) and enabled(i) for i in REMOVE_TASK)
     click(REMOVE_TASK[0])
     assert not visible(CHECK_LOGIN) and not visible(REMOVE_TASK[0])
     assert read(PANEL_TITLE) == "任务设置 · 公会"
     assert not send(CHECK_LOGIN, BM_GETCHECK) and "（0）" in read(LOGIN)
-    assert send(ADD_TASK, 0x146) == 2 and read(ADD_TASK) == "添加任务"  # placeholder plus one absent task
+    assert send(ADD_TASK, 0x146) == 3 and read(ADD_TASK) == "添加任务"  # placeholder, removed login and optional update
     click(ALL)
-    assert not send(CHECK_LOGIN, BM_GETCHECK) and "（7）" in read(LOGIN)
+    assert not send(CHECK_LOGIN, BM_GETCHECK) and "（8）" in read(LOGIN)
     assert "登录" not in read(RUN_STATUS).split("执行顺序")[-1]
     check_visible_layout("daily-one-removed")
     screenshot("daily-removed.png")
@@ -935,8 +933,8 @@ def check_daily_membership():
         send(ADD_TASK, 0x101, key)
     assert not send(ADD_TASK, 0x157)
     assert visible(CHECK_LOGIN) and not send(CHECK_LOGIN, BM_GETCHECK)
-    assert enabled(ADD_TASK) and read(ADD_TASK) == "全部任务已在列表"
-    assert send(ADD_TASK, 0x146) == 1 and send(ADD_TASK, 0x147) == 0
+    assert enabled(ADD_TASK) and read(ADD_TASK) == "添加任务"
+    assert send(ADD_TASK, 0x146) == 2 and send(ADD_TASK, 0x147) == 0
     assert read(PANEL_TITLE) == "任务设置 · 登录"
     log_has("已添加“登录”，尚未勾选。")
     assert client_rect(CHECK_LOGIN)[1] > client_rect(CHECK_MARKET)[1]
@@ -951,7 +949,7 @@ def check_daily_empty(restart):
         click(REMOVE_TASK[i])
     assert not any(visible(i) for i in TASKS + REMOVE_TASK + [DEVICES, DETAIL_BODY])
     assert "为空" in read(PANEL_TITLE) and "添加任务" in read(PANEL_DESC)
-    assert visible(ADD_TASK) and enabled(ADD_TASK) and send(ADD_TASK, 0x146) == 10
+    assert visible(ADD_TASK) and enabled(ADD_TASK) and send(ADD_TASK, 0x146) == 11
     assert read(ADD_TASK) == "添加任务"
     assert not any(enabled(i) for i in (ALL, NONE, LOGIN))
     assert not any(send(i, BM_GETCHECK) for i in TASKS + MARKET_OPTIONS)
@@ -961,16 +959,16 @@ def check_daily_empty(restart):
     assert not any(visible(i) for i in REMOVE_TASK + [ADD_TASK, TASK_SCROLL])
     click(TAB_DAILY)
     add_task("培欲")
-    assert visible(CHECK_PET) and not enabled(ALL) and visible(PET_DAILY_ROUND)
+    assert visible(CHECK_PET) and enabled(ALL) and "只结算" in read(DETAIL_BODY)
     for i in reversed(range(len(TASKS))):
         if i != 2:
             add_task(TASK_NAMES[i])
     assert not any(send(i, BM_GETCHECK) for i in TASKS + MARKET_OPTIONS)
-    assert enabled(ADD_TASK) and read(ADD_TASK) == "全部任务已在列表"
-    assert send(ADD_TASK, 0x146) == 1 and send(ADD_TASK, 0x147) == 0
+    assert enabled(ADD_TASK) and read(ADD_TASK) == "添加任务"
+    assert send(ADD_TASK, 0x146) == 2 and send(ADD_TASK, 0x147) == 0
     assert visible_task_order() == [2, 8, 7, 6, 5, 4, 3, 1, 0]
     task_pointer(0, checkbox=True)
-    passed("empty list recovers via add, appends in add order, preview stays non-runnable and paid options stay off")
+    passed("empty list recovers via add, appends in add order, cultivation is runnable and paid options stay off")
     restart()
     assert visible_task_order() == [0, 1, 2, 6, 4, 8, 5, 7, 3]
     assert all(visible(i) for i in TASKS) and not visible(TASK_SCROLL)
@@ -1032,21 +1030,33 @@ def check_task_drag_add(restart):
     assert visible_task_order() == default_order
     assert all(visible(i) and enabled(i) for i in TASKS + REMOVE_TASK)
     assert visible(ADD_TASK) and enabled(ADD_TASK)
-    assert read(ADD_TASK) == "全部任务已在列表"
+    assert read(ADD_TASK) == "添加任务"
+    assert send(ADD_TASK, 0x146) == 2 and send(ADD_TASK, 0x147) == 0
+    send(ADD_TASK, 0x14F, 1)
+    assert send(ADD_TASK, 0x157)
+    screenshot("task-add-update.png")
+    for key in (0x28, 0x0D):
+        send(ADD_TASK, 0x100, key)
+        send(ADD_TASK, 0x101, key)
+    wait(lambda: visible(190) and not send(ADD_TASK, 0x157), "add update via keyboard")
+    assert ctrl_text(190) == "更新数据" and not send(190, BM_GETCHECK)
+    assert visible(341) and read(ADD_TASK) == "全部任务已在列表"
     assert send(ADD_TASK, 0x146) == 1 and send(ADD_TASK, 0x147) == 0
-    send(ADD_TASK, 0x14F, 1)  # real drop-down still opens with one placeholder row
+    send(ADD_TASK, 0x14F, 1)
     assert send(ADD_TASK, 0x157)
     screenshot("task-add-all-present.png")
     for key in (0x28, 0x0D):
         send(ADD_TASK, 0x100, key)
         send(ADD_TASK, 0x101, key)
     wait(lambda: not send(ADD_TASK, 0x157), "empty add menu closes after Enter")
-    assert visible_task_order() == default_order and read(ADD_TASK) == "全部任务已在列表"
-    passed("add task stays enabled with all tasks present and explains why the menu has no entry")
+    assert read(ADD_TASK) == "全部任务已在列表"
+    click(341)
+    assert visible_task_order() == default_order and read(ADD_TASK) == "添加任务"
+    passed("optional update appends unchecked, all-present menu remains usable and removal restores defaults")
 
     click(REMOVE_TASK[4])
     assert not visible(CHECK_WORK) and read(ADD_TASK) == "添加任务"
-    assert send(ADD_TASK, 0x146) == 2 and send(ADD_TASK, 0x147) == 0
+    assert send(ADD_TASK, 0x146) == 3 and send(ADD_TASK, 0x147) == 0
     send(ADD_TASK, 0x14F, 1)
     assert send(ADD_TASK, 0x157)
     for key in (0x28, 0x0D):
@@ -1057,9 +1067,9 @@ def check_task_drag_add(restart):
     assert not send(CHECK_WORK, BM_GETCHECK)
     assert read(PANEL_TITLE) == "任务设置 · 打工"
     log_has("已添加“打工”，尚未勾选。")
-    assert enabled(ADD_TASK) and read(ADD_TASK) == "全部任务已在列表"
-    assert send(ADD_TASK, 0x146) == 1 and send(ADD_TASK, 0x147) == 0
-    passed("add task appends unchecked at the end and returns to the all-present placeholder")
+    assert enabled(ADD_TASK) and read(ADD_TASK) == "添加任务"
+    assert send(ADD_TASK, 0x146) == 2 and send(ADD_TASK, 0x147) == 0
+    passed("add task appends unchecked at the end and keeps the optional update available")
 
     x, y = task_drag_start(4)
     dest = client_rect(CHECK_LOGIN)[1] + 3
@@ -1118,7 +1128,7 @@ def check_task_drag_add(restart):
     restart()
     assert visible_task_order() == default_order
     assert all(visible(i) and enabled(i) for i in TASKS + REMOVE_TASK)
-    assert visible(ADD_TASK) and enabled(ADD_TASK) and read(ADD_TASK) == "全部任务已在列表"
+    assert visible(ADD_TASK) and enabled(ADD_TASK) and read(ADD_TASK) == "添加任务"
     passed("task order is per-session and restores the default sequence after restart")
 
 
@@ -1199,56 +1209,24 @@ def check_daily_rows():
 def check_pet_settings():
     before = [send(i, BM_GETCHECK) for i in TASKS]
     task_pointer(2)
-    assert read(PANEL_TITLE) == "任务设置 · 培欲" and "未接入" in read(PANEL_DESC)
-    assert not before[2] and "培欲" not in read(RUN_STATUS)
-    assert visible(PET_DAILY_ROUND) and enabled(PET_DAILY_ROUND)
-    assert all(visible(i) and not enabled(i) for i in PET_ROOMS)
-    assert not any(send(i, BM_GETCHECK) for i in PET_PANEL)
-    assert "只结算" in read(DETAIL_BODY) and "不消耗 PLAY" in read(DETAIL_BODY)
-    assert "关闭" in read(PET_DAILY_ROUND)
+    assert read(PANEL_TITLE) == "任务设置 · 培欲"
+    assert "契合度" in read(PANEL_DESC) and "未接入" not in read(PANEL_DESC)
+    assert "不消耗 PLAY" in read(DETAIL_BODY) and "只结算" in read(DETAIL_BODY)
+    assert "教程" in read(DETAIL_BODY) and "每日一局" not in read(DETAIL_BODY)
+    assert not any(U.GetDlgItem(window, cid) for cid in (321, 322, 323, 324))
+    assert [send(i, BM_GETCHECK) for i in TASKS] == before
     check_visible_layout("daily-pet")
     screenshot("ui-daily-pet.png")
-
-    click(PET_DAILY_ROUND)
-    assert send(PET_DAILY_ROUND, BM_GETCHECK) and "开启" in read(PET_DAILY_ROUND)
-    assert all(enabled(i) and not send(i, BM_GETCHECK) for i in PET_ROOMS)
-    assert "请选择" in read(DETAIL_BODY) and "每天最多使用 1 次已有 PLAY" in read(DETAIL_BODY)
-    for number, room in enumerate(PET_ROOMS, 1):
-        assert ctrl_text(room) == f"第 {number} 间"
-        click(room)
-        assert [send(i, BM_GETCHECK) for i in PET_ROOMS] == [int(i == room) for i in PET_ROOMS]
-        assert f"目标房间为第 {number} 间" in read(DETAIL_BODY)
-        assert "全部已配置房间" in read(DETAIL_BODY)
-    click(PET_ROOM_3)
-    assert send(PET_ROOM_3, BM_GETCHECK)
-    send(PET_ROOM_1, 0xF1, 1)  # BM_SETCHECK follows the same exclusive selection as a click.
-    assert [send(i, BM_GETCHECK) for i in PET_ROOMS] == [1, 0, 0]
-    assert "目标房间为第 1 间" in read(DETAIL_BODY)
-    click(PET_ROOM_3)
-    screenshot("ui-daily-pet-room.png")
-    click(TAB_SETTINGS)
-    assert all(not visible(i) and not enabled(i) for i in PET_PANEL)
-    click(TAB_DAILY)
-    task_pointer(1)
-    assert all(not visible(i) and not enabled(i) for i in PET_PANEL)
-    task_pointer(2)
-    assert send(PET_ROOM_3, BM_GETCHECK) and "目标房间为第 3 间" in read(DETAIL_BODY)
-    assert [send(i, BM_GETCHECK) for i in TASKS] == before
-    click(PET_DAILY_ROUND)
-    assert "只结算" in read(DETAIL_BODY) and not any(send(i, BM_GETCHECK) for i in PET_PANEL)
-    assert all(not enabled(i) for i in PET_ROOMS)
-    passed("cultivation panel: settlement default, validation, exclusive rooms, navigation and reset")
+    passed("cultivation: settlement only, no PLAY or room controls")
 
 
 def check_task_views():
     click(NONE)
     task_pointer(2, checkbox=True)
-    send(CHECK_PET, 0xF1, 1)  # BM_SETCHECK must not select a preview-only task.
-    assert not send(CHECK_PET, BM_GETCHECK)
-    click(PET_DAILY_ROUND)
-    click(PET_ROOM_2)
-    assert "培欲" not in read(RUN_STATUS) and "目标房间为第 2 间" in read(DETAIL_BODY)
-    assert not enabled(LOGIN) and read(LOGIN) == "运行所选任务（0）"
+    assert send(CHECK_PET, BM_GETCHECK)
+    assert "培欲" in read(RUN_STATUS) and "（1）" in read(LOGIN)
+    task_pointer(2, checkbox=True)
+    assert not send(CHECK_PET, BM_GETCHECK) and "（0）" in read(LOGIN)
     click(CHECK_QUEST)
     click(CHECK_SORTIE)
     expected = [int(i in (CHECK_QUEST, CHECK_SORTIE)) for i in TASKS]
@@ -1297,7 +1275,7 @@ def check_queue_guard(adb, capture=screenshot):
     """Use a bounded barrier in the mock, never a real ADB endpoint."""
     folder = adb.parent
     assert Path(read(PATH)) == adb
-    locked = TASKS + REMOVE_TASK + MARKET_OPTIONS + PET_PANEL + [DONE_LABEL, ADD_TASK, INSTANCE, APPLICATION, ROLE, ALL, NONE, PATH, BROWSE, DEVICES, PORT, CONNECT,
+    locked = TASKS + REMOVE_TASK + MARKET_OPTIONS + [DONE_LABEL, ADD_TASK, INSTANCE, APPLICATION, ROLE, ALL, NONE, PATH, BROWSE, DEVICES, PORT, CONNECT,
                                        REFRESH, DIAGNOSE, SORTIE_ACTION]
     click(NONE)
     click(CHECK_QUEST)
@@ -1354,12 +1332,8 @@ def check_queue_guard(adb, capture=screenshot):
                 task_pointer(0, checkbox=True)
                 assert not send(CHECK_LOGIN, BM_GETCHECK) and "市集" in read(PANEL_TITLE)
                 task_pointer(2)
-                assert all(visible(i) and not enabled(i) for i in PET_PANEL)
-                assert send(PET_ROOM_2, BM_GETCHECK)
-                for i in (PET_DAILY_ROUND, PET_ROOM_1):
-                    U.SendMessageW(window, 0x111, i, handle(i))
-                assert send(PET_DAILY_ROUND, BM_GETCHECK) and send(PET_ROOM_2, BM_GETCHECK)
-                assert "目标房间为第 2 间" in read(DETAIL_BODY)
+                assert "只结算" in read(DETAIL_BODY) and not enabled(CHECK_PET)
+                assert not send(CHECK_PET, BM_GETCHECK)
                 task_pointer(1)
                 assert "公会" in read(PANEL_TITLE) and not send(CHECK_GUILD, BM_GETCHECK)
                 task_pointer(0)
@@ -1697,8 +1671,15 @@ def check_four_tabs():
     assert not visible(SORTIE_DIFF_NORMAL) and not visible(SORTIE_CHAPTER)
     assert not enabled(SORTIE_ACTION), "sortie action needs a ready device"
 
-    # 工具: shares the connection controls and device list with settings.
+    # Tools open on the first recognition tab, with shared device settings on the third.
     click(TAB_TOOLS)
+    assert all(visible(i) and enabled(i) for i in (182, 183, 179))
+    assert [ctrl_text(i) for i in (182, 183, 179)] == ["角色识别", "背包识别", "设备工具"]
+    assert visible(188) and not visible(DEVICES) and not visible(PATH)
+    assert visible(178) and not enabled(178) and ctrl_text(178) == "开始识别"
+    assert "设备工具" in ctrl_text(187)
+    check_visible_layout("tools-user-info")
+    click(179)
     assert ctrl_text(TOOLS_TITLE) == "设备工具"
     assert ctrl_text(TOOLS_HINT).startswith("使用 MuMu 自带的 adb.exe")
     for i in [PATH_LABEL, PATH, BROWSE, PORT_LABEL, PORT, CONNECT, REFRESH, DIAGNOSE, DEV_LABEL, DEVICES]:
@@ -1707,9 +1688,10 @@ def check_four_tabs():
     assert enabled(REFRESH) and enabled(PORT) and enabled(PATH) and not enabled(DIAGNOSE)
     assert not visible(LOG) and not visible(TASKS_TITLE) and not visible(BATTLE_TITLE)
     assert not visible(BATTLE_DETAIL) and not visible(SETTINGS_TITLE) and not visible(NAV_CONNECTION)
-    assert visible(LOGIN) and not enabled(LOGIN), "batch run button stays disabled on tools tab"
+    assert not visible(LOGIN) and not enabled(LOGIN), "daily batch action is hidden on the tools page"
     check_port_alignment()
     check_visible_layout("tools-empty")
+    assert visible(DEVICES) and not visible(188)
     screenshot("ui-tools.png")
 
     click(TAB_SETTINGS)
@@ -1730,27 +1712,28 @@ def check_startup_options(appdata):
     assert ctrl_text(ST_TAB_GENERAL) == "常规设置" and ctrl_text(ST_TAB_ADVANCED) == "高级设置"
     assert combo_items(ST_CLIENT) == ["官服", "国际服"]
     assert combo_items(ST_PROFILE) == ["通用模式", "MuMu 模拟器"]
-    assert combo_items(ST_TOUCH) == ["ADB Input（默认）", "Minitouch（未接入）", "MaaTouch（未接入）", "MuMu 触控增强（未接入）"]
+    assert combo_items(ST_TOUCH) == ["ADB Input", "Minitouch（未接入）", "MaaTouch（未接入）", "MuMu 触控增强（未接入）"]
     assert send(ST_CLIENT, 0x147) == 0 and send(ST_PROFILE, 0x147) == 1 and send(ST_TOUCH, 0x147) == 0
     assert send(ST_LAUNCH, BM_GETCHECK) == 1
     assert send(ST_ENHANCE, BM_GETCHECK) == 0 and send(ST_BRIDGE, BM_GETCHECK) == 0
     assert not send(AUTO_DETECT, BM_GETCHECK)
     assert "自动检测已关闭" in read(ST_STATUS)
-    assert all(not visible(i) for i in (ST_ENHANCE, ST_MUMU_LABEL, ST_MUMU_PATH, ST_MUMU_BROWSE, ST_BRIDGE, ST_BRIDGE_LABEL, ST_BRIDGE_INDEX, ST_MUMU_HINT))
+    assert all(visible(i) for i in (ST_ENHANCE, ST_MUMU_LABEL, ST_MUMU_PATH, ST_MUMU_BROWSE, ST_BRIDGE, ST_BRIDGE_LABEL, ST_BRIDGE_INDEX, ST_MUMU_HINT))
+    assert enabled(ST_TAB_GENERAL) and not enabled(ST_TAB_ADVANCED)
     assert not visible(DEVICES) and not visible(DIAGNOSE) and not visible(DEV_EMPTY)
-    check_visible_layout("startup-general")
+    check_visible_layout("startup-all")
     screenshot("startup-general.png")
-    passed("startup panel: client choices are only official/international; defaults and embedded layout")
+    status_before = read(ST_STATUS)
+    U.SendMessageW(handle(ST_TAB_ADVANCED), BM_CLICK, 0, 0)
+    time.sleep(0.1)
+    assert read(ST_STATUS) == status_before
+    assert not enabled(ST_TAB_ADVANCED) and visible(ST_TAB_GENERAL)
+    assert all(visible(i) for i in (ST_CLIENT, ST_PROFILE, ST_TOUCH, ST_ENHANCE, ST_MUMU_PATH, ST_BRIDGE, ST_BRIDGE_INDEX, ST_SCREENSHOT, ST_REPORT))
+    passed("startup panel: all option boxes visible together; advanced tab disabled and never jumps away")
 
     initial_mumu = read(ST_MUMU_PATH)
     initial_bridge = read(ST_BRIDGE_INDEX)
-    # Advanced tab: MuMu capture enhancement, install path, bridge, instance index.
-    click(ST_TAB_ADVANCED)
-    wait(lambda: visible(ST_ENHANCE) and saved().get("advanced") is True, "advanced tab")
-    assert all(visible(i) for i in (ST_ENHANCE, ST_MUMU_LABEL, ST_MUMU_PATH, ST_MUMU_BROWSE, ST_BRIDGE, ST_BRIDGE_LABEL, ST_BRIDGE_INDEX, ST_MUMU_HINT))
-    assert all(not visible(i) for i in (ST_CLIENT_LABEL, ST_CLIENT, ST_LAUNCH, AUTO_DETECT, ST_PROFILE_LABEL, ST_PROFILE, PATH_LABEL, PATH, BROWSE, PORT_LABEL, PORT, CONNECT, REFRESH, ST_TOUCH_LABEL, ST_TOUCH))
-    assert read(ST_STATUS) == "已切换到高级设置。"
-    check_visible_layout("startup-advanced")
+    # Advanced options stay beside the general options and persist directly.
     screenshot("startup-advanced.png")
     click(ST_ENHANCE)
     assert send(ST_ENHANCE, BM_GETCHECK) == 1 and saved().get("enhance") is True
@@ -1776,10 +1759,8 @@ def check_startup_options(appdata):
     wait(lambda: "截屏增强：已关闭" in read(ST_STATUS) or "已关闭" in read(ST_STATUS), "advanced toggles off")
     passed("advanced startup options: capture enhancement, path, bridge mode and instance index persist")
 
-    # General tab: launch toggle, connection profile, touch fallback, client switch.
-    click(ST_TAB_GENERAL)
-    wait(lambda: visible(ST_CLIENT) and saved().get("advanced") is False, "general tab")
-    assert read(ST_STATUS) == "已切换到常规设置。"
+    # General options remain visible alongside the advanced options.
+    assert visible(ST_CLIENT) and visible(ST_TOUCH) and visible(ST_ENHANCE)
     click(ST_LAUNCH)
     assert send(ST_LAUNCH, BM_GETCHECK) == 0 and saved().get("launch_client") is False
     assert "是否启动客户端：已关闭" in read(ST_STATUS)
@@ -1828,8 +1809,8 @@ def test(adb, appdata):
     assert ctrl_text(TASKS_TITLE) == "任务列表" and ctrl_text(REPORT_TITLE) == "运行日志"
     assert ctrl_text(PANEL_TITLE) == "任务设置 · 登录"
     assert ctrl_text(PANEL_DESC) == "配置启动客户端、连接、触控与 MuMu；修改自动保存。"
-    assert all(visible(i) for i in (ST_HINT, ST_TAB_GENERAL, ST_TAB_ADVANCED, ST_SCREENSHOT, ST_REPORT, ST_STATUS, ST_CLIENT_LABEL, ST_CLIENT, ST_LAUNCH, AUTO_DETECT, ST_PROFILE_LABEL, ST_PROFILE, PATH_LABEL, PATH, BROWSE, PORT_LABEL, PORT, CONNECT, REFRESH, ST_TOUCH_LABEL, ST_TOUCH))
-    assert all(not visible(i) for i in (ST_ENHANCE, ST_MUMU_LABEL, ST_MUMU_PATH, ST_MUMU_BROWSE, ST_BRIDGE, ST_BRIDGE_LABEL, ST_BRIDGE_INDEX, ST_MUMU_HINT))
+    assert all(visible(i) for i in (ST_HINT, ST_TAB_GENERAL, ST_TAB_ADVANCED, ST_SCREENSHOT, ST_REPORT, ST_STATUS, ST_CLIENT_LABEL, ST_CLIENT, ST_LAUNCH, AUTO_DETECT, ST_PROFILE_LABEL, ST_PROFILE, PATH_LABEL, PATH, BROWSE, PORT_LABEL, PORT, CONNECT, REFRESH, ST_TOUCH_LABEL, ST_TOUCH, ST_ENHANCE, ST_MUMU_LABEL, ST_MUMU_PATH, ST_MUMU_BROWSE, ST_BRIDGE, ST_BRIDGE_LABEL, ST_BRIDGE_INDEX, ST_MUMU_HINT))
+    assert enabled(ST_TAB_GENERAL) and not enabled(ST_TAB_ADVANCED)
     assert all(not visible(i) for i in (DEVICES, DEV_EMPTY, DEV_LABEL, DIAGNOSE, DETAIL_BODY, INSTANCE, APPLICATION, ROLE, APP_LABEL, ROLE_LABEL))
     assert read(DONE_LABEL) == "停在游戏大厅"
     text = read(LOG)
@@ -1838,11 +1819,11 @@ def test(adb, appdata):
         assert not U.GetDlgItem(window, i), f"removed control {i} still exists"
     for i in all_child_ids():
         label = ctrl_text(i)
-        assert "识别" not in label and "雷霆" not in label and "●" not in label, (i, label)
+        assert ("识别" not in label or i in (178, 180, 181, 182, 183, 185, 187, 188, 191, 192)) and "雷霆" not in label and "●" not in label, (i, label)
     passed("startup tab texts, login panel, log timestamp and removed recognition controls")
 
     # Native control contract: owner-drawn buttons keep BUTTON semantics; log stays a memo.
-    for i in OWNER_BUTTONS + SETTINGS_NAV + [302, 303, PROGRAM_CHECK, PROGRAM_LOCAL, PROGRAM_APPLY, RESOURCES_CHECK, RESOURCES_LOCAL, RESOURCES_APPLY, RESTORE_RESOURCES]:
+    for i in OWNER_BUTTONS + SETTINGS_NAV + [178, 179, 182, 183, 184, 185, 186, 190, 191, 192, 341, 302, 303, PROGRAM_CHECK, PROGRAM_LOCAL, PROGRAM_APPLY, RESOURCES_CHECK, RESOURCES_LOCAL, RESOURCES_APPLY, RESTORE_RESOURCES]:
         assert class_name(i) == "Button", (i, class_name(i))
         st = style(i)
         assert st & 0xF == 0xB, (i, hex(st))  # BS_OWNERDRAW
@@ -1925,7 +1906,8 @@ def test(adb, appdata):
     click(ALL)
     assert send(CHECK_LOGIN, BM_GETCHECK) == 1
     assert send(CHECK_GUILD, BM_GETCHECK) == 1
-    log_has("已全选可执行任务（登录、公会、任务、打工、香肠伯、召唤、市集、出击）。")
+    assert send(CHECK_PET, BM_GETCHECK) == 1
+    log_has("已全选可执行任务（登录、公会、培欲、任务、打工、香肠伯、召唤、市集、出击）。")
     assert send(CHECK_SAUSAGE, BM_GETCHECK) == 1
     assert send(CHECK_MARKET, BM_GETCHECK) == 1
     assert send(CHECK_SORTIE, BM_GETCHECK) == 1
@@ -2347,6 +2329,35 @@ def test(adb, appdata):
     screenshot("ui-work-run.png")
     passed("work run: enters from lobby, claims with popup confirm, then works and returns to the lobby")
 
+    if os.getenv("MAAXXL_PET_REPLAY"):
+        fixtures = Path(os.environ["MAAXXL_PET_REPLAY"])
+        for stage, frame in [("home", "home"), ("gold", "gold"), ("overlay", "overlay"),
+                             ("gray", "v08"), ("returned", "home"), ("blocked", "wrong_label")]:
+            (clear / f"pet-{stage}.png").write_bytes((fixtures / f"{frame}.png").read_bytes())
+        for stage, result, expected in [
+            ("home", "培欲完成：契合度已结算 1 次，已回大厅。", ["home","gold","overlay","gray"]),
+            ("gray", "培欲跳过：暂无可结算契合度，已回大厅。", ["gray"]),
+            ("blocked", "培欲失败：", []),
+        ]:
+            click(NONE)
+            click(CHECK_PET)
+            if stage == "blocked":
+                click(CHECK_QUEST)
+            click(CLEAR)
+            wait(lambda: read(LOG) == "", "clear cultivation run")
+            (clear / "pet_stage").write_text(stage)
+            (clear / "pet_taps").write_text("")
+            (clear / "unknown_tap").unlink(missing_ok=True)
+            click(LOGIN)
+            log_has(result, 40)
+            wait(lambda: enabled(REFRESH), "settlement queue ended")
+            assert [row.split()[0] for row in (clear / "pet_taps").read_text().splitlines()] == expected
+            assert not (clear / "unknown_tap").exists()
+            assert "运行任务“任务”" not in read(LOG)
+            (clear / "pet_stage").unlink()
+            passed("cultivation desktop queue: " + stage + " with exact tap sequence")
+        click(NONE)
+
     # 公会 run: enters from lobby, confirms the auto sign receipt once, claims one eligible tier reward, closes popup and returns home.
     guild_files = ["guild_active", "guild_stage", "guild_taps"]
     click(NONE)
@@ -2604,7 +2615,7 @@ def test(adb, appdata):
         (clear / name).unlink(missing_ok=True)
     passed("sausage run: free roll once, verify receipt and result, return to lobby via home and back")
 
-    # 多任务队列：按 登录 → 公会 → 任务 → 打工 → 香肠伯 → 召唤 → 市集 → 出击 的顺序执行勾选任务。
+    # 多任务队列：按 登录 → 公会 → 培欲 → 任务 → 打工 → 香肠伯 → 召唤 → 市集 → 出击 的顺序执行勾选任务。
     click(NONE)
     log_has("已清空任务勾选。")
     for name in ["unknown_tap", "market_active", "market_mode", "market_page", "market_mask0", "market_mask1",
@@ -2778,7 +2789,7 @@ def test(adb, appdata):
         assert rects[LOGIN][1] > rects[LOG][3], "run task button stays below the log card at minimum size"
         screenshot("ui-min.png")
         task_pointer(2)
-        assert enabled(PET_DAILY_ROUND) and enabled(PET_ROOM_2)
+        assert "只结算" in read(DETAIL_BODY)
         rects, _, _ = check_visible_layout("daily-pet-min")
         last = send(DETAIL_BODY, 0xD6, send(DETAIL_BODY, 0x0E) - 1)  # EM_POSFROMCHAR
         x, y = last & 0xFFFF, (last >> 16) & 0xFFFF
@@ -2875,7 +2886,7 @@ def main():
         pref.parent.mkdir()
         pref.write_text("off", encoding="utf-8")
         fixture_env = {**os.environ, "ANDROID_SDK_ROOT": str(sdk), "ANDROID_HOME": str(sdk),
-                       "LOCALAPPDATA": str(appdata),
+                       "LOCALAPPDATA": str(appdata), "MAAXXL_NO_AUTO_UPDATE": "1",
                        "PATH": str(adb.parent) + os.pathsep + str(Path(os.environ["WINDIR"]) / "System32")}
         # Match Explorer launch. Only the fixture generator uses the source tree.
         proc = subprocess.Popen([str(EXE)], cwd=EXE.parent, env=fixture_env)
@@ -2906,15 +2917,12 @@ def main():
             check_wallpaper_recovery(sdk, appdata, restart)
             check_ui_opacity(sdk, appdata, restart)
             task_pointer(2)
-            click(PET_DAILY_ROUND)
-            click(PET_ROOM_1)
-            assert send(PET_DAILY_ROUND, BM_GETCHECK) and send(PET_ROOM_1, BM_GETCHECK)
+            click(CHECK_PET)
             restart()
             task_pointer(2)
-            assert not any(send(i, BM_GETCHECK) for i in PET_PANEL)
-            assert "只结算" in read(DETAIL_BODY) and all(not enabled(i) for i in PET_ROOMS)
+            assert not send(CHECK_PET, BM_GETCHECK) and "只结算" in read(DETAIL_BODY)
             task_pointer(0)
-            passed("cultivation settings: restart never re-enables a daily draw or restores a room")
+            passed("cultivation: restart never auto-selects settlement")
             check_startup_options(appdata)
             test(adb, appdata)
         except Exception:

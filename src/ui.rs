@@ -8,7 +8,7 @@ use maa_xxl::guild::{self, GuildOutcome};
 use maa_xxl::login::{self, LoginOutcome};
 use maa_xxl::market::{self, MarketOptions, MarketOutcome};
 use maa_xxl::mumu_capture::{self, CaptureConfig};
-use maa_xxl::pet::{PetOptions, TargetRoom};
+use maa_xxl::pet::{self, Settlement};
 use maa_xxl::ports::{self, Discovery};
 use maa_xxl::profiles::{self, AppTransport, GameApp};
 use maa_xxl::quest::{self, QuestOutcome};
@@ -108,10 +108,11 @@ const CHECK_SUMMON: usize = 137;
 const CHECK_QUEST: usize = 138;
 const CHECK_MARKET: usize = 139;
 const CHECK_SAUSAGE: usize = 170;
-const PET_DAILY_ROUND: usize = 321;
-const PET_ROOM_1: usize = 322;
-const PET_ROOM_2: usize = 323;
-const PET_ROOM_3: usize = 324;
+const CHECK_UPDATE: usize = 190;
+const UPDATE_ROLES: usize = 191;
+const UPDATE_BAG: usize = 192;
+const UPDATE_INDEX: usize = 9;
+const UPDATE_OPTIONS: [usize; 2] = [UPDATE_ROLES, UPDATE_BAG];
 const OPT_SILVER_20: usize = 116;
 const OPT_SILVER_50: usize = 117;
 const OPT_GOLD_20: usize = 118;
@@ -156,7 +157,6 @@ const SORTIE_CHAPTER: usize = 168;
 const SORTIE_STAGE: usize = 169;
 const SORTIE_DIFF_CONTROLS: [usize; 2] = [SORTIE_DIFF_NORMAL, SORTIE_DIFF_HARD];
 const SORTIE_TARGET_CONTROLS: [usize; 3] = [SORTIE_TARGET_CAPTION, SORTIE_CHAPTER, SORTIE_STAGE];
-const PET_ROOM_CONTROLS: [usize; 3] = [PET_ROOM_1, PET_ROOM_2, PET_ROOM_3];
 const WALLPAPER_LABEL: usize = 300;
 const WALLPAPER_PATH: usize = 301;
 const WALLPAPER_BROWSE: usize = 302;
@@ -179,7 +179,7 @@ const FIELD_PAD: i32 = 12;
 const PORT_ROW: i32 = 32;
 const DEVICE_ROW: i32 = 42;
 const DEVICE_PAD: i32 = 3;
-const RUNNABLE_TASKS: [usize; 8] = [0, 1, 6, 4, 8, 5, 7, 3];
+const RUNNABLE_TASKS: [usize; TASK_CONTROLS.len()] = [0, 1, 2, 6, 4, 8, 5, 7, 3, UPDATE_INDEX];
 const NAV_CONNECTION: usize = 314;
 const NAV_WALLPAPER: usize = 315;
 const NAV_HELP: usize = 316;
@@ -199,15 +199,32 @@ const REMOVE_TASK: usize = 332;
 const TASK_END: usize = REMOVE_TASK + TASK_CONTROLS.len();
 const CONTROL_LIMIT: usize = 400;
 const NO_TASK: usize = TASK_CONTROLS.len();
+fn tab_id(page: u8) -> usize {
+    match page {
+        PAGE_DAILY => TAB_DAILY,
+        PAGE_BATTLE => TAB_BATTLE,
+        PAGE_TOOLS => TAB_TOOLS,
+        _ => TAB_SETTINGS,
+    }
+}
 use completion::{Completion, ShutdownCountdown};
+
+thread_local! {
+    // While SetWindowTextW is running, static controls may ask for their colors
+    // synchronously; do not rebuild the whole scene from inside that call.
+static SETTING_TEXT: Cell<u32> = const { Cell::new(0) };
+static LAYOUT_BUSY: Cell<u32> = const { Cell::new(0) };
+}
 
 mod completion;
 mod daily_list;
 mod startup;
 mod targets;
+mod user_info;
+use user_info::*;
 mod update_page;
 use update_page::*;
-const TASK_CONTROLS: [usize; 9] = [
+const TASK_CONTROLS: [usize; 10] = [
     CHECK_LOGIN,
     CHECK_GUILD,
     CHECK_PET,
@@ -217,8 +234,9 @@ const TASK_CONTROLS: [usize; 9] = [
     CHECK_QUEST,
     CHECK_MARKET,
     CHECK_SAUSAGE,
+    CHECK_UPDATE,
 ];
-const CHECK_TASKS: [usize; 8] = [
+const CHECK_TASKS: [usize; 9] = [
     CHECK_GUILD,
     CHECK_PET,
     CHECK_SORTIE,
@@ -227,6 +245,7 @@ const CHECK_TASKS: [usize; 8] = [
     CHECK_QUEST,
     CHECK_MARKET,
     CHECK_SAUSAGE,
+    CHECK_UPDATE,
 ];
 const BM_GETCHECK: u32 = 0x00F0;
 const BM_SETCHECK: u32 = 0x00F1;
@@ -387,34 +406,6 @@ fn market_options_from_state() -> MarketOptions {
     }
 }
 
-fn pet_options_from_state() -> PetOptions {
-    if !check_state(PET_DAILY_ROUND) {
-        return PetOptions::settlement_only();
-    }
-    let room = PET_ROOM_CONTROLS
-        .into_iter()
-        .find(|&id| check_state(id))
-        .and_then(pet_room_from_control);
-    PetOptions::daily_round(room)
-}
-
-fn pet_room_from_control(id: usize) -> Option<TargetRoom> {
-    match id {
-        PET_ROOM_1 => Some(TargetRoom::Room1),
-        PET_ROOM_2 => Some(TargetRoom::Room2),
-        PET_ROOM_3 => Some(TargetRoom::Room3),
-        _ => None,
-    }
-}
-
-fn pet_room_label(room: TargetRoom) -> &'static str {
-    match room {
-        TargetRoom::Room1 => "第 1 间",
-        TargetRoom::Room2 => "第 2 间",
-        TargetRoom::Room3 => "第 3 间",
-    }
-}
-
 const fn rgb(r: u32, g: u32, b: u32) -> u32 {
     r | (g << 8) | (b << 16)
 }
@@ -449,7 +440,7 @@ struct Task {
     plan: &'static [&'static str],
 }
 
-const TASKS: [Task; 9] = [
+const TASKS: [Task; 10] = [
     Task {
         name: "登录",
         desc: STARTUP_DESC,
@@ -466,11 +457,11 @@ const TASKS: [Task; 9] = [
     },
     Task {
         name: "培欲",
-        desc: "设置仅在本次窗口内有效。培欲未接入任务队列，不会操作模拟器。",
+        desc: "一键结算所有已配置房间的契合度，确认回到大厅后继续下一项任务。",
         plan: &[
-            "默认只结算全部已配置房间的契合度",
-            "可选开启每日一局并选择第 1、2 或第 3 间房",
-            "页面识别和设备流程接入后再执行并返回大厅",
+            "确认大厅或培欲列表，只领取一次契合度",
+            "按钮置灰时跳过，结果不明时停止",
+            "确认返回大厅，不进房、不消耗 PLAY",
         ],
     },
     Task {
@@ -531,6 +522,15 @@ const TASKS: [Task; 9] = [
             "返回游戏大厅并记录结果",
         ],
     },
+    Task {
+        name: "更新数据",
+        desc: "选择要更新的数据。运行时从游戏大厅开始，结果按类别显示在工具页。",
+        plan: &[
+            "角色识别逐张打开伙伴卡，进入衣架查看造型和解锁状态",
+            "背包识别逐个核对道具名称与持有数量",
+            "只读本屏完整条目，完成后返回大厅。不会解锁、换装或使用道具",
+        ],
+    },
 ];
 
 fn task_index(id: usize) -> Option<usize> {
@@ -544,6 +544,7 @@ fn task_index(id: usize) -> Option<usize> {
         CHECK_QUEST => Some(6),
         CHECK_MARKET => Some(7),
         CHECK_SAUSAGE => Some(8),
+        CHECK_UPDATE => Some(UPDATE_INDEX),
         _ => None,
     }
 }
@@ -856,7 +857,7 @@ impl Geometry {
         let tasks_title_y = top + 14;
         let rows_y = top + 54;
         let all_y = bottom - 56 - 34;
-        let rows = TASK_CONTROLS.len() as i32;
+        let rows = (TASK_CONTROLS.len() - 1) as i32; // The optional update task starts outside the list.
         let avail = all_y - 10 - rows_y;
         let row_step = (avail / rows).clamp(44, 50);
         let row_h = (row_step - 6).max(34);
@@ -1097,6 +1098,7 @@ impl Fonts {
 }
 
 enum Request {
+    Info(Device, maa_xxl::user_info::Mode, Option<InfoChannel>),
     Refresh,
     Connect(String),
     Diagnose(Device),
@@ -1107,6 +1109,7 @@ enum Request {
     Summon(Device),
     Quest(Device),
     Guild(Device),
+    Pet(Device),
     Work(Device),
     Sausage(Device),
     CloseGame(Device),
@@ -1185,6 +1188,7 @@ fn purchase_labels(options: &MarketOptions) -> Vec<&'static str> {
 }
 
 enum Response {
+    Info(Result<String, String>),
     TargetLost(String),
     CloseGame(Device),
     Devices(Discovery, bool),
@@ -1196,6 +1200,7 @@ enum Response {
     Summon(Device, Result<SummonOutcome, String>),
     Quest(Device, Result<QuestOutcome, String>),
     Guild(Device, Result<GuildOutcome, String>),
+    Pet(Device, Result<Settlement, String>),
     Work(Device, WorkOutcome),
     Sausage(Device, Result<SausageOutcome, String>),
     Screenshot(Device, Result<ScreenshotOutcome, String>),
@@ -1205,12 +1210,15 @@ type Outcome = Result<Response, String>;
 impl Request {
     fn task_name(&self) -> Option<&'static str> {
         match self {
+            Self::Info(_, maa_xxl::user_info::Mode::Daily { .. }, _) => Some("更新数据"),
+            Self::Info(..) => Some("工具识别"),
             Self::Login(..) => Some("登录"),
             Self::Market(..) => Some("市集"),
             Self::Sortie(..) => Some("出击"),
             Self::Summon(..) => Some("召唤"),
             Self::Quest(..) => Some("任务"),
             Self::Guild(..) => Some("公会"),
+            Self::Pet(..) => Some("培欲"),
             Self::Work(..) => Some("打工"),
             Self::Sausage(..) => Some("香肠伯"),
             _ => None,
@@ -1219,12 +1227,14 @@ impl Request {
 
     fn task_device(&self) -> Option<&Device> {
         match self {
-            Self::Login(d)
+            Self::Info(d, ..)
+            | Self::Login(d)
             | Self::Market(d, _)
             | Self::Sortie(d, _)
             | Self::Summon(d)
             | Self::Quest(d)
             | Self::Guild(d)
+            | Self::Pet(d)
             | Self::Work(d)
             | Self::Sausage(d)
             | Self::CloseGame(d) => Some(d),
@@ -1369,6 +1379,12 @@ impl Request {
 
     fn execute<T: maa_xxl::adb::Transport>(self, adb: &Adb<T>, app: GameApp) -> Outcome {
         match self {
+            Self::Info(d, mode, channel) => {
+                let (stop, events) = channel.ok_or("识别未能启动。")?;
+                Ok(Response::Info(maa_xxl::user_info::scan(
+                    adb, &d, mode, stop, events,
+                )))
+            }
             Self::CloseGame(device) => {
                 completion::close_game(adb, &device, app)?;
                 Ok(Response::CloseGame(device))
@@ -1396,6 +1412,10 @@ impl Request {
             Self::Quest(device) => {
                 let outcome = quest::run(adb, &device);
                 Ok(Response::Quest(device, outcome))
+            }
+            Self::Pet(device) => {
+                let result = pet::run(adb, &device);
+                Ok(Response::Pet(device, result))
             }
             Self::Guild(device) => {
                 let outcome = guild::run(adb, &device);
@@ -1433,6 +1453,7 @@ struct SceneCache {
 }
 
 struct App {
+    info: InfoPanel,
     hwnd: HWND,
     fonts: Cell<Fonts>,
     scale: Cell<f32>,
@@ -1460,6 +1481,10 @@ struct App {
     wallpaper_saved: Cell<bool>,
     ui_transparency: Cell<u8>,
     startup: RefCell<startup::StartupState>,
+    visible_controls: Cell<[bool; CONTROL_LIMIT]>,
+    placed: RefCell<Vec<Option<[i32; 4]>>>,
+    pending_moves: RefCell<Vec<(usize, HWND, [i32; 4])>>,
+    texts: RefCell<Vec<Option<String>>>,
     scene: RefCell<Option<SceneCache>>,
 }
 
@@ -1523,6 +1548,7 @@ pub fn run() -> Result<(), String> {
         let scale = dpi / 96.0;
         set_ui_scale(scale);
         let app = App {
+            info: InfoPanel::default(),
             hwnd,
             fonts: Cell::new(Fonts::new(scale)),
             scale: Cell::new(scale),
@@ -1550,6 +1576,12 @@ pub fn run() -> Result<(), String> {
             wallpaper_saved: Cell::new(false),
             ui_transparency: Cell::new(load_ui_transparency()),
             startup: RefCell::new(startup::load_startup()),
+            // Every child is created with WS_VISIBLE, so the cache must start true
+            // or the first layout would never hide inactive pages.
+            visible_controls: Cell::new([true; CONTROL_LIMIT]),
+            placed: RefCell::new(vec![None; CONTROL_LIMIT]),
+            pending_moves: RefCell::default(),
+            texts: RefCell::new(vec![None; CONTROL_LIMIT]),
             scene: RefCell::default(),
         };
         if let Err(e) = app.create_controls() {
@@ -1565,6 +1597,7 @@ pub fn run() -> Result<(), String> {
         ShowWindow(hwnd, SW_SHOW);
         UpdateWindow(hwnd);
         app.append_log("MaaXXL 已启动。");
+        app.start_resource_auto_update();
         let path = app.text(PATH);
         if !path.trim().is_empty() {
             app.append_log(&format!("已载入 ADB：{}", path.trim()));
@@ -1598,7 +1631,7 @@ pub fn run() -> Result<(), String> {
                 }
                 if msg.wParam == VK_TAB as usize {
                     // Multiline EDIT controls claim Tab even when read-only.
-                    if [LOG, DETAIL_BODY, BATTLE_DETAIL, SETTINGS_HELP]
+                    if [LOG, DETAIL_BODY, BATTLE_DETAIL, SETTINGS_HELP, INFO_RESULTS]
                         .iter()
                         .any(|&id| msg.hwnd == app.control(id))
                     {
@@ -1733,7 +1766,9 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 0
             }
             WM_COMMAND => {
-                app.command(wp & 0xffff, (wp >> 16) as u32);
+                let id = wp & 0xffff;
+                let event = (wp >> 16) as u32;
+                app.command(id, event);
                 0
             }
             WM_TIMER if wp == completion::SHUTDOWN_TIMER => {
@@ -1742,6 +1777,10 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             }
             WM_TIMER if wp == UPDATE_TIMER => {
                 app.poll_update();
+                0
+            }
+            WM_TIMER if wp == AUTO_UPDATE_TIMER => {
+                app.poll_auto_update();
                 0
             }
             WM_TIMER if wp == daily_list::TASK_DRAG_TIMER => {
@@ -1786,15 +1825,17 @@ impl App {
             let handle = match id {
                 HEADER => f.title,
                 TASKS_TITLE | PANEL_TITLE | SETTINGS_TITLE | SETTINGS_HELP_TITLE | REPORT_TITLE
-                | WALLPAPER_TITLE | NAV_TITLE | BATTLE_TITLE | TOOLS_TITLE | UPDATES_TITLE => {
-                    f.section
-                }
+                | WALLPAPER_TITLE | NAV_TITLE | BATTLE_TITLE | TOOLS_TITLE | INFO_TITLE
+                | UPDATES_TITLE => f.section,
                 PROGRAM_TITLE | RESOURCES_TITLE => f.semibold,
-                PANEL_DESC | SETTINGS_HELP | DETAIL_BODY | BATTLE_DETAIL => f.regular,
+                PANEL_DESC | SETTINGS_HELP | DETAIL_BODY | BATTLE_DETAIL | INFO_RESULTS => {
+                    f.regular
+                }
                 LOG => f.log,
                 DEV_EMPTY
                 | BATTLE_HINT
                 | TOOLS_HINT
+                | INFO_HELP
                 | startup::ST_HINT
                 | startup::ST_MUMU_HINT
                 | startup::ST_STATUS => f.small,
@@ -1862,6 +1903,7 @@ impl App {
             LOG,
             DETAIL_BODY,
             BATTLE_DETAIL,
+            INFO_RESULTS,
             SORTIE_CHAPTER,
             SORTIE_STAGE,
             WALLPAPER_PATH,
@@ -1990,6 +2032,20 @@ impl App {
                 SS_NOPREFIX,
             ),
             (BATTLE_DETAIL, w!("EDIT"), "", memo),
+            (INFO_START, w!("BUTTON"), "开始识别", button),
+            (INFO_DEVICES, w!("BUTTON"), "设备工具", button),
+            (INFO_TITLE, w!("STATIC"), "角色识别", SS_NOPREFIX),
+            (INFO_HELP, w!("STATIC"), "", SS_NOPREFIX),
+            (INFO_OUTFITS, w!("BUTTON"), "角色识别", button),
+            (INFO_ITEMS, w!("BUTTON"), "背包识别", button),
+            (INFO_CURRENT, w!("BUTTON"), "仅读当前项", button),
+            (INFO_STOP, w!("BUTTON"), "停止识别", button),
+            (INFO_CLEAR, w!("BUTTON"), "清空记录", button),
+            (INFO_STATUS, w!("STATIC"), "", SS_NOPREFIX),
+            (CHECK_UPDATE, w!("BUTTON"), "更新数据", button),
+            (UPDATE_ROLES, w!("BUTTON"), "角色识别", button),
+            (UPDATE_BAG, w!("BUTTON"), "背包识别", button),
+            (INFO_RESULTS,w!("EDIT"),"",memo),
             (TOOLS_TITLE, w!("STATIC"), "设备工具", 0),
             (
                 TOOLS_HINT,
@@ -1999,7 +2055,7 @@ impl App {
             ),
             (CHECK_LOGIN, w!("BUTTON"), "登录", button),
             (CHECK_GUILD, w!("BUTTON"), "公会", button),
-            (CHECK_PET, w!("BUTTON"), "培欲 · 仅设置", button),
+            (CHECK_PET, w!("BUTTON"), "培欲", button),
             (CHECK_SORTIE, w!("BUTTON"), "出击", button),
             (CHECK_WORK, w!("BUTTON"), "打工", button),
             (CHECK_SUMMON, w!("BUTTON"), "召唤", button),
@@ -2046,10 +2102,6 @@ impl App {
             (SORTIE_TARGET_CAPTION, w!("STATIC"), "指定关卡：左为章节，右为关卡（都留空自动）", SS_NOPREFIX),
             (SORTIE_CHAPTER, w!("EDIT"), "", edit | WS_BORDER),
             (SORTIE_STAGE, w!("EDIT"), "", edit | WS_BORDER),
-            (PET_DAILY_ROUND, w!("BUTTON"), "每日一局 · 关闭", button),
-            (PET_ROOM_1, w!("BUTTON"), "第 1 间", button),
-            (PET_ROOM_2, w!("BUTTON"), "第 2 间", button),
-            (PET_ROOM_3, w!("BUTTON"), "第 3 间", button),
             (WALLPAPER_LABEL, w!("STATIC"), "当前使用默认背景", SS_NOPREFIX),
             (WALLPAPER_PATH, w!("EDIT"), "", edit | ES_READONLY as u32),
             (WALLPAPER_BROWSE, w!("BUTTON"), "选择图片", button),
@@ -2148,11 +2200,29 @@ impl App {
     unsafe fn show(&self, id: usize, visible: bool) {
         let hwnd = self.control(id);
         if !hwnd.is_null() {
-            ShowWindow(hwnd, if visible { SW_SHOW } else { SW_HIDE });
+            let mut cache = self.visible_controls.get();
+            if cache[id] != visible {
+                cache[id] = visible;
+                self.visible_controls.set(cache);
+                let flags = SWP_NOMOVE
+                    | SWP_NOSIZE
+                    | SWP_NOZORDER
+                    | SWP_NOACTIVATE
+                    | SWP_NOREDRAW
+                    | if visible {
+                        SWP_SHOWWINDOW
+                    } else {
+                        SWP_HIDEWINDOW
+                    };
+                SetWindowPos(hwnd, ptr::null_mut(), 0, 0, 0, 0, flags);
+                if visible {
+                    InvalidateRect(hwnd, ptr::null(), 0);
+                }
+            }
         }
     }
 
-    unsafe fn apply_visibility(&self) {
+    unsafe fn visibility(&self) -> [bool; CONTROL_LIMIT] {
         let mut visible = [false; CONTROL_LIMIT];
         // The native title bar already names the application.
         visible[RUN_STATUS] = true;
@@ -2177,7 +2247,6 @@ impl App {
             visible[PANEL_TITLE] = true;
             visible[PANEL_DESC] = true;
             if self.focus_task.get() == 0 {
-                let advanced = self.startup.borrow().advanced;
                 for id in [
                     startup::ST_HINT,
                     startup::ST_TAB_GENERAL,
@@ -2185,44 +2254,39 @@ impl App {
                     startup::ST_SCREENSHOT,
                     startup::ST_REPORT,
                     startup::ST_STATUS,
+                    startup::ST_CLIENT_LABEL,
+                    startup::ST_CLIENT,
+                    startup::ST_LAUNCH,
+                    AUTO_DETECT,
+                    startup::ST_PROFILE_LABEL,
+                    startup::ST_PROFILE,
+                    PATH_LABEL,
+                    PATH,
+                    BROWSE,
+                    PORT_LABEL,
+                    PORT,
+                    CONNECT,
+                    REFRESH,
+                    startup::ST_TOUCH_LABEL,
+                    startup::ST_TOUCH,
+                    startup::ST_ENHANCE,
+                    startup::ST_MUMU_LABEL,
+                    startup::ST_MUMU_PATH,
+                    startup::ST_MUMU_BROWSE,
+                    startup::ST_BRIDGE,
+                    startup::ST_BRIDGE_LABEL,
+                    startup::ST_BRIDGE_INDEX,
+                    startup::ST_MUMU_HINT,
                 ] {
-                    visible[id] = true;
-                }
-                let fields: &[usize] = if advanced {
-                    &[
-                        startup::ST_ENHANCE,
-                        startup::ST_MUMU_LABEL,
-                        startup::ST_MUMU_PATH,
-                        startup::ST_MUMU_BROWSE,
-                        startup::ST_BRIDGE,
-                        startup::ST_BRIDGE_LABEL,
-                        startup::ST_BRIDGE_INDEX,
-                        startup::ST_MUMU_HINT,
-                    ]
-                } else {
-                    &[
-                        startup::ST_CLIENT_LABEL,
-                        startup::ST_CLIENT,
-                        startup::ST_LAUNCH,
-                        AUTO_DETECT,
-                        startup::ST_PROFILE_LABEL,
-                        startup::ST_PROFILE,
-                        PATH_LABEL,
-                        PATH,
-                        BROWSE,
-                        PORT_LABEL,
-                        PORT,
-                        CONNECT,
-                        REFRESH,
-                        startup::ST_TOUCH_LABEL,
-                        startup::ST_TOUCH,
-                    ]
-                };
-                for &id in fields {
                     visible[id] = true;
                 }
             } else if self.focus_task.get() != NO_TASK {
                 visible[DETAIL_BODY] = true;
+                if self.focus_task.get() == UPDATE_INDEX {
+                    visible[UPDATE_ROLES] = true;
+                    visible[UPDATE_BAG] = true;
+                    visible[INFO_STOP] = self.info.is_running();
+                }
                 if self.focus_task.get() == 7 {
                     for id in MARKET_OPTION_IDS {
                         visible[id] = true;
@@ -2240,12 +2304,6 @@ impl App {
                         for id in SORTIE_TARGET_CONTROLS {
                             visible[id] = true;
                         }
-                    }
-                }
-                if self.focus_task.get() == 2 {
-                    visible[PET_DAILY_ROUND] = true;
-                    for id in PET_ROOM_CONTROLS {
-                        visible[id] = true;
                     }
                 }
             }
@@ -2266,6 +2324,16 @@ impl App {
                 }
             }
         } else if self.tab.get() == PAGE_TOOLS {
+            for id in INFO_TABS {
+                visible[id] = true;
+            }
+            visible[LOGIN] = self.shutdown.active();
+            if self.info.recognition() {
+                for id in INFO_CONTROLS {
+                    visible[id] = true;
+                }
+                return visible;
+            }
             for id in [
                 TOOLS_TITLE,
                 TOOLS_HINT,
@@ -2328,12 +2396,100 @@ impl App {
         for id in [INSTANCE, APP_LABEL, APPLICATION, ROLE_LABEL, ROLE] {
             visible[id] = visible[DEVICES];
         }
-        for (id, &is_visible) in visible.iter().enumerate().skip(100) {
-            self.show(id, is_visible);
+        visible
+    }
+
+    unsafe fn hide_for_layout(&self) {
+        let visible = self.visibility();
+        let mut pending = Vec::new();
+        {
+            let mut cache = self.visible_controls.get();
+            for (id, &is_visible) in visible.iter().enumerate().skip(100) {
+                if cache[id] && !is_visible {
+                    cache[id] = false;
+                    let hwnd = self.control(id);
+                    if !hwnd.is_null() {
+                        pending.push(hwnd);
+                    }
+                }
+            }
+            self.visible_controls.set(cache);
+        }
+        if pending.is_empty() {
+            return;
+        }
+        let flags =
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW | SWP_HIDEWINDOW;
+        let mut hdwp = BeginDeferWindowPos(pending.len() as i32);
+        if !hdwp.is_null() {
+            for &hwnd in &pending {
+                hdwp = DeferWindowPos(hdwp, hwnd, ptr::null_mut(), 0, 0, 0, 0, flags);
+                if hdwp.is_null() {
+                    break;
+                }
+            }
+        }
+        if hdwp.is_null() || EndDeferWindowPos(hdwp) == 0 {
+            for &hwnd in &pending {
+                SetWindowPos(hwnd, ptr::null_mut(), 0, 0, 0, 0, flags);
+            }
+        }
+    }
+
+    unsafe fn apply_visibility(&self) {
+        let visible = self.visibility();
+        let mut pending = Vec::new();
+        {
+            let mut cache = self.visible_controls.get();
+            for (id, &is_visible) in visible.iter().enumerate().skip(100) {
+                if cache[id] != is_visible {
+                    cache[id] = is_visible;
+                    let hwnd = self.control(id);
+                    if !hwnd.is_null() {
+                        pending.push((hwnd, is_visible));
+                    }
+                }
+            }
+            self.visible_controls.set(cache);
+        }
+        if !pending.is_empty() {
+            let flags = |visible: bool| {
+                SWP_NOMOVE
+                    | SWP_NOSIZE
+                    | SWP_NOZORDER
+                    | SWP_NOACTIVATE
+                    | SWP_NOREDRAW
+                    | if visible {
+                        SWP_SHOWWINDOW
+                    } else {
+                        SWP_HIDEWINDOW
+                    }
+            };
+            let mut hdwp = BeginDeferWindowPos(pending.len() as i32);
+            if !hdwp.is_null() {
+                for &(hwnd, is_visible) in &pending {
+                    hdwp =
+                        DeferWindowPos(hdwp, hwnd, ptr::null_mut(), 0, 0, 0, 0, flags(is_visible));
+                    if hdwp.is_null() {
+                        break;
+                    }
+                }
+            }
+            if hdwp.is_null() || EndDeferWindowPos(hdwp) == 0 {
+                for &(hwnd, is_visible) in &pending {
+                    SetWindowPos(hwnd, ptr::null_mut(), 0, 0, 0, 0, flags(is_visible));
+                }
+            }
+            for &(hwnd, is_visible) in &pending {
+                if is_visible {
+                    InvalidateRect(hwnd, ptr::null(), 0);
+                }
+            }
         }
     }
 
     unsafe fn set_tab(&self, tab: u8) {
+        let previous = self.tab.get();
         self.tab.set(tab.min(PAGE_SETTINGS));
         self.set(
             AUTO_DETECT,
@@ -2347,7 +2503,9 @@ impl App {
             self.refresh_sortie_detail();
         }
         for id in TABS {
-            InvalidateRect(self.control(id), ptr::null(), 1);
+            if id == tab_id(previous) || id == tab_id(self.tab.get()) {
+                InvalidateRect(self.control(id), ptr::null(), 0);
+            }
         }
         InvalidateRect(self.control(AUTO_DETECT), ptr::null(), 1);
         self.layout();
@@ -2371,29 +2529,6 @@ impl App {
         }
     }
 
-    unsafe fn refresh_pet_detail(&self) {
-        let options = pet_options_from_state();
-        if options.daily_round {
-            self.set(PET_DAILY_ROUND, "每日一局 · 开启");
-            let target = match (options.validate(), options.target_room) {
-                (Ok(()), Some(room)) => format!("目标房间为{}。", pet_room_label(room)),
-                _ => "请选择第 1、2 或第 3 间房。".into(),
-            };
-            self.set(
-                DETAIL_BODY,
-                &format!(
-                    "{target}\r\n\r\n先结算全部已配置房间的契合度，再在目标房间抽牌。房间不可用时跳过，不换房。\r\n\r\n每天最多使用 1 次已有 PLAY，不购买、不补充。"
-                ),
-            );
-        } else {
-            self.set(PET_DAILY_ROUND, "每日一局 · 关闭");
-            self.set(
-                DETAIL_BODY,
-                "只结算全部已配置房间的契合度，不进房，不消耗 PLAY。\r\n\r\n开启每日一局后可选择抽牌房间。选房不影响契合度结算范围。",
-            );
-        }
-    }
-
     unsafe fn sortie_settings(&self) -> Result<SortieSettings, String> {
         let mode = self.sortie_mode.get();
         let story_difficulty = if mode == SortieMode::Story {
@@ -2414,6 +2549,7 @@ impl App {
     }
 
     unsafe fn set_focus_task(&self, index: usize) {
+        let previous = self.focus_task.get();
         if index == NO_TASK {
             self.focus_task.set(NO_TASK);
             self.set(PANEL_TITLE, "任务列表为空");
@@ -2421,6 +2557,7 @@ impl App {
                 PANEL_DESC,
                 "点左侧圆圈加号“添加任务”，选择缺失的任务加入列表，再勾选本次要运行的项目。",
             );
+            self.invalidate_task_row(previous);
             self.layout();
             self.enable_actions();
             return;
@@ -2428,12 +2565,15 @@ impl App {
         if !self.daily.includes(index) {
             return;
         }
+        self.invalidate_task_row(previous);
         self.focus_task.set(index);
         let task = &TASKS[index];
         self.set(PANEL_TITLE, &format!("任务设置 · {}", task.name));
         self.set(PANEL_DESC, task.desc);
         if index > 0 {
-            if index == 1 {
+            if index == UPDATE_INDEX {
+                self.set(DETAIL_BODY, &update_note());
+            } else if index == 1 {
                 self.set(DETAIL_BODY, GUILD_NOTE);
             } else if index == 6 {
                 self.set(DETAIL_BODY, QUEST_NOTE);
@@ -2448,16 +2588,28 @@ impl App {
             } else if index == 3 {
                 self.refresh_sortie_detail();
             } else if index == 2 {
-                self.refresh_pet_detail();
+                self.set(DETAIL_BODY, "只结算全部已配置房间的契合度，不进房、不抽牌、不消耗 PLAY。\r\n\r\n可领取时只点一次，按钮置灰时直接跳过。确认回到大厅后才会继续下一项任务。结果不明时停止，请人工核实。\r\n\r\n仅首次进入培欲的教程提供一次免费体验，之后没有每日赠送。遇到教程请手动完成。");
             } else {
                 self.set(DETAIL_BODY, &detail_text(task));
             }
         }
-        for id in TASK_CONTROLS {
-            InvalidateRect(self.control(id), ptr::null(), 1);
+        if previous != index {
+            InvalidateRect(self.control(TASK_CONTROLS[index]), ptr::null(), 0);
         }
         self.layout();
         self.enable_actions();
+    }
+
+    unsafe fn invalidate_task_row(&self, index: usize) {
+        if index >= TASK_CONTROLS.len() {
+            return;
+        }
+        if self.visible_controls.get()[TASK_CONTROLS[index]] {
+            InvalidateRect(self.control(TASK_CONTROLS[index]), ptr::null(), 0);
+        }
+        if self.visible_controls.get()[REMOVE_TASK + index] {
+            InvalidateRect(self.control(REMOVE_TASK + index), ptr::null(), 0);
+        }
     }
 
     unsafe fn client_size(&self) -> (i32, i32) {
@@ -2471,10 +2623,11 @@ impl App {
     }
 
     unsafe fn layout(&self) {
+        LAYOUT_BUSY.with(|v| v.set(v.get() + 1));
         let (w, h) = self.client_size();
         let geo = Geometry::new(w, h);
         self.daily.resize(&geo);
-        self.apply_visibility();
+        self.hide_for_layout();
         self.place_topbar(w);
         self.place(LOGIN, geo.login);
         self.place(
@@ -2492,7 +2645,93 @@ impl App {
             PAGE_TOOLS => self.layout_tools(w, h),
             _ => self.layout_settings(w, h),
         }
+        self.flush_moves();
+        self.apply_visibility();
         InvalidateRect(self.hwnd, ptr::null(), 0);
+        LAYOUT_BUSY.with(|v| v.set(v.get().saturating_sub(1)));
+    }
+
+    unsafe fn move_control(&self, id: usize, x: i32, y: i32, w: i32, h: i32) {
+        let rect = [x, y, w.max(1), h.max(1)];
+        let mut cache = self.placed.borrow_mut();
+        if cache.get(id).copied().flatten() == Some(rect) {
+            return;
+        }
+        if cache.len() <= id {
+            cache.resize(id + 1, None);
+        }
+        cache[id] = Some(rect);
+        let hwnd = self.control(id);
+        self.pending_moves.borrow_mut().push((id, hwnd, rect));
+    }
+
+    unsafe fn flush_moves(&self) {
+        let moves = mem::take(&mut *self.pending_moves.borrow_mut());
+        if moves.is_empty() {
+            return;
+        }
+        let future = self.visibility();
+        let mut active = Vec::new();
+        {
+            let mut placed = self.placed.borrow_mut();
+            for m in moves {
+                if future[m.0] {
+                    active.push(m);
+                } else if placed.len() > m.0 {
+                    placed[m.0] = None;
+                }
+            }
+        }
+        let moves = active;
+        if moves.is_empty() {
+            return;
+        }
+        let mut visible = self.visible_controls.get();
+        let mut hide = Vec::new();
+        for &(id, hwnd, _) in &moves {
+            if visible[id] {
+                visible[id] = false;
+                hide.push(hwnd);
+            }
+        }
+        self.visible_controls.set(visible);
+        if !hide.is_empty() {
+            let hide_flags = SWP_NOMOVE
+                | SWP_NOSIZE
+                | SWP_NOZORDER
+                | SWP_NOACTIVATE
+                | SWP_NOREDRAW
+                | SWP_HIDEWINDOW;
+            let mut hdwp = BeginDeferWindowPos(hide.len() as i32);
+            if !hdwp.is_null() {
+                for &hwnd in &hide {
+                    hdwp = DeferWindowPos(hdwp, hwnd, ptr::null_mut(), 0, 0, 0, 0, hide_flags);
+                    if hdwp.is_null() {
+                        break;
+                    }
+                }
+            }
+            if hdwp.is_null() || EndDeferWindowPos(hdwp) == 0 {
+                for &hwnd in &hide {
+                    SetWindowPos(hwnd, ptr::null_mut(), 0, 0, 0, 0, hide_flags);
+                }
+            }
+        }
+        let flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW;
+        let mut hdwp = BeginDeferWindowPos(moves.len() as i32);
+        if !hdwp.is_null() {
+            for &(_, hwnd, r) in &moves {
+                hdwp = DeferWindowPos(hdwp, hwnd, ptr::null_mut(), r[0], r[1], r[2], r[3], flags);
+                if hdwp.is_null() {
+                    break;
+                }
+            }
+        }
+        if hdwp.is_null() || EndDeferWindowPos(hdwp) == 0 {
+            for &(_, hwnd, r) in &moves {
+                SetWindowPos(hwnd, ptr::null_mut(), r[0], r[1], r[2], r[3], flags);
+            }
+        }
     }
 
     fn startup_panel_active(&self) -> bool {
@@ -2500,14 +2739,7 @@ impl App {
     }
 
     unsafe fn place(&self, id: usize, b: B4) {
-        MoveWindow(
-            self.control(id),
-            sp(b.x),
-            sp(b.y),
-            sp(b.w).max(1),
-            sp(b.h).max(1),
-            1,
-        );
+        self.move_control(id, sp(b.x), sp(b.y), sp(b.w), sp(b.h));
     }
 
     unsafe fn place_port(&self, field: B4) {
@@ -2520,13 +2752,12 @@ impl App {
         let mut rc = mem::zeroed::<RECT>();
         GetWindowRect(combo, &mut rc);
         let x = field.x + FIELD_PAD + prefix;
-        MoveWindow(
-            combo,
+        self.move_control(
+            PORT,
             sp(x),
             sp(field.y) + (sp(field.h) - (rc.bottom - rc.top)) / 2,
             sp(field.right() - x - 10),
             sp(field.h) + 6 * sp(PORT_ROW),
-            1,
         );
     }
 
@@ -2539,14 +2770,7 @@ impl App {
         } else {
             sp(list.h)
         };
-        MoveWindow(
-            self.control(DEVICES),
-            sp(list.x),
-            sp(list.y),
-            sp(list.w),
-            height,
-            1,
-        );
+        self.move_control(DEVICES, sp(list.x), sp(list.y), sp(list.w), height);
         self.place(DEV_EMPTY, field.inset(12, (field.h - 24) / 2));
     }
 
@@ -2684,7 +2908,11 @@ impl App {
     }
 
     unsafe fn layout_tools(&self, w: i32, h: i32) {
-        let g = Geometry::new(w, h);
+        let g = Geometry::new(w, h).for_tools();
+        self.layout_info(&g);
+        if self.info.recognition() {
+            return;
+        }
         let card = g.set_card;
         self.place(
             TOOLS_TITLE,
@@ -2796,7 +3024,39 @@ impl App {
             self.layout_startup_panel(content);
         } else {
             let inner = content.inset(10, 10);
-            if self.focus_task.get() == 7 {
+            if self.focus_task.get() == UPDATE_INDEX {
+                let width = (inner.w - 10) / 2;
+                for (i, id) in UPDATE_OPTIONS.into_iter().enumerate() {
+                    self.place(
+                        id,
+                        B4 {
+                            x: inner.x + (width + 10) * i as i32,
+                            y: inner.y,
+                            w: width,
+                            h: 34,
+                        },
+                    );
+                }
+                self.place(
+                    DETAIL_BODY,
+                    B4 {
+                        y: inner.y + 44,
+                        h: inner.h - 96,
+                        ..inner
+                    },
+                );
+                if self.info.is_running() {
+                    self.place(
+                        INFO_STOP,
+                        B4 {
+                            x: inner.x,
+                            y: inner.bottom() - 40,
+                            w: 138,
+                            h: 36,
+                        },
+                    );
+                }
+            } else if self.focus_task.get() == 7 {
                 // Reserve three option rows, then let the instructions use the rest.
                 let note_h = (inner.h - 3 * 42).min(152);
                 self.place(DETAIL_BODY, B4 { h: note_h, ..inner });
@@ -2896,29 +3156,6 @@ impl App {
                         y: body_y,
                         w: inner.w,
                         h: (inner.bottom() - body_y - 10).max(80),
-                    },
-                );
-            } else if self.focus_task.get() == 2 {
-                self.place(PET_DAILY_ROUND, B4 { h: 36, ..inner });
-                let gap = 8;
-                let room_w = (inner.w - gap * 2) / 3;
-                for (i, id) in PET_ROOM_CONTROLS.iter().enumerate() {
-                    self.place(
-                        *id,
-                        B4 {
-                            x: inner.x + (room_w + gap) * i as i32,
-                            y: inner.y + 46,
-                            w: room_w,
-                            h: 34,
-                        },
-                    );
-                }
-                self.place(
-                    DETAIL_BODY,
-                    B4 {
-                        y: inner.y + 96,
-                        h: inner.h - 96,
-                        ..inner
                     },
                 );
             } else {
@@ -3089,7 +3326,9 @@ impl App {
     unsafe fn control_color(&self, msg: u32, hdc: HDC, child: HWND) -> LRESULT {
         let id = GetDlgCtrlID(child) as usize;
         if msg == WM_CTLCOLORSTATIC {
-            self.paint_child_scene(hdc, child);
+            if SETTING_TEXT.with(|v| v.get()) == 0 && LAYOUT_BUSY.with(|v| v.get()) == 0 {
+                self.paint_child_scene(hdc, child);
+            }
             let fg = match id {
                 DONE_LABEL
                 | RUN_STATUS
@@ -3125,7 +3364,7 @@ impl App {
         let (fg, bg, transparent) = if msg == WM_CTLCOLOREDIT {
             match id {
                 PATH | PORT | SORTIE_CHAPTER | SORTIE_STAGE => (INK, INNER_BG, false),
-                LOG | DETAIL_BODY | BATTLE_DETAIL => (INK_2, INNER_BG, false),
+                LOG | DETAIL_BODY | BATTLE_DETAIL | INFO_RESULTS => (INK_2, INNER_BG, false),
                 WALLPAPER_PATH => (INK_2, INNER_BG, false),
                 _ => (INK, INNER_BG, false),
             }
@@ -3166,6 +3405,10 @@ impl App {
 
     unsafe fn paint_surface(&self, hdc: HDC) {
         set_ui_scale(self.scale.get());
+        if SETTING_TEXT.with(|v| v.get()) > 0 {
+            InvalidateRect(self.hwnd, ptr::null(), 0);
+            return;
+        }
         if !self.ensure_scene() {
             return;
         }
@@ -3206,6 +3449,10 @@ impl App {
     }
 
     unsafe fn ensure_scene(&self) -> bool {
+        if LAYOUT_BUSY.with(|v| v.get()) > 0 {
+            InvalidateRect(self.hwnd, ptr::null(), 0);
+            return false;
+        }
         let s = self.scale.get();
         let mut rc = mem::zeroed::<RECT>();
         GetClientRect(self.hwnd, &mut rc);
@@ -3219,7 +3466,7 @@ impl App {
                 }
                 PAGE_DAILY => 0,
                 PAGE_BATTLE => 1,
-                PAGE_TOOLS => 2,
+                PAGE_TOOLS => self.info.tab.get(),
                 _ => self.settings_section.get(),
             },
             self.focus_task.get() as u8,
@@ -3244,10 +3491,21 @@ impl App {
         let need_new = !matches!(sc.as_ref(), Some(c) if c.cw == cw && c.ch == ch);
         if need_new {
             let screen = GetDC(self.hwnd);
-            let dc = CreateCompatibleDC(screen);
-            let bmp = CreateCompatibleBitmap(screen, cw, ch);
-            let base_dc = CreateCompatibleDC(screen);
-            let base_bmp = CreateCompatibleBitmap(screen, cw, ch);
+            unsafe fn dib(screen: HDC, w: i32, h: i32) -> (HDC, HBITMAP) {
+                let dc = CreateCompatibleDC(screen);
+                let mut bmi: BITMAPINFO = mem::zeroed();
+                bmi.bmiHeader.biSize = mem::size_of::<BITMAPINFOHEADER>() as u32;
+                bmi.bmiHeader.biWidth = w;
+                bmi.bmiHeader.biHeight = -h;
+                bmi.bmiHeader.biPlanes = 1;
+                bmi.bmiHeader.biBitCount = 32;
+                bmi.bmiHeader.biCompression = BI_RGB;
+                let mut bits: *mut std::ffi::c_void = ptr::null_mut();
+                let bmp = CreateDIBSection(dc, &bmi, DIB_RGB_COLORS, &mut bits, ptr::null_mut(), 0);
+                (dc, bmp)
+            }
+            let (dc, bmp) = dib(screen, cw, ch);
+            let (base_dc, base_bmp) = dib(screen, cw, ch);
             ReleaseDC(self.hwnd, screen);
             if dc.is_null() || bmp.is_null() || base_dc.is_null() || base_bmp.is_null() {
                 for (d, b) in [(dc, bmp), (base_dc, base_bmp)] {
@@ -3422,9 +3680,15 @@ impl App {
                 self.paint_log_card(hdc, &geo);
                 self.paint_daily_cards(hdc, &geo);
             }
-            PAGE_BATTLE => self.paint_battle_cards(hdc, &geo),
-            PAGE_TOOLS => self.paint_tools_cards(hdc, &geo),
-            _ => self.paint_settings_cards(hdc, &geo),
+            PAGE_BATTLE => {
+                self.paint_battle_cards(hdc, &geo);
+            }
+            PAGE_TOOLS => {
+                self.paint_tools_cards(hdc, &geo.for_tools());
+            }
+            _ => {
+                self.paint_settings_cards(hdc, &geo);
+            }
         }
     }
 
@@ -3519,14 +3783,7 @@ impl App {
     unsafe fn paint_daily_cards(&self, hdc: HDC, g: &Geometry) {
         let focus = self.focus_task.get();
         let (_, content) = self.task_panel(g);
-        let supported = focus == 0
-            || focus == 1
-            || focus == 3
-            || focus == 4
-            || focus == 5
-            || focus == 6
-            || focus == 7
-            || focus == 8;
+        let supported = RUNNABLE_TASKS.contains(&focus);
         let chip = RECT {
             left: g.middle.right() - 22 - 64,
             top: g.panel_title_y + 2,
@@ -3729,6 +3986,17 @@ impl App {
         let gp = gfx(hdc);
         if !gp.is_null() {
             gp_card(gp, rect_of(g.set_card), glass);
+            if self.info.recognition() {
+                gp_round_rect(
+                    gp,
+                    rect_of(info_results_box(g.set_card)),
+                    10.0,
+                    Some((INNER_BG, 255)),
+                    Some((HAIRLINE, 255, 1.0)),
+                );
+                GdipDeleteGraphics(gp);
+                return;
+            }
             for &field in &[g.set_path_box, g.set_devices] {
                 gp_round_rect(
                     gp,
@@ -3866,6 +4134,14 @@ impl App {
         if ds.hDC.is_null() {
             return;
         }
+        if SETTING_TEXT.with(|v| v.get()) > 0 {
+            InvalidateRect(ds.hwndItem, ptr::null(), 0);
+            return;
+        }
+        if LAYOUT_BUSY.with(|v| v.get()) > 0 {
+            InvalidateRect(ds.hwndItem, ptr::null(), 0);
+            return;
+        }
         let id = ds.CtlID as usize;
         // List items share a DC. Restoring the entire control here would
         // erase every row drawn before the last WM_DRAWITEM.
@@ -3893,6 +4169,8 @@ impl App {
         }
         if id == DEVICES {
             self.draw_list_item(ds);
+        } else if INFO_TABS.contains(&id) {
+            self.draw_info_tab(ds, id);
         } else if TABS.contains(&id)
             || id == startup::ST_TAB_GENERAL
             || id == startup::ST_TAB_ADVANCED
@@ -3922,6 +4200,8 @@ impl App {
         } else if id == AUTO_DETECT
             || MARKET_OPTION_IDS.contains(&id)
             || startup::STARTUP_CHECKS.contains(&id)
+            || UPDATE_OPTIONS.contains(&id)
+            || id == INFO_CURRENT
         {
             self.draw_checkbox(ds, id);
         } else {
@@ -3971,17 +4251,17 @@ impl App {
         if ds.itemID == u32::MAX {
             return;
         }
-        let advanced = self.startup.borrow().advanced;
         let (selected, kind, iconed) = match id {
             TAB_DAILY => (self.tab.get() == PAGE_DAILY, 0, true),
             TAB_BATTLE => (self.tab.get() == PAGE_BATTLE, 1, true),
             TAB_TOOLS => (self.tab.get() == PAGE_TOOLS, 2, true),
-            startup::ST_TAB_GENERAL => (self.startup_panel_active() && !advanced, 0, false),
-            startup::ST_TAB_ADVANCED => (self.startup_panel_active() && advanced, 0, false),
+            startup::ST_TAB_GENERAL => (self.startup_panel_active(), 0, false),
+            startup::ST_TAB_ADVANCED => (false, 0, false),
             _ => (self.tab.get() == PAGE_SETTINGS, 3, true),
         };
-        let pressed = ds.itemState & ODS_SELECTED_RAW != 0;
-        let hovered = hover_id() == id;
+        let disabled = ds.itemState & ODS_DISABLED_RAW != 0;
+        let pressed = !disabled && ds.itemState & ODS_SELECTED_RAW != 0;
+        let hovered = !disabled && hover_id() == id;
         let label = self.text(id);
         let face = self.fonts().semibold;
         let tw = text_width(hdc, &label, face);
@@ -3994,7 +4274,9 @@ impl App {
             right: rect.right - 5,
             bottom: rect.bottom - 5,
         };
-        let color = if selected {
+        let color = if disabled {
+            DISABLED_TEXT
+        } else if selected {
             ACCENT
         } else if hovered {
             INK
@@ -4003,7 +4285,7 @@ impl App {
         };
         let gp = gfx(hdc);
         if !gp.is_null() {
-            if selected {
+            if selected && !disabled {
                 gp_shadow(gp, pill, 11.0, 14);
                 gp_round_rect(
                     gp,
@@ -4019,7 +4301,7 @@ impl App {
             }
             let sx = (rect.left + rect.right - total) / 2;
             let iy = (rect.top + rect.bottom) / 2 - 1 - icon_w / 2;
-            if iconed {
+            if iconed && !disabled {
                 gp_icon(gp, kind, sx, iy, icon_w, color, 1.7);
             }
             GdipDeleteGraphics(gp);
@@ -4033,7 +4315,13 @@ impl App {
                 right: rect.right,
                 bottom: rect.bottom - 4,
             },
-            if selected { ACCENT_DEEP } else { color },
+            if disabled {
+                DISABLED_TEXT
+            } else if selected {
+                ACCENT_DEEP
+            } else {
+                color
+            },
             face,
             DT_LEFT | DT_VCENTER | DT_SINGLELINE,
         );
@@ -4045,11 +4333,9 @@ impl App {
         let enabled = (ds.itemState & ODS_DISABLED_RAW) == 0;
         let pressed = (ds.itemState & ODS_SELECTED_RAW) != 0;
         let label = self.text(id);
-        let primary = id == LOGIN;
+        let primary = matches!(id, LOGIN | INFO_START);
         let mode_selected = mode_from_control(id) == Some(self.sortie_mode.get());
         let diff_selected = diff_from_control(id) == Some(self.sortie_difficulty.get());
-        let pet_selected =
-            (id == PET_DAILY_ROUND || PET_ROOM_CONTROLS.contains(&id)) && check_state(id);
         let opacity_selected = opacity_from_control(id) == Some(self.ui_transparency.get());
         let soft = matches!(
             id,
@@ -4061,7 +4347,6 @@ impl App {
                 | RESOURCES_APPLY
         ) || mode_selected
             || diff_selected
-            || pet_selected
             || opacity_selected;
         let ghost = matches!(id, CLEAR);
         let hovered = hover_id() == id;
@@ -4187,24 +4472,17 @@ impl App {
         let hdc = ds.hDC;
         let rect = ds.rcItem;
         let enabled = (ds.itemState & ODS_DISABLED_RAW) == 0;
-        let supported = id == CHECK_LOGIN
-            || id == CHECK_GUILD
-            || id == CHECK_SORTIE
-            || id == CHECK_SUMMON
-            || id == CHECK_QUEST
-            || id == CHECK_MARKET
-            || id == CHECK_WORK
-            || id == CHECK_SAUSAGE;
+        let supported = task_index(id).is_some_and(|i| RUNNABLE_TASKS.contains(&i));
         let checked = supported && check_state(id);
         let focused = task_index(id) == Some(self.focus_task.get());
+        let pressing = task_index(id).is_some_and(|i| self.daily.pressing(i));
         let dragging = task_index(id).is_some_and(|i| self.daily.moving(i));
         let full = self.text(id);
         let (base, badge) = full.split_once(" · ").unwrap_or((full.as_str(), ""));
-        let grip = enabled;
-        let text_right = rect.right - if supported { 6 } else { 52 } - if grip { 26 } else { 0 };
+        let text_right = rect.right - if supported { 6 } else { 52 };
         let fg = if !enabled {
             MUTED
-        } else if focused || dragging {
+        } else if focused || pressing || dragging {
             INK
         } else {
             INK_2
@@ -4220,7 +4498,29 @@ impl App {
                 right: rect.right - 2,
                 bottom: rect.bottom - 2,
             };
-            if focused {
+            if pressing {
+                // Held state: a stronger fill and border than the normal selected row.
+                gp_shadow(gp, row, 10.0, 18);
+                gp_round_rect(
+                    gp,
+                    row,
+                    10.0,
+                    Some((ACCENT_LINE, 255)),
+                    Some((ACCENT, 255, 1.8)),
+                );
+                gp_round_rect(
+                    gp,
+                    RECT {
+                        left: row.left + 1,
+                        right: row.left + 5,
+                        top: row.top + 8,
+                        bottom: row.bottom - 8,
+                    },
+                    1.8,
+                    Some((ACCENT, 255)),
+                    None,
+                );
+            } else if focused {
                 gp_shadow(gp, row, 10.0, 12);
                 gp_round_rect(
                     gp,
@@ -4268,29 +4568,9 @@ impl App {
             if keyboard {
                 gp_round_rect(gp, row, 10.0, None, Some((ACCENT, 190, 1.5)));
             }
-            if grip {
-                let gx = rect.right - 15;
-                let dot = if dragging { ACCENT_DEEP } else { MUTED };
-                for row in 0..3 {
-                    for dx in [-3, 3] {
-                        let dy = (row - 1) * 5;
-                        gp_ellipse(
-                            gp,
-                            RECT {
-                                left: gx + dx - 1,
-                                top: cy + dy - 1,
-                                right: gx + dx + 2,
-                                bottom: cy + dy + 2,
-                            },
-                            Some((dot, 255)),
-                            None,
-                        );
-                    }
-                }
-            }
             GdipDeleteGraphics(gp);
         }
-        let face = if focused || dragging {
+        let face = if focused || pressing || dragging {
             self.fonts().semibold
         } else {
             self.fonts().regular
@@ -4311,7 +4591,7 @@ impl App {
         if !supported {
             let tw = text_width(hdc, badge, self.fonts().small);
             let sw = (tw + 16).clamp(40, 56);
-            let bx = rect.right - 10 - sw - if grip { 22 } else { 0 };
+            let bx = rect.right - 10 - sw;
             let pill = RECT {
                 left: bx,
                 top: cy - 10,
@@ -4581,7 +4861,30 @@ impl App {
     }
 
     unsafe fn set(&self, id: usize, text: &str) {
-        SetWindowTextW(self.control(id), wide(text).as_ptr());
+        let editable = matches!(
+            id,
+            PATH | PORT | WALLPAPER_PATH | SORTIE_CHAPTER | SORTIE_STAGE
+        );
+        if !editable {
+            let mut cache = self.texts.borrow_mut();
+            if cache.get(id).and_then(|v| v.as_deref()) == Some(text) {
+                return;
+            }
+            if cache.len() <= id {
+                cache.resize(id + 1, None);
+            }
+            cache[id] = Some(text.to_owned());
+        }
+        let hwnd = self.control(id);
+        SETTING_TEXT.with(|v| v.set(v.get() + 1));
+        SetWindowTextW(hwnd, wide(text).as_ptr());
+        SETTING_TEXT.with(|v| v.set(v.get().saturating_sub(1)));
+        if !editable {
+            // The real repaint happens after the command returns, with the
+            // rebuilt scene already in place.
+            InvalidateRect(hwnd, ptr::null(), 0);
+            InvalidateRect(self.hwnd, ptr::null(), 0);
+        }
     }
 
     unsafe fn text(&self, id: usize) -> String {
@@ -4671,13 +4974,13 @@ impl App {
             self.append_log(&format!("已设置 UI 透明度：{}。", opacity_name(level)));
         }
         for id in OPACITY_BUTTONS {
-            InvalidateRect(self.control(id), ptr::null(), 1);
+            InvalidateRect(self.control(id), ptr::null(), 0);
         }
         let _ = RedrawWindow(
             self.hwnd,
             ptr::null(),
             ptr::null_mut(),
-            RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW,
+            RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN,
         );
     }
 
@@ -4734,7 +5037,7 @@ impl App {
             self.hwnd,
             ptr::null(),
             ptr::null_mut(),
-            RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW,
+            RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN,
         );
     }
 
@@ -4760,6 +5063,8 @@ impl App {
     unsafe fn update_status(&self, selected: Option<&Device>) {
         let status = if let Some(secs) = self.shutdown.remaining(Instant::now()) {
             format!("日常任务已完成，电脑将在 {secs} 秒后关机。请保存工作，点击左侧按钮可取消。")
+        } else if self.info.is_running() {
+            "正在读取用户信息，设备已锁定。可在工具页停止。".to_string()
         } else if let Some(run) = self.active.borrow().as_ref() {
             let total = run.tasks.len();
             let current = total - self.queue.borrow().len();
@@ -4789,7 +5094,14 @@ impl App {
                 .filter(|d| d.state == "device")
                 .map(|d| self.target_label(d))
                 .unwrap_or_else(|| "请先选择就绪设备".into());
-            format!("{target}    设备工具\r\n刷新、连接并诊断本机 MuMu 实例")
+            if self.info.recognition() {
+                format!(
+                    "{target}    {}\r\n切换游戏内账号前请先清空记录。",
+                    self.text(self.info.tab.get())
+                )
+            } else {
+                format!("{target}    设备工具\r\n刷新、连接并诊断本机 MuMu 实例")
+            }
         } else {
             let names = self
                 .daily
@@ -4807,6 +5119,8 @@ impl App {
             };
             let order = if check_state(CHECK_SORTIE) && !self.sortie_mode.get().available() {
                 "挑战尚未接入，请更换出击模式或取消勾选出击".into()
+            } else if check_state(CHECK_UPDATE) && update_mode().is_none() {
+                "请在“更新数据”中至少勾选一项识别，或取消勾选该任务".into()
             } else if names.is_empty() {
                 "请勾选要运行的任务".into()
             } else {
@@ -4820,24 +5134,35 @@ impl App {
         self.set(RUN_STATUS, &status);
     }
 
+    unsafe fn set_enabled(&self, id: usize, enabled: bool) {
+        let child = self.control(id);
+        if child.is_null() {
+            return;
+        }
+        let was_enabled = EnableWindow(child, enabled as i32) != 0;
+        if was_enabled != enabled {
+            InvalidateRect(child, ptr::null(), 0);
+        }
+    }
+
     unsafe fn enable_actions(&self) {
         let countdown = self.shutdown.active();
         let idle = self.pending.borrow().is_none() && !countdown && !self.updates.busy();
         self.enable_updates(idle);
         self.enable_daily_list(idle);
-        EnableWindow(self.control(DONE_LABEL), idle.into());
+        self.set_enabled(DONE_LABEL, idle);
         for id in
             MARKET_OPTION_IDS
                 .into_iter()
                 .chain([CONNECT, PORT, PATH, BROWSE, DEVICES, AUTO_DETECT])
         {
-            EnableWindow(self.control(id), idle as i32);
+            self.set_enabled(id, idle);
         }
         for id in startup::STARTUP_COMBOS {
-            EnableWindow(self.control(id), idle as i32);
+            self.set_enabled(id, idle);
         }
         for id in startup::STARTUP_CHECKS {
-            EnableWindow(self.control(id), idle as i32);
+            self.set_enabled(id, idle);
         }
         for id in [
             startup::ST_MUMU_PATH,
@@ -4846,98 +5171,59 @@ impl App {
             startup::ST_SCREENSHOT,
             startup::ST_REPORT,
             startup::ST_TAB_GENERAL,
-            startup::ST_TAB_ADVANCED,
         ] {
-            EnableWindow(self.control(id), idle as i32);
+            self.set_enabled(id, idle);
         }
-        EnableWindow(self.control(WALLPAPER_BROWSE), idle as i32);
-        EnableWindow(
-            self.control(WALLPAPER_CLEAR),
-            (idle && (self.wallpaper_saved.get() || self.wallpaper.borrow().is_some())) as i32,
+        self.set_enabled(startup::ST_TAB_ADVANCED, false);
+        self.set_enabled(WALLPAPER_BROWSE, idle);
+        self.set_enabled(
+            WALLPAPER_CLEAR,
+            idle && (self.wallpaper_saved.get() || self.wallpaper.borrow().is_some()),
         );
         for id in OPACITY_BUTTONS {
-            EnableWindow(self.control(id), idle as i32);
+            self.set_enabled(id, idle);
         }
         let selected = self.selected();
         self.update_status(selected.as_ref());
-        EnableWindow(self.control(DIAGNOSE), (idle && selected.is_some()) as i32);
+        self.set_enabled(DIAGNOSE, idle && selected.is_some());
         self.enable_picker(idle);
         let ready =
             selected.is_some_and(|d| d.state == "device") && self.picker.app.get().is_some();
         let focus = self.focus_task.get();
         let sortie_mode = self.sortie_mode.get();
+        self.enable_info(idle, ready);
         let on_daily = self.tab.get() == PAGE_DAILY;
         let on_battle = self.tab.get() == PAGE_BATTLE;
         let count = self.daily.runnable_count(sortie_mode);
-        let runnable = count > 0 && (!check_state(CHECK_SORTIE) || sortie_mode.available());
+        let valid_update =
+            !check_state(CHECK_UPDATE) || UPDATE_OPTIONS.into_iter().any(check_state);
+        let runnable =
+            count > 0 && valid_update && (!check_state(CHECK_SORTIE) || sortie_mode.available());
+        for id in UPDATE_OPTIONS {
+            self.set_enabled(id, idle && on_daily && focus == UPDATE_INDEX);
+        }
         if countdown {
             self.set(LOGIN, "取消电脑关机");
         } else {
             self.set(LOGIN, &format!("运行所选任务（{count}）"));
         }
-        EnableWindow(
-            self.control(LOGIN),
-            (countdown || (idle && ready && runnable && on_daily)) as i32,
-        );
+        self.set_enabled(LOGIN, countdown || (idle && ready && runnable && on_daily));
         let editing_sortie = (on_daily && focus == 3) || on_battle;
-        let editing_pet = on_daily && focus == 2;
-        EnableWindow(self.control(PET_DAILY_ROUND), (idle && editing_pet) as i32);
-        for id in PET_ROOM_CONTROLS {
-            EnableWindow(
-                self.control(id),
-                (idle && editing_pet && check_state(PET_DAILY_ROUND)) as i32,
-            );
-        }
         for id in SORTIE_MODE_CONTROLS {
-            EnableWindow(self.control(id), (idle && editing_sortie) as i32);
+            self.set_enabled(id, idle && editing_sortie);
         }
         let story_controls = editing_sortie && sortie_mode == SortieMode::Story;
         for id in SORTIE_DIFF_CONTROLS
             .into_iter()
             .chain(SORTIE_TARGET_CONTROLS)
         {
-            EnableWindow(self.control(id), (idle && story_controls) as i32);
+            self.set_enabled(id, idle && story_controls);
         }
-        EnableWindow(
-            self.control(SORTIE_ACTION),
-            (idle && ready && editing_sortie && sortie_mode.available()) as i32,
-        );
-        EnableWindow(self.control(REFRESH), idle as i32);
-        for id in [
-            LOGIN,
-            CONNECT,
-            REFRESH,
-            DIAGNOSE,
-            BROWSE,
-            WALLPAPER_BROWSE,
-            WALLPAPER_CLEAR,
-            ALL,
-            NONE,
-            CLEAR,
-            CHECK_LOGIN,
-            CHECK_GUILD,
-            CHECK_PET,
-            CHECK_SORTIE,
-            CHECK_WORK,
-            CHECK_SUMMON,
-            CHECK_QUEST,
-            CHECK_MARKET,
-            CHECK_SAUSAGE,
-            SORTIE_MODE_STORY,
-            SORTIE_MODE_SIDE,
-            SORTIE_MODE_ACTIVITY,
-            SORTIE_MODE_CHALLENGE,
+        self.set_enabled(
             SORTIE_ACTION,
-            SORTIE_DIFF_NORMAL,
-            SORTIE_DIFF_HARD,
-            SORTIE_CHAPTER,
-            SORTIE_STAGE,
-        ] {
-            let child = self.control(id);
-            if !child.is_null() {
-                InvalidateRect(child, ptr::null(), 0);
-            }
-        }
+            idle && ready && editing_sortie && sortie_mode.available(),
+        );
+        self.set_enabled(REFRESH, idle);
         InvalidateRect(self.hwnd, ptr::null(), 0);
     }
 
@@ -4983,6 +5269,22 @@ impl App {
             }
         }
         self.flush_log();
+        if let Some(root) = portable_root() {
+            let file = root.join("logs").join("MaaXXL.log");
+            if let Some(parent) = file.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            if let Ok(mut out) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(file)
+            {
+                use std::io::Write;
+                for line in message.lines() {
+                    let _ = writeln!(out, "{prefix}{line}");
+                }
+            }
+        }
     }
 
     unsafe fn flush_log(&self) {
@@ -4999,15 +5301,30 @@ impl App {
 
     unsafe fn command(&self, id: usize, event: u32) {
         if self.tab.get() == PAGE_SETTINGS && event == 0 && SETTINGS_NAV.contains(&id) {
-            if self.settings_section.replace(id) != id {
+            let previous = self.settings_section.replace(id);
+            if previous != id {
+                for nav in SETTINGS_NAV {
+                    if nav == previous || nav == id {
+                        InvalidateRect(self.control(nav), ptr::null(), 0);
+                    }
+                }
                 self.layout();
-                RedrawWindow(
-                    self.hwnd,
-                    ptr::null(),
-                    ptr::null_mut(),
-                    RDW_INVALIDATE | RDW_ALLCHILDREN,
-                );
             }
+            return;
+        }
+        if event == 0
+            && matches!(
+                id,
+                INFO_START
+                    | INFO_DEVICES
+                    | INFO_ITEMS
+                    | INFO_OUTFITS
+                    | INFO_CURRENT
+                    | INFO_CLEAR
+                    | INFO_STOP
+            )
+        {
+            self.info_command(id);
             return;
         }
         // Disabled controls can still receive queued notifications and programmatic edits.
@@ -5049,8 +5366,6 @@ impl App {
             (TAB_BATTLE, 0) => self.set_tab(PAGE_BATTLE),
             (TAB_TOOLS, 0) => self.set_tab(PAGE_TOOLS),
             (TAB_SETTINGS, 0) => self.set_tab(PAGE_SETTINGS),
-            (startup::ST_TAB_GENERAL, 0) => self.set_startup_advanced(false),
-            (startup::ST_TAB_ADVANCED, 0) => self.set_startup_advanced(true),
             (
                 startup::ST_CLIENT | startup::ST_PROFILE | startup::ST_TOUCH,
                 CBN_SELCHANGE | CBN_SELENDOK,
@@ -5073,28 +5388,15 @@ impl App {
             (startup::ST_MUMU_BROWSE, 0) => self.startup_choose_mumu(),
             (startup::ST_SCREENSHOT, 0) => self.startup_screenshot(),
             (startup::ST_REPORT, 0) => self.startup_report(),
-            (PET_DAILY_ROUND, 0) if self.tab.get() == PAGE_DAILY && self.focus_task.get() == 2 => {
-                let enabled = !check_state(PET_DAILY_ROUND);
-                set_check_state(PET_DAILY_ROUND, enabled);
-                if !enabled {
-                    for id in PET_ROOM_CONTROLS {
-                        set_check_state(id, false);
-                    }
-                }
-                self.refresh_pet_detail();
-                self.enable_actions();
-            }
             (id, 0)
-                if PET_ROOM_CONTROLS.contains(&id)
+                if UPDATE_OPTIONS.contains(&id)
                     && self.tab.get() == PAGE_DAILY
-                    && self.focus_task.get() == 2
-                    && check_state(PET_DAILY_ROUND) =>
+                    && self.focus_task.get() == UPDATE_INDEX =>
             {
-                for room in PET_ROOM_CONTROLS {
-                    set_check_state(room, room == id);
-                    InvalidateRect(self.control(room), ptr::null(), 1);
-                }
-                self.refresh_pet_detail();
+                set_check_state(id, !check_state(id));
+                InvalidateRect(self.control(id), ptr::null(), 0);
+                self.set(DETAIL_BODY, &update_note());
+                self.enable_actions();
             }
             (id, 0) if MARKET_OPTION_IDS.contains(&id) => {
                 let checked = !check_state(id);
@@ -5145,6 +5447,9 @@ impl App {
                 for index in self.daily.runnable() {
                     let check = TASK_CONTROLS[index];
                     set_check_state(check, id == ALL);
+                    if self.visible_controls.get()[check] {
+                        InvalidateRect(self.control(check), ptr::null(), 0);
+                    }
                     names.push(TASKS[index].name);
                 }
                 if id == ALL && !names.is_empty() {
@@ -5339,11 +5644,16 @@ impl App {
                     requests.push(Request::Sortie(device.clone(), self.sortie_settings()?));
                 }
                 1 => requests.push(Request::Guild(device.clone())),
+                2 => requests.push(Request::Pet(device.clone())),
                 4 => requests.push(Request::Work(device.clone())),
                 5 => requests.push(Request::Summon(device.clone())),
                 6 => requests.push(Request::Quest(device.clone())),
                 7 => requests.push(Request::Market(device.clone(), market_options_from_state())),
                 8 => requests.push(Request::Sausage(device.clone())),
+                UPDATE_INDEX => {
+                    let mode = update_mode().ok_or("请至少选择一项要更新的数据。")?;
+                    requests.push(Request::Info(device.clone(), mode, None));
+                }
                 _ => {}
             }
         }
@@ -5445,7 +5755,7 @@ impl App {
         }
     }
 
-    unsafe fn launch(&self, request: Request, program: PathBuf) {
+    unsafe fn launch(&self, mut request: Request, program: PathBuf) {
         if self.pending.borrow().is_some() {
             return;
         }
@@ -5456,11 +5766,16 @@ impl App {
             Request::Summon(..) => 4u8,
             Request::Quest(..) => 5u8,
             Request::Guild(..) => 8u8,
+            Request::Pet(..) => 9u8,
             Request::Work(..) => 6u8,
             Request::Sausage(..) => 7u8,
             _ => 0u8,
         };
         let start_msg = match &request {
+            Request::Info(_,mode,..) => match mode {
+                maa_xxl::user_info::Mode::Daily{roles,bag} => format!("更新数据 · 正在执行{}",update_label(*roles,*bag)),
+                _ => format!("正在执行{}…", self.text(self.info.tab.get())),
+            },
             Request::CloseGame(d) => format!("正在核对 {} 的目标应用并关闭游戏…", d.serial),
             Request::Refresh => "正在刷新设备列表…".to_string(),
             Request::Connect(port) => {
@@ -5511,6 +5826,7 @@ impl App {
                 "运行任务“打工”：{}（先识别并执行一键领取，再识别并执行一键打工）",
                 d.serial
             ),
+            Request::Pet(d) => format!("运行任务“培欲”：{}（只结算全部已配置房间的契合度，不消耗 PLAY）",d.serial),
             Request::Guild(d) => format!(
                 "运行任务“公会”：{}（已加入时确认每日签到收据并领取一次达标档位奖励；未加入或入口无响应时跳过；不许愿、不捐献）",
                 d.serial
@@ -5564,6 +5880,9 @@ impl App {
             None
         });
         self.login_shown_secs.set(0);
+        if let Request::Info(_, mode, channel) = &mut request {
+            *channel = Some(self.begin_info(*mode));
+        }
         self.pending.replace(Some(receive));
         self.enable_actions();
         // A dropped receiver discards the result. No HWND or pointer crosses threads.
@@ -5578,6 +5897,7 @@ impl App {
     }
 
     unsafe fn poll(&self) {
+        self.info_progress();
         let outcome = match self.pending.borrow().as_ref().map(Receiver::try_recv) {
             None => return,
             Some(Err(TryRecvError::Empty)) => {
@@ -5609,6 +5929,7 @@ impl App {
                 "设备无法确认，后续任务已取消，当前项结果待核对。请刷新并重新选择设备。",
             );
         }
+        self.finish_info(&outcome, self.discard.get() || changed);
         if self.discard.get() {
             self.append_log("选择已变化，上一条结果已丢弃。");
         } else {
@@ -5617,6 +5938,13 @@ impl App {
                     self.connection_feedback(&format!("失败：{error}"));
                 }
                 Err(error) => self.append_log(&format!("失败：{error}")),
+                Ok(Response::Info(result)) => {
+                    failed = result.is_err();
+                    match result {
+                        Ok(note) => self.append_log(&format!("{note}结果可在工具页对应分类查看。")),
+                        Err(reason) => self.append_log(&format!("识别已停止：{reason}")),
+                    }
+                }
                 Ok(Response::Devices(list, connected)) => self.populate(list, connected),
                 Ok(Response::Apps(device, apps)) if self.selected().as_ref() == Some(&device) => {
                     match apps {
@@ -5759,6 +6087,20 @@ impl App {
                         Err(error) => {
                             failed = true;
                             self.append_log(&format!("失败：{error}"));
+                        }
+                    }
+                }
+                Ok(Response::Pet(d, result)) if self.selected().as_ref() == Some(&d) => {
+                    match result {
+                        Ok(Settlement::Claimed) => {
+                            self.append_log("培欲完成：契合度已结算 1 次，已回大厅。")
+                        }
+                        Ok(Settlement::Empty) => {
+                            self.append_log("培欲跳过：暂无可结算契合度，已回大厅。")
+                        }
+                        Err(error) => {
+                            failed = true;
+                            self.append_log(&format!("培欲失败：{error}"));
                         }
                     }
                 }
@@ -5921,6 +6263,10 @@ impl App {
                 self.append_log(&format!("正在进行打工流程…（已用时 {secs} 秒）"));
             } else if self.task_kind.get() == 7 {
                 self.append_log(&format!("正在进行香肠伯体力领取…（已用时 {secs} 秒）"));
+            } else if self.task_kind.get() == 9 {
+                self.append_log(&format!(
+                    "正在核对培欲契合度结算与返回状态…（已用时 {secs} 秒）"
+                ));
             } else if self.task_kind.get() == 8 {
                 self.append_log(&format!("正在进行公会签到与奖励领取…（已用时 {secs} 秒）"));
             } else {
@@ -5960,7 +6306,7 @@ impl App {
             return;
         }
         if count > 0 {
-            ShowWindow(self.control(DEV_EMPTY), SW_HIDE);
+            self.show(DEV_EMPTY, false);
         }
         if failed > 0 {
             self.connection_feedback(&format!(
@@ -6008,7 +6354,24 @@ fn rect_of(b: B4) -> RECT {
     }
 }
 
+/// Packaged folder layout: the executable sits beside resource/, config/ and data/.
+fn portable_root() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let root = exe.parent()?.to_path_buf();
+    (root.join("resource").join("resources.json").is_file()
+        && root.join("config").is_dir()
+        && root.join("data").is_dir())
+    .then_some(root)
+}
+
 fn config_path(name: &str) -> Option<PathBuf> {
+    if let Some(root) = portable_root() {
+        return Some(if name == "updates" {
+            root.join("data").join("updates")
+        } else {
+            root.join("config").join(name)
+        });
+    }
     let base = std::env::var_os("LOCALAPPDATA").or_else(|| std::env::var_os("APPDATA"))?;
     Some(PathBuf::from(base).join("MaaXXL").join(name))
 }
@@ -7008,18 +7371,6 @@ unsafe extern "system" fn button_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             return 0;
         }
         let id = GetDlgCtrlID(hwnd) as usize;
-        // The preview row is browsable, but cannot participate in a task selection.
-        if id == CHECK_PET {
-            return 0;
-        }
-        if id == PET_DAILY_ROUND || PET_ROOM_CONTROLS.contains(&id) {
-            // Use the same transitions as a click, including room exclusivity and reset.
-            let on = wp == BST_CHECKED as WPARAM;
-            if on != check_state(id) && (on || id == PET_DAILY_ROUND) {
-                SendMessageW(GetParent(hwnd), WM_COMMAND, id, hwnd as LPARAM);
-            }
-            return 0;
-        }
         set_check_state(id, wp == BST_CHECKED as WPARAM);
         let _ = InvalidateRect(hwnd, ptr::null(), 1);
         let parent = GetParent(hwnd);

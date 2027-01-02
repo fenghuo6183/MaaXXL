@@ -254,7 +254,7 @@ impl<T: Transport> Adb<T> {
         self.screencap(d)
     }
 
-    fn raw_screencap(&self, d: &Device) -> Result<Frame, String> {
+    pub(crate) fn raw_screencap(&self, d: &Device) -> Result<Frame, String> {
         let data = self
             .0
             .run(&["-s", &d.serial, "exec-out", "screencap", "-p"])?;

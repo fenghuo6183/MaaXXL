@@ -8,8 +8,9 @@ use windows_sys::Win32::UI::{
     Input::KeyboardAndMouse::{ReleaseCapture, SetCapture},
 };
 
-pub(super) const TASK_DRAG_TIMER: usize = 4;
-const DEFAULT_ORDER: [usize; TASK_CONTROLS.len()] = [0, 1, 2, 6, 4, 8, 5, 7, 3];
+// IDs 1–4 are shared by the task runner, shutdown and both update timers.
+pub(super) const TASK_DRAG_TIMER: usize = 5;
+const DEFAULT_ORDER: [usize; TASK_CONTROLS.len()] = [0, 1, 2, 6, 4, 8, 5, 7, 3, UPDATE_INDEX];
 
 #[derive(Clone, Copy)]
 struct Drag {
@@ -33,7 +34,7 @@ pub(super) struct DailyList {
 impl Default for DailyList {
     fn default() -> Self {
         Self {
-            removed: Cell::new([false; TASK_CONTROLS.len()]),
+            removed: Cell::new(std::array::from_fn(|i| i == UPDATE_INDEX)),
             order: Cell::new(DEFAULT_ORDER),
             top: Cell::new(0),
             page: Cell::new(0),
@@ -88,6 +89,10 @@ impl DailyList {
         self.drag.get().is_some_and(|d| d.moved && d.task == index)
     }
 
+    pub(super) fn pressing(&self, index: usize) -> bool {
+        self.drag.get().is_some_and(|d| d.task == index)
+    }
+
     pub(super) fn drop_slot(&self) -> Option<usize> {
         self.drag.get().filter(|d| d.moved).map(|d| d.slot)
     }
@@ -100,7 +105,7 @@ impl DailyList {
         self.indices().filter(|&i| RUNNABLE_TASKS.contains(&i))
     }
 
-    // Off-screen rows still participate. Removed and preview-only rows never do.
+    // Off-screen rows still participate. Removed rows never do.
     pub(super) fn selected(&self) -> impl Iterator<Item = usize> + '_ {
         self.runnable().filter(|&i| check_state(TASK_CONTROLS[i]))
     }
@@ -256,6 +261,11 @@ impl App {
             return;
         }
         self.daily.set_removed(index, false);
+        if index == UPDATE_INDEX {
+            for id in UPDATE_OPTIONS {
+                set_check_state(id, true);
+            }
+        }
         self.daily.reveal(index);
         self.refresh_add_task();
         self.set_focus_task(index);
@@ -268,6 +278,11 @@ impl App {
         }
         let previous = self.daily.indices().position(|i| i == index);
         self.daily.set_removed(index, true);
+        if index == UPDATE_INDEX {
+            for id in UPDATE_OPTIONS {
+                set_check_state(id, false);
+            }
+        }
         if TASK_CONTROLS[index] == CHECK_MARKET {
             for id in MARKET_OPTION_IDS {
                 set_check_state(id, false);
@@ -432,6 +447,14 @@ impl App {
             moved: false,
             slot: 0,
         }));
+        // Give immediate pressed feedback under the pointer while capture is held.
+        InvalidateRect(self.hwnd, ptr::null(), 0);
+        RedrawWindow(
+            self.hwnd,
+            ptr::null(),
+            ptr::null_mut(),
+            RDW_INVALIDATE | RDW_ALLCHILDREN,
+        );
     }
 
     pub(super) unsafe fn move_task_pointer(&self, y: i32, released: bool) {
@@ -499,8 +522,14 @@ impl App {
         if height != field {
             SendMessageW(combo, CB_SETITEMHEIGHT, usize::MAX, height);
         }
-        SendMessageW(combo, CB_SETITEMHEIGHT, 0, sp(30) as isize);
-        SendMessageW(combo, CB_SETDROPPEDWIDTH, sp(144) as usize, 0);
+        let item_height = sp(30) as isize;
+        if SendMessageW(combo, CB_GETITEMHEIGHT, 0, 0) != item_height {
+            SendMessageW(combo, CB_SETITEMHEIGHT, 0, item_height);
+        }
+        let dropped_width = sp(144) as usize;
+        if SendMessageW(combo, CB_GETDROPPEDWIDTH, 0, 0) as usize != dropped_width {
+            SendMessageW(combo, CB_SETDROPPEDWIDTH, dropped_width, 0);
+        }
         self.place(
             ADD_TASK,
             B4 {

@@ -211,8 +211,11 @@ impl App {
         let mut rc = mem::zeroed();
         GetWindowRect(combo, &mut rc);
         let top = sp(row.y + row.h / 2) - (rc.bottom - rc.top) / 2;
-        MoveWindow(combo, sp(row.x + 50), top, sp(row.w - 50), sp(180), 1);
-        SendMessageW(combo, CB_SETDROPPEDWIDTH, sp(200) as usize, 0);
+        self.move_control(DONE_LABEL, sp(row.x + 50), top, sp(row.w - 50), sp(180));
+        let dropped = sp(200) as usize;
+        if SendMessageW(combo, CB_GETDROPPEDWIDTH, 0, 0) as usize != dropped {
+            SendMessageW(combo, CB_SETDROPPEDWIDTH, dropped, 0);
+        }
     }
 }
 
