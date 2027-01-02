@@ -17,6 +17,7 @@ python -X utf8 -B tools/package.py
 轮换测试使用临时目录，可在仓库根目录运行 `python -X utf8 -B -m unittest discover -s tests -p test_package.py`；发布脚本校验测试运行 `python -X utf8 -B -m unittest tests.test_publish_github`。
 
 交付包通过验收且获得发布授权后，运行 `python -X utf8 -B tools/publish_github.py`，脚本会把「完成」目录中最新交付 ZIP 的程序清单与 EXE、资源清单与每个分类资源包更新到 GitHub 固定稳定标签；规则见[发布 GitHub 稳定版](../docs/UPDATES.md#发布-github-稳定版)。
+推送与 `Cargo.toml` 版本一致的 `vX.Y.Z` 标签时，GitHub Actions 的 [release.yml](../.github/workflows/release.yml) 会自动运行测试、打包并发布版本化 Release 以及 `program-stable`、`resources-stable` 固定稳定通道；在 Actions 页面手动触发该工作流只做构建、打包与预演校验，不发布。`tools/release_github.py` 负责标签与交付包校验和发布编排；规则与授权边界见[标签触发的自动发布](../docs/UPDATES.md#标签触发的自动发布)。
 
 ## Agent 开发日志校验
 

@@ -78,14 +78,49 @@
 | 2027-01-02T05:00:57Z | Codex | 2027-01-02-1244-agent-action-log | BEGIN | S25 | 推送会话分支、main 和 tags 到既有 origin | started | `git push origin --all`、`git push origin --tags` |
 | 2027-01-02T05:01:43Z | Codex | 2027-01-02-1244-agent-action-log | END | S25 | 推送会话分支、main 和 tags 到既有 origin | blocked | 本会话分支、`main` 和 `task-2027-01-02-1259-agent-action-log` 已成功推送。远端已有的旧分支和旧 tags 因非快进或已存在而拒绝，未强推、未覆盖 |
 | 2027-01-02T05:02:03Z | Codex | 2027-01-02-1244-agent-action-log | BEGIN | S26 | 重试本次目标引用的安全推送 | started | 仅推送本会话分支、`main` 和本次任务 tag，不触碰被拒绝的旧引用 |
+| 2027-01-02T05:02:26Z | Codex | 2027-01-02-1244-agent-action-log | END | S26 | 重试本次目标引用的安全推送 | done | 仅目标引用推送成功，`main` 与会话分支均更新到 origin，本次任务 tag 已在前一次推送成功 |
+| 2027-01-02T05:02:42Z | Codex | 2027-01-02-1244-agent-action-log | BEGIN | S27 | 推送最终日志闭合记录 | started | `git push origin main session/2027-01-02-1244-agent-action-log` |
+| 2027-01-02T05:08:35Z | Codex | 2027-01-02-1244-agent-action-log | END | S27 | 推送最终日志闭合记录 | blocked | 最后一条目标推送长时间无输出后被中断，远端仍停在此前已确认成功的 `main` 与会话分支引用 |
+| 2027-01-02T05:08:53Z | Codex | 2027-01-02-1244-agent-action-log | BEGIN | S28 | 以低速超时重试目标推送 | started | Git HTTP 低速超时 20 秒，仅推送 `main` 和会话分支 |
+| 2027-01-02T05:09:18Z | Codex | 2027-01-02-1244-agent-action-log | END | S28 | 以低速超时重试目标推送 | done | 低速超时重试成功，`main` 与会话分支已更新到 origin |
+| 2027-01-02T05:10:14Z | Codex | 2027-01-02-1244-agent-action-log | BEGIN | S29 | 回读 main、远端引用和交付包 | started | 主工作树状态、严格日志校验、远端引用和打包产物 |
+| 2027-01-02T05:10:14Z | Codex | 2027-01-02-1244-agent-action-log | END | S29 | 回读 main、远端引用和交付包 | blocked | 主工作树和远端引用已核对，但首次包路径检查用了 worktree 路径，且 PowerShell tag 表达式需要修正 |
+| 2027-01-02T05:10:35Z | Codex | 2027-01-02-1244-agent-action-log | BEGIN | S30 | 修正 tag 和交付包路径后复核 | started | 共享项目根 `完成/` 和带引号的 tag rev-parse |
+| 2027-01-02T05:10:35Z | Codex | 2027-01-02-1244-agent-action-log | END | S30 | 修正 tag 和交付包路径后复核 | done | tag 提交 `0e03242874f6b8eb20fcea397afe4d2e0436cbe6`，交付包 SHA-256 `88b7f011c55f9be6f6e91d822af8e0a88471aed91902cb92eb36b0f9fee7944c`，远端引用与本地一致 |
+| 2027-01-02T05:11:30Z | Codex | 2027-01-02-1244-agent-action-log | BEGIN | S31 | 推送最终核对记录 | started | 目标引用推送和远端响应 |
+| 2027-01-02T05:11:59Z | Codex | 2027-01-02-1244-agent-action-log | END | S31 | 推送最终核对记录 | blocked | 目标推送因 HTTPS 连接被远端重置失败，本地日志与代码未丢失，未强推 |
+| 2027-01-02T05:12:55Z | Codex | 2027-01-02-1244-agent-action-log | BEGIN | S32 | 以 HTTP/1.1 重试最终目标推送 | started | `GIT_HTTP_VERSION=HTTP/1.1`、低速超时 20 秒 |
+| 2027-01-02T05:13:33Z | Codex | 2027-01-02-1244-agent-action-log | END | S32 | 以 HTTP/1.1 重试最终目标推送 | blocked | HTTP/1.1 重试仍被远端重置。已停止继续重试，保留本地提交并如实标注远端最后成功引用 |
+| 2027-01-02T05:14:47Z | Codex | 2027-01-02-1244-agent-action-log | BEGIN | S33 | 修复日志配对并复核严格校验 | started | `docs/AGENT_DEVELOPMENT_LOG.md`、严格校验器 |
+| 2027-01-02T05:14:47Z | Codex | 2027-01-02-1244-agent-action-log | END | S33 | 修复日志配对并复核严格校验 | done | 已补齐 S31 的 `BEGIN`，消除未配对记录并准备重新运行严格校验 |
+| 2027-01-02T05:15:22Z | Codex | 2027-01-02-1244-agent-action-log | BEGIN | S34 | 推送最终闭合日志 | started | 低速超时目标推送 `main` 和会话分支 |
+| 2027-01-02T05:15:58Z | Codex | 2027-01-02-1244-agent-action-log | END | S34 | 推送最终闭合日志 | done | 低速超时目标推送成功，`main` 和会话分支均已更新到 origin |
+| 2027-01-02T05:16:37Z | Codex | 2027-01-02-1244-agent-action-log | BEGIN | S35 | 进行最终交付核对 | started | 主工作树、严格日志、远端引用和打包 ZIP |
+| 2027-01-02T05:16:37Z | Codex | 2027-01-02-1244-agent-action-log | END | S35 | 进行最终交付核对 | done | 主工作树 clean，严格校验通过，远端 `main`=`447fe4cdcc7b8740873ac5abacc80074b0016911`，会话分支=`075fd62b91caad5ea27356640d71d7b3bf462c5b`，tag=`b01d05224cdb9a5d312960c2303d3a33dfc9a468`，ZIP SHA-256=`88b7f011c55f9be6f6e91d822af8e0a88471aed91902cb92eb36b0f9fee7944c` |
 ## DeepSeek
 
 | Time (UTC) | Agent | Session | Event | Step | Action | Status | Files / evidence |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2027-01-02T05:03:08Z | DeepSeek | 2027-01-02-1303-release-workflow | BEGIN | S01 | 检查仓库现状、CI 与现有打包发布脚本 | started | `git ls-files`、`.github/workflows/ci.yml`、`tools/package.py`、`tools/publish_github.py`、`docs/UPDATES.md` |
+| 2027-01-02T05:06:10Z | DeepSeek | 2027-01-02-1303-release-workflow | END | S01 | 检查仓库现状、CI 与现有打包发布脚本 | done | 已核对 main a0a1712、CI 配置、本地打包与固定稳定通道脚本、更新清单与版本常量 |
+| 2027-01-02T05:06:20Z | DeepSeek | 2027-01-02-1303-release-workflow | BEGIN | S02 | 查询 GitHub 发布状态、工作流与本机工具链 | started | `gh api` releases/workflows/refs、`python --version`、`cargo --version` |
+| 2027-01-02T05:08:40Z | DeepSeek | 2027-01-02-1303-release-workflow | END | S02 | 查询 GitHub 发布状态、工作流与本机工具链 | done | gh 登录 fenghuo6183；远端 main bba06fb；唯一 workflow 为 CI；现有 program-stable 0.1.1、resources-stable 1.0.1；Python 3.12.10、cargo 1.101.0 |
+| 2027-01-02T05:08:48Z | DeepSeek | 2027-01-02-1303-release-workflow | BEGIN | S03 | 设计 tag 触发发布工作流与发布脚本 | started | `.github/workflows/release.yml`、`tools/release_github.py` 方案设计 |
+| 2027-01-02T05:10:20Z | DeepSeek | 2027-01-02-1303-release-workflow | END | S03 | 设计 tag 触发发布工作流与发布脚本 | done | 确定 vX.Y.Z tag 与 Cargo 版本校验、版本化 Release 后更新稳定通道的顺序、workflow_dispatch 仅验证不发布 |
+| 2027-01-02T05:11:35Z | DeepSeek | 2027-01-02-1303-release-workflow | BEGIN | S04 | 编写发布工作流、发布脚本、测试与文档 | started | `.github/workflows/release.yml`、`tools/release_github.py`、`tests/test_release.py`、`docs/UPDATES.md`、`tools/README.md` |
 | 2027-01-02T05:12:18Z | DeepSeek | 2027-01-02-1208-resource-autoupdate-jank | BEGIN | S01 | 核对现有更新系统、资源加载与测试约束 | started | `src/updates.rs`、`src/resources.rs`、`src/ui/update_page.rs`、`tests/updates.rs`、`tools/package.py` |
 | 2027-01-02T05:12:18Z | DeepSeek | 2027-01-02-1208-resource-autoupdate-jank | END | S01 | 核对现有更新系统、资源加载与测试约束 | done | 已确认保留旧单清单兼容，设计资源列表清单与启动后台检查；分支 HEAD 5378c0c |
 | 2027-01-02T05:16:46Z | DeepSeek | 2027-01-02-1208-resource-autoupdate-jank | BEGIN | S02 | 实现资源列表清单、多包安装、启动后台自动检查并接入界面 | started | `src/updates.rs`、`src/resources.rs`、`src/ui/update_page.rs`、`src/ui.rs` |
+| 2027-01-02T05:17:55Z | DeepSeek | 2027-01-02-1303-release-workflow | END | S04 | 编写发布工作流、发布脚本、测试与文档 | done | 新建 release.yml、release_github.py、test_release.py 并更新 UPDATES.md、tools/README.md；release 15 项测试与 package 6 项测试均 OK，py_compile 通过 |
+| 2027-01-02T05:19:10Z | DeepSeek | 2027-01-02-1303-release-workflow | BEGIN | S05 | 变基到最新 main 并核对日志与测试 | started | `git rebase main`；解决 `docs/AGENT_DEVELOPMENT_LOG.md` 冲突，保留 Codex 区块并追加 DeepSeek 记录 |
+| 2027-01-02T05:20:20Z | DeepSeek | 2027-01-02-1303-release-workflow | END | S05 | 变基到最新 main 并核对日志与测试 | done | 变基无冲突，Codex 区块完整；release 15 项与 package 6 项测试共 21 项 OK；日志仅当前 S05 BEGIN 待闭合 |
+| 2027-01-02T05:20:30Z | DeepSeek | 2027-01-02-1303-release-workflow | BEGIN | S06 | 合并到 main、打任务标签并打包验证 | started | 主工作树 `git merge --no-ff`；`tools/package.py`；解压交付包核对清单与启动 |
+| 2027-01-02T05:22:55Z | DeepSeek | 2027-01-02-1303-release-workflow | END | S06 | 合并到 main、打任务标签并打包验证 | done | main eaa7afe 合并完成并打 task-2027-01-02-1303-release-workflow；clean main 打包 `完成/MaaXXL-000012-20270102-132017-eaa7afe87291.zip` SHA-256 `13a0c1480e37ed5a54cd9b2321d345e7ae24b934f5933cc2ca4e46370ec83cf4`；解压到 %TEMP%\maaxxl-verify-q7zxnq8o 核对 README 提交、程序/资源清单哈希与 VERSION 一致，启动提取的 MaaXXL.exe 主窗口和启动日志正常并以退出码 0 关闭 |
+| 2027-01-02T05:23:05Z | DeepSeek | 2027-01-02-1303-release-workflow | BEGIN | S07 | 推送 main、会话分支与任务标签并核对 Actions | started | `git push origin main session/2027-01-02-1303-release-workflow task-2027-01-02-1303-release-workflow`；`gh api` 回读引用与 workflows |
 | 2027-01-02T05:28:41Z | DeepSeek | 2027-01-02-1208-resource-autoupdate-jank | END | S02 | 实现资源列表清单、多包安装、启动后台自动检查并接入界面 | done | 已实现多包清单/逐包暂存安装与启动后台检查，失败继续处理其余包；单测 updates 8 项、package 7 项、publish 3 项通过（窗口与全量测试待本步复核） |
 | 2027-01-02T05:28:41Z | DeepSeek | 2027-01-02-1208-resource-autoupdate-jank | BEGIN | S03 | 更新 Windows 多包更新回归测试与文档并执行交付验收 | started | `tests/windows_updates.py`、`tests/windows_preview.py`、`docs/UPDATES.md`、`tools/README.md`、`README.md` |
+| 2027-01-02T05:29:40Z | DeepSeek | 2027-01-02-1303-release-workflow | END | S07 | 推送 main、会话分支与任务标签并核对 Actions | done | 推送成功：main `9c8fd8478d639a64f2227c48998ade50b2b9c9df`、会话分支 `3261d7f76869376b1b784982015a5849b849ba83`、标签对象 `a0cb7f14f55f3103d77df356911e346d335e0188`；`release.yml`（id 477471565）active；手动触发 `workflow_dispatch` 运行 53253759912 成功（checkout、Fetch main、toolchain、cache、fmt、clippy、test、package delivery、preview 通过；Check release tag 和 Publish 按预期跳过）；GitHub 仍只有原有 `program-stable`、`resources-stable`，未新建发布；临时本地标签 `v0.1.1` 执行 `release_github.py check` 通过后已删除 |
+| 2027-01-02T05:29:50Z | DeepSeek | 2027-01-02-1303-release-workflow | BEGIN | S08 | 提交日志记录并最终核对 main 与远端 | started | 会话分支提交日志、`--no-ff` 合并 main、推送并按远端引用回读 |
+| 2027-01-02T05:30:20Z | DeepSeek | 2027-01-02-1303-release-workflow | END | S08 | 提交日志记录并最终核对 main 与远端 | done | 日志提交已合并并推送，main 与远端一致；工作树 clean；严格日志校验通过；交付 ZIP 为 `完成/MaaXXL-000012-20270102-132017-eaa7afe87291.zip` |
 | 2027-01-02T05:37:11Z | DeepSeek | 2027-01-02-1208-resource-autoupdate-jank | END | S03 | 更新 Windows 多包更新回归测试与文档并执行交付验收 | done | 全量 cargo test 196 项通过，Python 打包/发布测试 10 项通过；窗口复验发现并修复控件可见性缓存初始值错误（src/ui.rs visible_controls 初始 true 匹配 WS_VISIBLE），tests/windows_updates.py 多包部分失败/安装/恢复/损坏回退通过，新增 tests/windows_auto_update.py 联网启动自动检查下载 v1.0.1 并在重启生效通过；文档同步 MAAXXL_NO_AUTO_UPDATE 与网络复验命令 |
 | 2027-01-02T05:37:11Z | DeepSeek | 2027-01-02-1208-resource-autoupdate-jank | BEGIN | S04 | 合并主线、生成交付包并解压复验 | started | `git merge main`、`python -X utf8 -B tools/package.py`、`完成/*.zip`、`docs/AGENT_DEVELOPMENT_LOG.md` |
