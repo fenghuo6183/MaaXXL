@@ -143,6 +143,30 @@
 | 2027-01-02T05:57:22Z | Codex | 2027-01-02-1353-deepseek-handoff | END | S10 | 复核规范、转发段、日志保真与新增内容 | done | 入口与 4 个链接、转发段文件顺序、授权和验收字段通过。既有日志字节内容与 DeepSeek 区块保留，新增行 8 列，换行和敏感模式检查、git diff --check 通过。 |
 | 2027-01-02T05:57:22Z | Codex | 2027-01-02-1353-deepseek-handoff | BEGIN | S11 | 暂存本次两份文档并检查范围 | started | git add 指定文件，git diff --cached --check |
 | 2027-01-02T05:57:22Z | Codex | 2027-01-02-1353-deepseek-handoff | END | S11 | 暂存本次两份文档并检查范围 | done | 仅规范与统一日志进入暂存区，没有空白错误。 |
+| 2027-01-02T05:57:22Z | Codex | 2027-01-02-1353-deepseek-handoff | BEGIN | S12 | 提交 DeepSeek 接续规范 | started | git commit，已暂存的 S01 至 S11 通过 --strict |
+| 2027-01-02T05:57:23Z | Codex | 2027-01-02-1353-deepseek-handoff | END | S12 | 提交 DeepSeek 接续规范 | done | 提交 6115881 包含规范和已闭合的前序日志，未改程序、配置与工作流。 |
+| 2027-01-02T05:57:23Z | Codex | 2027-01-02-1353-deepseek-handoff | BEGIN | S13 | 从主工作树合并接续规范 | started | git merge --no-ff，基线 86fddfb |
+| 2027-01-02T05:57:24Z | Codex | 2027-01-02-1353-deepseek-handoff | END | S13 | 从主工作树合并接续规范 | done | 主线合并 70b67b33b21911301f165e2093bb28b201b00de8，干净 main 的严格日志校验和差异检查通过。 |
+| 2027-01-02T05:57:24Z | Codex | 2027-01-02-1353-deepseek-handoff | BEGIN | S14 | 用合并后的干净 main 构建交付包 | started | python -X utf8 -B tools/package.py，源码 70b67b33b21911301f165e2093bb28b201b00de8 |
+| 2027-01-02T05:58:00Z | Codex | 2027-01-02-1353-deepseek-handoff | END | S14 | 用合并后的干净 main 构建交付包 | done | 完成/MaaXXL-000017-20270102-135725-70b67b33b219.zip，ZIP SHA-256 023cfc1e630383f759d2fd10f2c12041ab511b201bb1a84f6f794ef12a36fdbc。 |
+| 2027-01-02T05:58:00Z | Codex | 2027-01-02-1353-deepseek-handoff | BEGIN | S15 | 隔离解压并逐项核对交付包和清单 | started | ZIP CRC、README 提交、程序与资源字节数和 SHA-256、资源 ID 与 VERSION |
+| 2027-01-02T05:58:23Z | Codex | 2027-01-02-1353-deepseek-handoff | END | S15 | 隔离解压并逐项核对交付包和清单 | done | ZIP 16 个文件、README 提交 70b67b3、程序 v0.1.1、两份清单与 10 个 v1.0.1 资源包均通过。核实外层与包内 CRC、长度、SHA-256、ID 和 VERSION，共享目录保留三版。 |
+| 2027-01-02T05:58:23Z | Codex | 2027-01-02-1353-deepseek-handoff | BEGIN | S16 | 用隔离配置启动包内程序并复读窗口和日志 | started | 解压的 MaaXXL.exe、tests/windows_preview.py 的 find 与 read，关闭探测与自动更新 |
+| 2027-01-02T05:58:25Z | Codex | 2027-01-02-1353-deepseek-handoff | END | S16 | 用隔离配置启动包内程序并复读窗口和日志 | done | 解压包主窗口由本次进程创建，日志可读到 MaaXXL 已启动，正常关闭退出码 0。仅验证本机启动，没有连接设备或执行游戏流程。 |
+| 2027-01-02T05:58:54Z | Codex | 2027-01-02-1353-deepseek-handoff | BEGIN | S17 | 导出可直接转交的纯文本并核对内容 | started | 从合并版规范的首段 text 代码块导出到工作区 work/，单独提供给用户 |
+| 2027-01-02T05:58:54Z | Codex | 2027-01-02-1353-deepseek-handoff | END | S17 | 导出可直接转交的纯文本并核对内容 | done | 本地 work/MaaXXL-发给DeepSeek-20270102-1353.txt 与合并版规范首段逐字相同，不含本机绝对路径或待填占位，未加入 Git。 |
+| 2027-01-02T05:58:54Z | Codex | 2027-01-02-1353-deepseek-handoff | BEGIN | S18 | 为打包所用合并提交创建验收标签 | started | git tag -a task-2027-01-02-1353-deepseek-handoff 70b67b3 |
+| 2027-01-02T05:58:54Z | Codex | 2027-01-02-1353-deepseek-handoff | END | S18 | 为打包所用合并提交创建验收标签 | done | 已核实 task-2027-01-02-1353-deepseek-handoff 为 annotated tag，指向交付 ZIP 对应的 70b67b3。 |
+| 2027-01-02T05:58:54Z | Codex | 2027-01-02-1353-deepseek-handoff | BEGIN | S19 | 按授权边界检查交付是否允许自动推送 | started | 复核 gh repo view 与 origin 的 main 引用 |
+| 2027-01-02T05:59:41Z | Codex | 2027-01-02-1353-deepseek-handoff | END | S19 | 按授权边界检查交付是否允许自动推送 | skipped | gh 再次确认 PUBLIC，按权限跳过推送。复读 git ls-remote 遇 curl 28 低速超时，改用仓库只读 API 核对。 |
+| 2027-01-02T05:59:41Z | Codex | 2027-01-02-1353-deepseek-handoff | BEGIN | S20 | 通过只读 API 确认远端 main 与本地交付的差异 | started | gh api 查询默认主线提交，git diff --name-only |
+| 2027-01-02T05:59:57Z | Codex | 2027-01-02-1353-deepseek-handoff | END | S20 | 通过只读 API 确认远端 main 与本地交付的差异 | done | 只读查询远端 main 为 c3c52d3，与本次打包提交 70b67b3 仅相差规范与过程日志。没有执行 push。检测到共享 main 在打包后有其他提交，合并日志前先核对。 |
+| 2027-01-02T05:59:57Z | Codex | 2027-01-02-1353-deepseek-handoff | BEGIN | S21 | 核对并行会话主线增量与日志合并条件 | started | git log、git diff --name-status、git merge-base、主工作树状态 |
+| 2027-01-02T06:00:25Z | Codex | 2027-01-02-1353-deepseek-handoff | END | S21 | 核对并行会话主线增量与日志合并条件 | done | ad69266 继承 70b67b3。另一个任务变更打包布局，日志仅在 DeepSeek 区追加。规范、入口、守则、校验器未变。本次 ZIP 证据仅对应 70b67b3，保留后续工作。 |
+| 2027-01-02T06:00:25Z | Codex | 2027-01-02-1353-deepseek-handoff | BEGIN | S22 | 核对收尾证据和日志可合并性 | started | git diff --check、git merge-base、隔离预检合并后的日志 |
+| 2027-01-02T06:00:46Z | Codex | 2027-01-02-1353-deepseek-handoff | END | S22 | 核对收尾证据和日志可合并性 | done | 隔离预检仅提示本步在途。两个分区的变更互不重叠，差异无空白错误，待提交文件仅有统一日志。 |
+| 2027-01-02T06:00:47Z | Codex | 2027-01-02-1353-deepseek-handoff | BEGIN | S23 | 整理验收记录与交付前核对 | started | git add docs/AGENT_DEVELOPMENT_LOG.md，提交及合并前复查日志、标签、文档、ZIP 和主线现场 |
+| 2027-01-02T06:00:47Z | Codex | 2027-01-02-1353-deepseek-handoff | END | S23 | 整理验收记录与交付前核对 | done | S22 闭合后严格校验通过。确认待归档内容仅有 Codex 验收记录，标签与包内提交一致，ZIP 摘要不变。转发文档已就绪，公开远端未推送。 |
 ## DeepSeek
 
 | Time (UTC) | Agent | Session | Event | Step | Action | Status | Files / evidence |
