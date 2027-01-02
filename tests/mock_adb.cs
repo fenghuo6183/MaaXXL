@@ -352,6 +352,21 @@ class PreviewTest {
                 const string tapPrefix = "-s 127.0.0.1:16384 shell input tap ";
                 if (cmd.StartsWith(tapPrefix)) {
                     string coords = cmd.Substring(tapPrefix.Length);
+                    string route = Path.Combine(here, "info_route");
+                    if (File.Exists(route)) {
+                        string stepFile = Path.Combine(here, "info_step");
+                        int i = ReadInt(stepFile);
+                        string[] taps = File.ReadAllLines(route);
+                        string[] step = i < taps.Length ? taps[i].Split(' ') : new string[0];
+                        if (step.Length != 4 || !Near(coords, step[0] + " " + step[1], int.Parse(step[2]))) {
+                            File.WriteAllText(unknownTap, "recognition " + i + " " + coords);
+                            return 10;
+                        }
+                        File.Copy(Path.Combine(here, Path.GetFileName(step[3]) + ".png"),
+                                  Path.Combine(here, "screen.png"), true);
+                        File.WriteAllText(stepFile, (i + 1).ToString());
+                        return 0;
+                    }
                     if (File.Exists(petStage)) {
                         string stage = ReadText(petStage);
                         File.AppendAllText(Path.Combine(here, "pet_taps"), stage + " " + coords + "\n");

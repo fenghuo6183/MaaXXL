@@ -17,6 +17,9 @@ pub enum Mode {
     Outfits,
     Items,
     Current,
+    CurrentOutfit,
+    CurrentItem,
+    Daily { roles: bool, bag: bool },
 }
 #[derive(Debug)]
 pub enum Progress {
@@ -113,7 +116,7 @@ impl<T: Transport> Walk<'_, T> {
         }
         Ok(a)
     }
-    fn bag(&self, mut f: Frame) -> Result<String, String> {
+    fn bag(&self, mut f: Frame) -> Result<(Frame, usize), String> {
         let grid = [0, 207, 1020, 1643];
         let mut hits = self
             .reader
@@ -179,10 +182,7 @@ impl<T: Transport> Walk<'_, T> {
             }
             f = list;
         }
-        Ok(format!(
-            "本屏已核对 {} 个道具。可手动翻页后继续。",
-            targets.len()
-        ))
+        Ok((f, targets.len()))
     }
 
     fn wardrobe(&self, card: &Frame) -> Result<Frame, String> {
@@ -227,7 +227,7 @@ impl<T: Transport> Walk<'_, T> {
         Err("造型切换次数已达上限，已停止。".into())
     }
 
-    fn roster(&self, mut f: Frame) -> Result<String, String> {
+    fn roster(&self, mut f: Frame) -> Result<(Frame, usize), String> {
         let hits = cards(&f);
         if hits.is_empty() {
             return Err("未能确认完整伙伴卡，请打开伙伴列表并让列表停稳。".into());
@@ -246,10 +246,59 @@ impl<T: Transport> Walk<'_, T> {
             }
             f = list;
         }
-        Ok(format!(
-            "本屏已查看 {} 位伙伴。可手动翻页后继续。",
-            hits.len()
-        ))
+        Ok((f, hits.len()))
+    }
+
+    fn open_list(&self, lobby: &Frame, list: Page) -> Result<Frame, String> {
+        let (area, word, missing) = match list {
+            Page::Bag => (
+                [12, 741, 123, 862],
+                "背包",
+                "未找到背包入口，请展开大厅左侧菜单。",
+            ),
+            Page::Roster => (
+                [175, 1410, 954, 1850],
+                "MATES",
+                "未找到伙伴入口，请确认游戏大厅未被遮挡。",
+            ),
+            _ => return Err("不支持该列表。".into()),
+        };
+        let hit = self
+            .reader
+            .labels(lobby, area, false, 10)?
+            .into_iter()
+            .find(|l| l.text == word)
+            .ok_or(missing)?;
+        self.navigate(lobby, Page::Lobby, hit.center, list)
+    }
+
+    fn daily(&self, mut lobby: Frame, roles: bool, bag: bool) -> Result<String, String> {
+        if !roles && !bag {
+            return Err("请至少选择一项要更新的数据。".into());
+        }
+        let mut summary = Vec::new();
+        for (enabled, page, label, unit) in [
+            (roles, Page::Roster, "角色识别", "位伙伴"),
+            (bag, Page::Bag, "背包识别", "个道具"),
+        ] {
+            if !enabled {
+                continue;
+            }
+            self.check()?;
+            self.send(Progress::Status(format!("{label} · 正在打开列表")))?;
+            let list = self.open_list(&lobby, page)?;
+            let (last, count) = match page {
+                Page::Roster => self.roster(list),
+                _ => self.bag(list),
+            }
+            .map_err(|e| format!("{label}：{e}"))?;
+            // Only a verified return allows the next category or queued task to start.
+            lobby = self
+                .leave(&last, page, Page::Lobby)
+                .map_err(|e| format!("{label}后未确认返回大厅：{e}"))?;
+            summary.push(format!("{label} {count} {unit}"));
+        }
+        Ok(format!("本屏已核对{}，已返回大厅。", summary.join("、")))
     }
 }
 
@@ -269,33 +318,45 @@ pub fn scan<T: Transport>(
     };
     let mut f = walk.frame()?;
     let mut page = walk.reader.page(&f)?;
-    if mode != Mode::Current && page == Page::Lobby {
-        let (area, word, to) = if mode == Mode::Items {
-            ([12, 741, 123, 862], "背包", Page::Bag)
-        } else {
-            ([175, 1410, 954, 1850], "MATES", Page::Roster)
-        };
-        let hit = walk
-            .reader
-            .labels(&f, area, false, 10)?
-            .into_iter()
-            .find(|l| l.text == word)
-            .ok_or("未识别到大厅入口，请展开侧栏或手动打开对应列表。")?;
-        f = walk.navigate(&f, page, hit.center, to)?;
-        page = to;
+    if let Mode::Daily { roles, bag } = mode {
+        if page != Page::Lobby {
+            return Err("更新数据需要从游戏大厅开始，请返回大厅后重试。".into());
+        }
+        return walk.daily(f, roles, bag);
+    }
+    if page == Page::Lobby {
+        if let Some(list) = match mode {
+            Mode::Items => Some(Page::Bag),
+            Mode::Outfits => Some(Page::Roster),
+            _ => None,
+        } {
+            f = walk.open_list(&f, list)?;
+            page = list;
+        }
     }
     match (mode, page) {
-        (Mode::Current, _) | (Mode::Items, Page::Item) | (Mode::Outfits, Page::Wardrobe) => {
+        (Mode::Current, _)
+        | (Mode::Items | Mode::CurrentItem, Page::Item)
+        | (Mode::Outfits | Mode::CurrentOutfit, Page::Wardrobe) => {
             walk.send(Progress::Found(walk.read(&f, page, "")?))?;
             Ok("当前项已核对。选择下一项后可再次读取。".into())
         }
-        (Mode::Items, Page::Bag) => walk.bag(f),
-        (Mode::Outfits, Page::Roster) => walk.roster(f),
+        (Mode::Items, Page::Bag) => {
+            let (_, count) = walk.bag(f)?;
+            Ok(format!("本屏已核对 {count} 个道具。可手动翻页后继续。"))
+        }
+        (Mode::Outfits, Page::Roster) => {
+            let (_, count) = walk.roster(f)?;
+            Ok(format!("本屏已查看 {count} 位伙伴。可手动翻页后继续。"))
+        }
         (Mode::Outfits, Page::Character) => {
             walk.wardrobe(&f)?;
             Ok("已读取当前伙伴可识别的造型。".into())
         }
+        (Mode::CurrentItem, _) => Err("请先在背包中选中一件道具并打开详情。".into()),
+        (Mode::CurrentOutfit, _) => Err("请先在衣柜里选中带有伙伴名的造型。".into()),
         (Mode::Items, _) => Err("请先在游戏里打开背包，或在大厅展开左侧菜单。".into()),
         (Mode::Outfits, _) => Err("请先进入大厅、伙伴列表或角色卡。".into()),
+        (Mode::Daily { .. }, _) => unreachable!(),
     }
 }

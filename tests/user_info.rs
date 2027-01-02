@@ -109,6 +109,21 @@ fn walk_real_pages_without_touching_actions() {
         (outcome, results)
     };
     assert!(run("lobby_final", Mode::Outfits, true).1.is_empty());
+    let daily = Mode::Daily {
+        roles: true,
+        bag: true,
+    };
+    // Daily batches must not interpret a manually opened list as a lobby.
+    let (result, entries) = run("bag", daily, false);
+    assert!(result.unwrap_err().contains("大厅"));
+    assert!(entries.is_empty());
+    for (image, mode) in [
+        ("item", Mode::CurrentOutfit),
+        ("preview_stable", Mode::CurrentItem),
+    ] {
+        let (result, entries) = run(image, mode, false);
+        assert!(result.is_err() && entries.is_empty());
+    }
     let (outcome, got) = run("lobby_final", Mode::Outfits, false);
     assert_eq!(outcome.unwrap_err(), "end of recorded previews", "{got:?}");
     assert_eq!(got.len(), 2);

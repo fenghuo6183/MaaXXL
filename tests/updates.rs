@@ -285,7 +285,7 @@ fn listed_packs_stage_to_pack_dir_and_partial_failures_keep_installed_packs() {
     assert!(resources::install_pack(&dir, &guild, &guild_pack).is_err());
     assert!(resources::install_pack(&dir, &guild, &help_pack).is_err());
 
-    let next_help_manifest = resources_manifest(&[help_pack.clone()]).unwrap();
+    let next_help_manifest = resources_manifest(std::slice::from_ref(&help_pack)).unwrap();
     let Check::ResourceList { packages, .. } = Channel::Resources
         .check("1.0.0", Some(&next_help_manifest))
         .unwrap()
