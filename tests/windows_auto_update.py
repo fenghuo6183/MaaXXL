@@ -1,6 +1,7 @@
 """Network-backed startup auto-update regression. Uses disposable user data and never publishes."""
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -11,15 +12,30 @@ import windows_preview as ui
 def main():
     exe = Path(sys.argv[1]).resolve()
     exe_bytes = exe.read_bytes()
+    packaged = ((exe.parent / "resource/resources.json").is_file()
+                and (exe.parent / "config").is_dir() and (exe.parent / "data").is_dir())
     with tempfile.TemporaryDirectory(dir=ui.ART, prefix="AutoUpdate ") as tmp:
         base = Path(tmp)
-        profile = base / "MaaXXL"
-        profile.mkdir()
-        pref = profile / "auto-detect.txt"
+        if packaged:
+            root = base / "app"
+            (root / "config").mkdir(parents=True)
+            (root / "data").mkdir()
+            (root / "cache").mkdir()
+            (root / "logs").mkdir()
+            shutil.copytree(exe.parent / "resource", root / "resource")
+            shutil.copyfile(exe, root / "MaaXXL.exe")
+            exe = root / "MaaXXL.exe"
+            profile = root
+            pref = profile / "config" / "auto-detect.txt"
+            updates = profile / "data" / "updates"
+        else:
+            profile = base / "MaaXXL"
+            profile.mkdir()
+            pref = profile / "auto-detect.txt"
+            updates = profile / "updates"
         pref.write_text("off", encoding="utf8")
         env = {**os.environ, "LOCALAPPDATA": tmp, "APPDATA": tmp}
         env.pop("MAAXXL_NO_AUTO_UPDATE", None)
-        updates = profile / "updates"
 
         def launch():
             ui.proc = subprocess.Popen([str(exe)], cwd=base, env=env)
@@ -57,6 +73,9 @@ def main():
             title = ui.read(ui.RESOURCES_TITLE)
             assert "内置" not in title, title
             assert pref.read_bytes() == b"off" and exe.read_bytes() == exe_bytes
+            if packaged:
+                assert (profile / "logs" / "MaaXXL.log").is_file()
+                assert "MaaXXL 已启动" in (profile / "logs" / "MaaXXL.log").read_text(encoding="utf8")
             print("PASS startup background download verified and activated after restart:", title)
         finally:
             if ui.window and ui.proc.poll() is None:

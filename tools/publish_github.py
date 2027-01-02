@@ -95,6 +95,16 @@ def stage_record(tag, kind, title, manifest_name, manifest_bytes, versions, asse
     return (tag, kind, title, versions, manifest_name, [name for name, _ in assets["files"]], paths)
 
 
+def read_resource(archive, name):
+    """Read a resource deliverable from resource/ with legacy flat ZIP fallback."""
+    for member in (f"resource/{name}", name):
+        try:
+            return archive.read(member)
+        except KeyError:
+            continue
+    raise KeyError(name)
+
+
 def stage_program(folder, archive, tag, kind, title):
     manifest_name, asset_name = "program.json", "MaaXXL.exe"
     manifest_bytes = archive.read(manifest_name)
@@ -115,7 +125,7 @@ def stage_program(folder, archive, tag, kind, title):
 
 def stage_resources(folder, archive, tag, kind, title):
     manifest_name = "resources.json"
-    manifest_bytes = archive.read(manifest_name)
+    manifest_bytes = read_resource(archive, manifest_name)
     manifest = json.loads(manifest_bytes)
     if manifest.get("kind") != kind:
         raise ValueError("resources.json 的类型不是 resources")
@@ -152,7 +162,7 @@ def stage_resources(folder, archive, tag, kind, title):
                 or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)):
             raise ValueError("资源包大小或摘要无效")
         try:
-            data = archive.read(file)
+            data = read_resource(archive, file)
         except KeyError as error:
             raise ValueError(f"交付包缺少资源文件 {file}") from error
         if len(data) != size or hashlib.sha256(data).hexdigest() != digest:

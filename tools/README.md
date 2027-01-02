@@ -6,13 +6,13 @@
 python -X utf8 -B tools/package.py
 ```
 
-脚本离线构建 Release 程序和项目自带的更新包生成器。每版 ZIP 都包含 MaaXXL.exe、program.json、resources.json、全部分类资源包 MaaXXL-resources-<id>.zip、版本说明、LICENSE 和 NOTICE。脚本检查两份清单的类型、长度和 SHA-256，核对每个资源包的版本、ID 与 CRC，再逐项回读外层 ZIP。输出会列出路径和 ZIP 的 SHA-256。所有工作树按共用的 Git 目录定位主仓库下的 `完成`。
+脚本离线构建 Release 程序和项目自带的更新包生成器。每版 ZIP 根目录包含 `MaaXXL.exe`、`program.json`、`README.md`、`LICENSE`、`NOTICE`；`resource/` 包含 `resources.json` 与全部分类资源包 `MaaXXL-resources-<id>.zip`；`config/`、`data/`、`cache/`、`logs/` 各包含说明文件。脚本检查两份清单的类型、长度和 SHA-256，核对每个资源包的版本、ID 与 CRC，再逐项回读外层 ZIP。输出会列出路径和 ZIP 的 SHA-256。所有工作树按共用的 Git 目录定位主仓库下的 `完成`。
 
-完整解压外层 ZIP 后直接运行程序。内置模板可直接使用，随附的分类资源包与交付包、GitHub 稳定版发布同版本（`src/resources.rs` 的 `RELEASE_VERSION`），保留 `resources.json` 与每个资源 ZIP 原样即可。程序启动后会在后台检查资源渠道更新，主程序 EXE 仍只手动下载；更新方式见[本地包说明](../docs/UPDATES.md)。用[窗口回归](../docs/DEVELOPMENT.md#开发者怎样复跑验收)对解压后的程序验证任务时，区分模拟 ADB 和真机结果。
+完整解压外层 ZIP 后直接运行根目录的 `MaaXXL.exe`。内置模板可直接使用，随附的资源在 `resource/` 中，分类资源包与交付包、GitHub 稳定版发布同版本（`src/resources.rs` 的 `RELEASE_VERSION`），保留 `resources.json` 与每个资源 ZIP 原样即可。文件夹版将设置、更新数据和日志分别保存在旁边的 `config/`、`data/updates/` 与 `logs/`；未采用文件夹布局时沿用 `%LOCALAPPDATA%\MaaXXL`。程序启动后会在后台检查资源渠道更新，主程序 EXE 仍只手动下载；更新方式见[本地包说明](../docs/UPDATES.md)。用[窗口回归](../docs/DEVELOPMENT.md#开发者怎样复跑验收)对解压后的程序验证任务时，区分模拟 ADB 和真机结果。
 
 - 文件名依次包含 MaaXXL、保存序号、本地日期、时间和提交号。按保存序号保留最近三版，第四版保存成功后删除第一版。只清理文件名与内部标记相符的包。要长期保留，请另存到其他目录。
 - 构建或校验失败时保留旧包。旧包被占用导致清理失败时，关闭占用它的程序后检查目录，下一次成功保存会补清超出的版本。
-- 验收时将新包解压到独立目录，核对包内 README.md 的提交号与程序摘要，启动 MaaXXL.exe 确认主窗口和启动日志正常。回退时退出程序，解压并运行保留的旧版。各版本共用本机用户设置。
+- 验收时将新包解压到独立目录，核对包内 README.md 的提交号与程序摘要，确认 `resource/`、`config/`、`data/`、`cache/`、`logs/` 目录存在，启动 MaaXXL.exe 确认主窗口和启动日志正常；文件夹版复验会检查旁边的 `config/`、`data/`、`logs/` 实际写入。回退时退出程序，解压并运行保留的旧版；同一文件夹布局内共享该目录下的设置。
 
 轮换测试使用临时目录，可在仓库根目录运行 `python -X utf8 -B -m unittest discover -s tests -p test_package.py`；发布脚本校验测试运行 `python -X utf8 -B -m unittest tests.test_publish_github`。
 

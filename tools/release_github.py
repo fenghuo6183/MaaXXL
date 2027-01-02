@@ -114,12 +114,15 @@ def validate_package(package, version, commit, resources_version):
         raise ValueError(f"交付包缺少必要文件：{error}") from error
     if f"源码提交 `{commit}`" not in readme:
         raise ValueError(f"交付包 README 的源码提交与发布标签提交 {commit} 不一致")
-    versions = {kind: found for _, kind, found, *_ in staged}
-    if versions["program"] != version:
-        raise ValueError(f"交付包程序版本 {versions['program']} 与发布版本 {version} 不一致")
-    if versions["resources"] != resources_version:
-        raise ValueError(f"交付包资源版本 {versions['resources']} 与 RELEASE_VERSION {resources_version} 不一致")
-    return versions
+    found = {kind: versions for _, kind, _title, versions, *_ in staged}
+    program = found["program"][0] if len(found["program"]) == 1 else "、".join(found["program"])
+    if found["program"] != [version]:
+        raise ValueError(f"交付包程序版本 {program} 与发布版本 {version} 不一致")
+    resources = sorted(set(found["resources"]))
+    if not resources or resources != [resources_version]:
+        raise ValueError(
+            f"交付包资源版本 {'、'.join(resources) or '缺失'} 与 RELEASE_VERSION {resources_version} 不一致")
+    return {"program": version, "resources": resources_version}
 
 
 def versioned_asset_name(version):

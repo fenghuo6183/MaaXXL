@@ -52,14 +52,19 @@ class PackageTests(unittest.TestCase):
         with ZipFile(fourth) as archive:
             self.assertIsNone(archive.testzip())
             self.assertEqual(set(archive.namelist()), {
-                "MaaXXL.exe", "README.md", "LICENSE", "NOTICE",
-                "MaaXXL-resources-guild.zip", "MaaXXL-resources-help.zip",
-                "program.json", "resources.json",
+                "MaaXXL.exe", "README.md", "LICENSE", "NOTICE", "program.json",
+                "resource/resources.json",
+                "resource/MaaXXL-resources-guild.zip",
+                "resource/MaaXXL-resources-help.zip",
+                "config/README.txt", "data/README.txt",
+                "cache/README.txt", "logs/README.txt",
             })
             for path in self.packs:
-                self.assertEqual(archive.read(path.name), path.read_bytes())
-            for name in ("program.json", "resources.json"):
+                self.assertEqual(archive.read("resource/" + path.name), path.read_bytes())
+            for name in ("program.json",):
                 self.assertEqual(archive.read(name), (self.channels / name).read_bytes())
+            self.assertEqual(archive.read("resource/resources.json"),
+                             (self.channels / "resources.json").read_bytes())
             self.assertEqual(archive.read("MaaXXL.exe"), self.exe.read_bytes())
             notes = archive.read("README.md").decode("utf-8")
             self.assertIn("4" * 40, notes)
@@ -67,6 +72,10 @@ class PackageTests(unittest.TestCase):
             self.assertIn("2 个分类资源包", notes)
             self.assertIn("v1.0.0", notes)
             self.assertIn("v1.0.1", notes)
+            self.assertIn("resource/", notes)
+            self.assertIn("config/", notes)
+            self.assertIn("data/", notes)
+            self.assertIn("logs/", notes)
 
     def test_missing_or_corrupt_resources_never_replace_a_good_delivery(self):
         versions = {self.save(i) for i in range(1, 4)}

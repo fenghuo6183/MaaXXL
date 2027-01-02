@@ -5003,6 +5003,22 @@ impl App {
             }
         }
         self.flush_log();
+        if let Some(root) = portable_root() {
+            let file = root.join("logs").join("MaaXXL.log");
+            if let Some(parent) = file.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            if let Ok(mut out) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(file)
+            {
+                use std::io::Write;
+                for line in message.lines() {
+                    let _ = writeln!(out, "{prefix}{line}");
+                }
+            }
+        }
     }
 
     unsafe fn flush_log(&self) {
@@ -5965,7 +5981,24 @@ fn rect_of(b: B4) -> RECT {
     }
 }
 
+/// Packaged folder layout: the executable sits beside resource/, config/ and data/.
+fn portable_root() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let root = exe.parent()?.to_path_buf();
+    (root.join("resource").join("resources.json").is_file()
+        && root.join("config").is_dir()
+        && root.join("data").is_dir())
+    .then_some(root)
+}
+
 fn config_path(name: &str) -> Option<PathBuf> {
+    if let Some(root) = portable_root() {
+        return Some(if name == "updates" {
+            root.join("data").join("updates")
+        } else {
+            root.join("config").join(name)
+        });
+    }
     let base = std::env::var_os("LOCALAPPDATA").or_else(|| std::env::var_os("APPDATA"))?;
     Some(PathBuf::from(base).join("MaaXXL").join(name))
 }

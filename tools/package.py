@@ -125,24 +125,37 @@ def save_package(project, executable, revision, channels):
     resources_bytes = (channels / "resources.json").read_bytes()
     resources = json.loads(resources_bytes)
     pack_files = resource_pack_files(channels, resources)
-    files["resources.json"] = resources_bytes
-    files.update(pack_files)
+    files["resource/resources.json"] = resources_bytes
+    files.update({f"resource/{name}": data for name, data in pack_files.items()})
     versions = sorted({pack["version"] for pack in resources["packs"]})
     version_text = "、".join(f"v{version}" for version in versions)
     pack_count = len(resources["packs"])
     notes = f"""# MaaXXL · Windows x64
 
 完整解压外层 ZIP，双击 MaaXXL.exe。程序内置识别模板，无需安装同版本资源。
-随附资源清单 resources.json 与 {pack_count} 个分类资源包（{version_text}），
-请将它们放在同一目录并保留原样。
-program.json 对应 MaaXXL.exe。仅在有更高版本时通过「设置 → 更新」选择对应本地包。
+目录说明：
+- resource/：资源清单 resources.json 与 {pack_count} 个分类资源包（{version_text}），请保留在同一目录原样。
+- config/：程序设置（首次运行后生成）。
+- data/：更新数据，下载与暂存文件保存在 data/updates/。
+- cache/：程序运行期间的临时缓存。
+- logs/：运行日志 MaaXXL.log。
+
+program.json 对应 MaaXXL.exe。仅在有更高版本时通过「设置 → 更新」选择对应本地包：
+程序更新选择根目录 MaaXXL.exe，资源更新选择 resource/ 下任一资源包。
 程序启动后会在后台检查资源渠道更新；主程序下载仍由手动确认。
-如需回退，请退出程序，再解压并运行保留的上一版。各版本共用本机用户设置。
+如需回退，请退出程序，再解压并运行保留的上一版。
+解压后的文件夹布局会使用旁边的 config/、data/、logs/ 保存本机设置与更新；未使用文件夹布局时沿用本机用户数据目录。
 
 - 源码提交 `{revision}`
 - MaaXXL.exe SHA-256 `{digest}`
 - 项目来源及许可见 NOTICE 和 LICENSE。游戏素材版权归原权利方所有。
 """
+    files.update({
+        "config/README.txt": "程序设置目录。\n运行后在此保存 auto-detect.txt、wallpaper.txt、ui-transparency.txt、device-profiles.json。\n".encode("utf-8"),
+        "data/README.txt": "程序数据目录。\n更新文件保存在 data/updates/：程序版本在 versions/，资源包在 packs/。\n".encode("utf-8"),
+        "cache/README.txt": "缓存目录。\n用于程序运行期间的临时缓存。\n".encode("utf-8"),
+        "logs/README.txt": "日志目录。\n运行日志保存在 MaaXXL.log。\n".encode("utf-8"),
+    })
     files.update({
         "README.md": notes.encode("utf-8"),
         "LICENSE": (ROOT / "LICENSE").read_bytes(),

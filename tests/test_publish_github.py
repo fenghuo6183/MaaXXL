@@ -41,9 +41,9 @@ class PublishTests(unittest.TestCase):
         with ZipFile(self.package, "w") as archive:
             archive.writestr("MaaXXL.exe", exe)
             archive.writestr("program.json", json.dumps(program))
-            archive.writestr("resources.json", json.dumps(resources))
+            archive.writestr("resource/resources.json", json.dumps(resources))
             for filename, data in packs:
-                archive.writestr(filename, data)
+                archive.writestr("resource/" + filename, data)
 
     def test_dry_run_validates_and_prints_every_channel_without_touching_github(self):
         output = io.StringIO()
@@ -101,7 +101,7 @@ class PublishTests(unittest.TestCase):
     def test_refuses_delivery_missing_or_mismatching_a_listed_pack(self):
         with ZipFile(self.package) as source:
             files = {name: source.read(name) for name in source.namelist()}
-        files.pop("MaaXXL-resources-help.zip")
+        files.pop("resource/MaaXXL-resources-help.zip")
         broken = self.project / "broken.zip"
         with ZipFile(broken, "w") as archive:
             for name, data in files.items():
