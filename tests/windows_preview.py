@@ -1686,6 +1686,14 @@ def check_four_tabs():
     assert visible(LOGIN) and not enabled(LOGIN), "batch run button stays disabled on tools tab"
     check_port_alignment()
     check_visible_layout("tools-empty")
+    assert visible(178) and ctrl_text(178) == "获取用户信息"
+    click(178)
+    assert visible(188) and not visible(DEVICES) and not visible(PATH)
+    assert all(visible(i) and not enabled(i) for i in (182, 183, 184, 185, 186))
+    assert "设备工具" in ctrl_text(187)
+    check_visible_layout("tools-user-info")
+    click(179)
+    assert visible(DEVICES) and not visible(188)
     screenshot("ui-tools.png")
 
     click(TAB_SETTINGS)
@@ -1716,7 +1724,7 @@ def test(adb, appdata):
         assert not U.GetDlgItem(window, i), f"removed control {i} still exists"
     for i in all_child_ids():
         label = ctrl_text(i)
-        assert "识别" not in label and "雷霆" not in label and "●" not in label, (i, label)
+        assert ("识别" not in label or i in (181, 182, 183, 187, 189)) and "雷霆" not in label and "●" not in label, (i, label)
     passed("startup tab texts, login panel, log timestamp and removed recognition controls")
 
     # Native control contract: owner-drawn buttons keep BUTTON semantics; log stays a memo.
