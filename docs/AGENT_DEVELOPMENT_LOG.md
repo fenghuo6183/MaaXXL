@@ -97,6 +97,13 @@
 | 2027-01-02T05:15:58Z | Codex | 2027-01-02-1244-agent-action-log | END | S34 | 推送最终闭合日志 | done | 低速超时目标推送成功，`main` 和会话分支均已更新到 origin |
 | 2027-01-02T05:16:37Z | Codex | 2027-01-02-1244-agent-action-log | BEGIN | S35 | 进行最终交付核对 | started | 主工作树、严格日志、远端引用和打包 ZIP |
 | 2027-01-02T05:16:37Z | Codex | 2027-01-02-1244-agent-action-log | END | S35 | 进行最终交付核对 | done | 主工作树 clean，严格校验通过，远端 `main`=`447fe4cdcc7b8740873ac5abacc80074b0016911`，会话分支=`075fd62b91caad5ea27356640d71d7b3bf462c5b`，tag=`b01d05224cdb9a5d312960c2303d3a33dfc9a468`，ZIP SHA-256=`88b7f011c55f9be6f6e91d822af8e0a88471aed91902cb92eb36b0f9fee7944c` |
+| 2027-01-02T05:38:05Z | Codex | 2027-01-02-1337-deepseek-standard | BEGIN | S01 | 创建可直接转发给 DeepSeek 的开发规范 | started | `docs/DEEPSEEK_AGENT_DEVELOPMENT_STANDARD.md` |
+| 2027-01-02T05:42:10Z | Codex | 2027-01-02-1337-deepseek-standard | END | S01 | 创建可直接转发给 DeepSeek 的开发规范 | done | 已新增 `docs/DEEPSEEK_AGENT_DEVELOPMENT_STANDARD.md`，包含开工顺序、日志格式、验证、Git、安全、交接和可复制开场指令 |
+| 2027-01-02T05:42:10Z | Codex | 2027-01-02-1337-deepseek-standard | BEGIN | S02 | 将 DeepSeek 专项规范接入项目入口 | started | `AGENTS.md` |
+| 2027-01-02T05:42:10Z | Codex | 2027-01-02-1337-deepseek-standard | END | S02 | 将 DeepSeek 专项规范接入项目入口 | done | `AGENTS.md` 已增加专项规范链接 |
+| 2027-01-02T05:42:47Z | Codex | 2027-01-02-1337-deepseek-standard | BEGIN | S03 | 校验 DeepSeek 专项规范并准备提交 | started | `tools/validate_agent_development_log.py --strict`、`git diff --check` |
+| 2027-01-02T05:43:05Z | Codex | 2027-01-02-1337-deepseek-standard | END | S03 | 校验 DeepSeek 专项规范并准备提交 | done | 严格日志校验通过，差异检查通过，已提交 `71fe1f6`，新增规范 146 行并接入 `AGENTS.md` |
+| 2027-01-02T05:43:28Z | Codex | 2027-01-02-1337-deepseek-standard | BEGIN | S04 | 合并 DeepSeek 专项规范到 main | started | `git merge --no-ff` |
 ## DeepSeek
 
 | Time (UTC) | Agent | Session | Event | Step | Action | Status | Files / evidence |
