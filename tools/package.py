@@ -137,7 +137,7 @@ def save_package(project, executable, revision, channels):
 - resource/：资源清单 resources.json 与 {pack_count} 个分类资源包（{version_text}），请保留在同一目录原样。
 - config/：程序设置（首次运行后生成）。
 - data/：更新数据，下载与暂存文件保存在 data/updates/。
-- cache/：程序运行期间的临时缓存。
+- cache/：预留缓存目录，当前版本运行缓存保存在内存中。
 - logs/：运行日志 MaaXXL.log。
 
 program.json 对应 MaaXXL.exe。仅在有更高版本时通过「设置 → 更新」选择对应本地包：
@@ -153,7 +153,7 @@ program.json 对应 MaaXXL.exe。仅在有更高版本时通过「设置 → 更
     files.update({
         "config/README.txt": "程序设置目录。\n运行后在此保存 auto-detect.txt、wallpaper.txt、ui-transparency.txt、device-profiles.json。\n".encode("utf-8"),
         "data/README.txt": "程序数据目录。\n更新文件保存在 data/updates/：程序版本在 versions/，资源包在 packs/。\n".encode("utf-8"),
-        "cache/README.txt": "缓存目录。\n用于程序运行期间的临时缓存。\n".encode("utf-8"),
+        "cache/README.txt": "缓存目录（预留）。\n当前版本运行缓存保存在内存中，不在此目录写入临时文件。\n".encode("utf-8"),
         "logs/README.txt": "日志目录。\n运行日志保存在 MaaXXL.log。\n".encode("utf-8"),
     })
     files.update({

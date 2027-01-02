@@ -116,7 +116,7 @@ Copy-Item -LiteralPath "$env:CARGO_TARGET_DIR\release\maa-xxl.exe" -Destination 
 
 ## 本地打包
 
-在已提交的干净工作树运行 `python -X utf8 -B tools/package.py`，生成可解压运行的 Windows ZIP。交付包按目录组织：根目录为 `MaaXXL.exe`、`program.json` 和说明文件，`resource/` 存放资源清单与分类资源包，`config/`、`data/`、`cache/`、`logs/` 分别用于设置、更新数据、临时缓存和运行日志。各工作树共用主仓库的 `完成` 目录，自动保留最近三版。详见 [tools 打包与恢复说明](tools/README.md)。
+在已提交的干净工作树运行 `python -X utf8 -B tools/package.py`，生成可解压运行的 Windows ZIP。交付包按目录组织：根目录为 `MaaXXL.exe`、`program.json` 和说明文件，`resource/` 存放资源清单与分类资源包，`config/`、`data/`、`cache/`、`logs/` 分别用于设置、更新数据、预留缓存和运行日志（当前版本运行缓存保存在内存中）。各工作树共用主仓库的 `完成` 目录，自动保留最近三版。详见 [tools 打包与恢复说明](tools/README.md)。
 
 ## 识别与素材
 
