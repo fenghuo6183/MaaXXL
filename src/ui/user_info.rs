@@ -7,7 +7,6 @@ use std::sync::{
 };
 
 pub(super) const INFO_START: usize = 178;
-pub(super) const INFO_DEVICES: usize = 179;
 pub(super) const INFO_TITLE: usize = 180;
 pub(super) const INFO_HELP: usize = 181;
 pub(super) const INFO_OUTFITS: usize = 182;
@@ -17,7 +16,7 @@ pub(super) const INFO_STOP: usize = 185;
 pub(super) const INFO_CLEAR: usize = 186;
 pub(super) const INFO_STATUS: usize = 187;
 pub(super) const INFO_RESULTS: usize = 188;
-pub(super) const INFO_TABS: [usize; 3] = [INFO_OUTFITS, INFO_ITEMS, INFO_DEVICES];
+pub(super) const INFO_TABS: [usize; 2] = [INFO_OUTFITS, INFO_ITEMS];
 pub(super) const INFO_CONTROLS: [usize; 8] = [
     INFO_TITLE,
     INFO_HELP,
@@ -53,9 +52,6 @@ impl InfoPanel {
     pub(super) fn is_running(&self) -> bool {
         self.running.borrow().is_some()
     }
-    pub(super) fn recognition(&self) -> bool {
-        self.tab.get() != INFO_DEVICES
-    }
     fn matches(&self, entry: &Entry) -> bool {
         matches!(
             (self.tab.get(), entry),
@@ -84,34 +80,14 @@ pub(super) fn update_note() -> String {
 }
 
 impl Geometry {
-    /// Reserve a subtab row under the existing main tabs. Reuse the settings
-    /// form's spacing and available width for the device tab.
-    pub(super) fn for_tools(mut self) -> Self {
-        let shift = self.set_card.x - self.left.x;
-        let dy = 50;
-        self.set_card.x -= shift;
-        self.set_card.w += shift;
-        self.set_card.y += dy;
-        self.set_card.h -= dy;
-        for field in [
-            &mut self.set_path_box,
-            &mut self.set_port_box,
-            &mut self.set_connect,
-            &mut self.set_refresh,
-            &mut self.set_diagnose,
-            &mut self.set_devices,
-        ] {
-            field.y += dy;
-            field.x -= shift;
+    pub(super) fn tools_card(&self) -> B4 {
+        // Span the full content width below the recognition tabs.
+        B4 {
+            x: self.left.x,
+            y: self.set_card.y + 50,
+            w: self.set_card.right() - self.left.x,
+            h: self.set_card.h - 50,
         }
-        self.set_path_box.w += shift;
-        self.set_browse.y += dy;
-        self.set_devices.w += shift;
-        self.set_devices.h = self
-            .set_devices
-            .h
-            .min(self.set_card.bottom() - self.set_devices.y - 18);
-        self
     }
 }
 
@@ -169,22 +145,21 @@ impl App {
         );
     }
 
-    pub(super) unsafe fn layout_info(&self, g: &Geometry) {
-        let c = g.set_card;
-        let x = c.x + (c.w - 3 * 124 - 2 * 10) / 2;
+    pub(super) unsafe fn layout_info(&self, c: B4) {
+        let width = 124;
+        let gap = 10;
+        let total = INFO_TABS.len() as i32 * (width + gap) - gap;
+        let x = c.x + (c.w - total) / 2;
         for (i, id) in INFO_TABS.into_iter().enumerate() {
             self.place(
                 id,
                 B4 {
-                    x: x + i as i32 * 134,
+                    x: x + i as i32 * (width + gap),
                     y: c.y - 46,
-                    w: 124,
+                    w: width,
                     h: 36,
                 },
             );
-        }
-        if !self.info.recognition() {
-            return;
         }
         let (left, right) = (c.x + 24, c.right() - 24);
         self.place(
@@ -255,9 +230,6 @@ impl App {
     }
 
     unsafe fn render_info(&self) {
-        if !self.info.recognition() {
-            return;
-        }
         let entries = self.info.found.borrow();
         let lines = entries
             .iter()
@@ -313,21 +285,19 @@ impl App {
             self.info.target.replace(target);
             self.reset_info();
         }
-        let active = self.info.recognition();
         for id in INFO_TABS {
             self.set_enabled(id, idle);
         }
-        self.set_enabled(INFO_START, idle && active && ready);
-        self.set_enabled(INFO_CURRENT, idle && active);
+        self.set_enabled(INFO_START, idle && ready);
+        self.set_enabled(INFO_CURRENT, idle);
         self.set_enabled(
             INFO_CLEAR,
-            idle && active
-                && self
-                    .info
-                    .found
-                    .borrow()
-                    .iter()
-                    .any(|e| self.info.matches(e)),
+            idle && self
+                .info
+                .found
+                .borrow()
+                .iter()
+                .any(|e| self.info.matches(e)),
         );
         self.set_enabled(
             INFO_STOP,
@@ -338,7 +308,10 @@ impl App {
                 .is_some_and(|(stop, _)| !stop.load(Ordering::Acquire)),
         );
         if !ready {
-            self.set(INFO_STATUS, "请先在“设备工具”连接设备并选择目标应用。");
+            self.set(
+                INFO_STATUS,
+                "请先在“设置 → 连接设置”中连接设备并选择目标应用。",
+            );
         }
     }
 
@@ -354,7 +327,7 @@ impl App {
             return;
         }
         match id {
-            INFO_OUTFITS | INFO_ITEMS | INFO_DEVICES => {
+            INFO_OUTFITS | INFO_ITEMS => {
                 self.info.tab.set(id);
                 self.set(INFO_STATUS, "本次记录仅保留在窗口中。");
                 self.render_info();
@@ -378,7 +351,7 @@ impl App {
                 self.set(INFO_STATUS, "已清空当前分类的记录。");
                 self.enable_actions();
             }
-            INFO_START if self.info.recognition() => {
+            INFO_START => {
                 let Some(d) = self.selected() else {
                     return;
                 };

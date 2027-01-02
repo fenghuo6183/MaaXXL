@@ -91,8 +91,6 @@ const TAB_TOOLS: usize = 172;
 const BATTLE_TITLE: usize = 173;
 const BATTLE_HINT: usize = 174;
 const BATTLE_DETAIL: usize = 175;
-const TOOLS_TITLE: usize = 176;
-const TOOLS_HINT: usize = 177;
 const PAGE_DAILY: u8 = 0;
 const PAGE_BATTLE: u8 = 1;
 const PAGE_TOOLS: u8 = 2;
@@ -1705,14 +1703,15 @@ impl App {
             let handle = match id {
                 HEADER => f.title,
                 TASKS_TITLE | PANEL_TITLE | SETTINGS_TITLE | SETTINGS_HELP_TITLE | REPORT_TITLE
-                | WALLPAPER_TITLE | NAV_TITLE | BATTLE_TITLE | TOOLS_TITLE | INFO_TITLE
-                | UPDATES_TITLE => f.section,
+                | WALLPAPER_TITLE | NAV_TITLE | BATTLE_TITLE | INFO_TITLE | UPDATES_TITLE => {
+                    f.section
+                }
                 PROGRAM_TITLE | RESOURCES_TITLE => f.semibold,
                 PANEL_DESC | SETTINGS_HELP | DETAIL_BODY | BATTLE_DETAIL | INFO_RESULTS => {
                     f.regular
                 }
                 LOG => f.log,
-                DEV_EMPTY | BATTLE_HINT | TOOLS_HINT | INFO_HELP => f.small,
+                DEV_EMPTY | BATTLE_HINT | INFO_HELP => f.small,
                 DONE_LABEL => f.label_bold,
                 PATH_LABEL | PORT_LABEL | DEV_LABEL | APP_LABEL | ROLE_LABEL | WALLPAPER_LABEL
                 | OPACITY_LABEL => f.label_bold,
@@ -1881,12 +1880,11 @@ impl App {
             (
                 BATTLE_HINT,
                 w!("STATIC"),
-                "仅执行出击流程；请先在“工具”或“日常”连接并选择设备。",
+                "仅执行出击流程；请先在“日常”或“设置 → 连接设置”中选择设备。",
                 SS_NOPREFIX,
             ),
             (BATTLE_DETAIL, w!("EDIT"), "", memo),
             (INFO_START, w!("BUTTON"), "开始识别", button),
-            (INFO_DEVICES, w!("BUTTON"), "设备工具", button),
             (INFO_TITLE, w!("STATIC"), "角色识别", SS_NOPREFIX),
             (INFO_HELP, w!("STATIC"), "", SS_NOPREFIX),
             (INFO_OUTFITS, w!("BUTTON"), "角色识别", button),
@@ -1899,13 +1897,6 @@ impl App {
             (UPDATE_ROLES, w!("BUTTON"), "角色识别", button),
             (UPDATE_BAG, w!("BUTTON"), "背包识别", button),
             (INFO_RESULTS,w!("EDIT"),"",memo),
-            (TOOLS_TITLE, w!("STATIC"), "设备工具", 0),
-            (
-                TOOLS_HINT,
-                w!("STATIC"),
-                "使用 MuMu 自带的 adb.exe 或手动选择路径。自动检测可在“设置 → 连接设置”中开关。",
-                SS_NOPREFIX,
-            ),
             (CHECK_LOGIN, w!("BUTTON"), "登录", button),
             (CHECK_GUILD, w!("BUTTON"), "公会", button),
             (CHECK_PET, w!("BUTTON"), "培欲", button),
@@ -2121,34 +2112,10 @@ impl App {
                 }
             }
         } else if self.tab.get() == PAGE_TOOLS {
-            for id in INFO_TABS {
+            for id in INFO_TABS.into_iter().chain(INFO_CONTROLS) {
                 visible[id] = true;
             }
             visible[LOGIN] = self.shutdown.active();
-            if self.info.recognition() {
-                for id in INFO_CONTROLS {
-                    visible[id] = true;
-                }
-                return visible;
-            }
-            for id in [
-                TOOLS_TITLE,
-                TOOLS_HINT,
-                PATH_LABEL,
-                PATH,
-                BROWSE,
-                PORT_LABEL,
-                PORT,
-                CONNECT,
-                REFRESH,
-                DIAGNOSE,
-                CONNECTION_STATUS,
-                DEV_LABEL,
-                DEVICES,
-            ] {
-                visible[id] = true;
-            }
-            visible[DEV_EMPTY] = self.devices.borrow().is_empty();
         } else {
             visible[NAV_TITLE] = true;
             for id in SETTINGS_NAV {
@@ -2430,7 +2397,7 @@ impl App {
         match self.tab.get() {
             PAGE_DAILY => self.layout_daily(w, h),
             PAGE_BATTLE => self.layout_battle(w, h),
-            PAGE_TOOLS => self.layout_tools(w, h),
+            PAGE_TOOLS => self.layout_info(geo.tools_card()),
             _ => self.layout_settings(w, h),
         }
         self.flush_moves();
@@ -2690,70 +2657,6 @@ impl App {
         );
     }
 
-    unsafe fn layout_tools(&self, w: i32, h: i32) {
-        let g = Geometry::new(w, h).for_tools();
-        self.layout_info(&g);
-        if self.info.recognition() {
-            return;
-        }
-        let card = g.set_card;
-        self.place(
-            TOOLS_TITLE,
-            B4 {
-                x: card.x + 24,
-                y: card.y + 16,
-                w: card.w - 48,
-                h: 26,
-            },
-        );
-        self.place(
-            TOOLS_HINT,
-            B4 {
-                x: card.x + 24,
-                y: card.y + 46,
-                w: card.w - 48,
-                h: 20,
-            },
-        );
-        self.place(
-            PATH_LABEL,
-            B4 {
-                x: card.x + 24,
-                y: card.y + 78,
-                w: 200,
-                h: 20,
-            },
-        );
-        self.place(PATH, g.set_path_box.inset(10, 4));
-        self.place(BROWSE, g.set_browse);
-        self.place(
-            PORT_LABEL,
-            B4 {
-                x: card.x + 24,
-                y: card.y + 152,
-                w: 200,
-                h: 20,
-            },
-        );
-        self.place_port(g.set_port_box);
-        self.place(CONNECT, g.set_connect);
-        self.place(REFRESH, g.set_refresh);
-        self.place(DIAGNOSE, g.set_diagnose);
-        self.place(
-            CONNECTION_STATUS,
-            B4 {
-                x: card.x + 24,
-                y: card.y + 222,
-                w: card.w - 48,
-                h: 44,
-            },
-        );
-        self.place_picker(g.set_devices, false);
-        self.place_devices(g.set_devices);
-    }
-
-    // STATIC wraps at physical pixel boundaries. Measure using its actual font
-    // before placing either the controls or the painted card behind them.
     unsafe fn task_panel(&self, g: &Geometry) -> (B4, B4) {
         let width = g.middle.w - 44;
         let dc = GetDC(self.hwnd);
@@ -3138,8 +3041,8 @@ impl App {
                     ACCENT_DEEP
                 }
                 HEADER | TASKS_TITLE | PANEL_TITLE | SETTINGS_TITLE | SETTINGS_HELP_TITLE
-                | REPORT_TITLE | WALLPAPER_TITLE | NAV_TITLE | BATTLE_TITLE | TOOLS_TITLE
-                | UPDATES_TITLE | PROGRAM_TITLE | RESOURCES_TITLE => INK,
+                | REPORT_TITLE | WALLPAPER_TITLE | NAV_TITLE | BATTLE_TITLE | UPDATES_TITLE
+                | PROGRAM_TITLE | RESOURCES_TITLE => INK,
                 PATH_LABEL
                 | PORT_LABEL
                 | DEV_LABEL
@@ -3477,7 +3380,7 @@ impl App {
                 self.paint_battle_cards(hdc, &geo);
             }
             PAGE_TOOLS => {
-                self.paint_tools_cards(hdc, &geo.for_tools());
+                self.paint_tools_card(hdc, geo.tools_card());
             }
             _ => {
                 self.paint_settings_cards(hdc, &geo);
@@ -3781,34 +3684,19 @@ impl App {
         }
     }
 
-    unsafe fn paint_tools_cards(&self, hdc: HDC, g: &Geometry) {
-        let glass = self.glass();
+    unsafe fn paint_tools_card(&self, hdc: HDC, card: B4) {
         let gp = gfx(hdc);
         if !gp.is_null() {
-            gp_card(gp, rect_of(g.set_card), glass);
-            if self.info.recognition() {
-                gp_round_rect(
-                    gp,
-                    rect_of(info_results_box(g.set_card)),
-                    10.0,
-                    Some((INNER_BG, 255)),
-                    Some((HAIRLINE, 255, 1.0)),
-                );
-                GdipDeleteGraphics(gp);
-                return;
-            }
-            for &field in &[g.set_path_box, g.set_devices] {
-                gp_round_rect(
-                    gp,
-                    rect_of(field),
-                    10.0,
-                    Some((INNER_BG, 255)),
-                    Some((HAIRLINE, 255, 1.0)),
-                );
-            }
+            gp_card(gp, rect_of(card), self.glass());
+            gp_round_rect(
+                gp,
+                rect_of(info_results_box(card)),
+                10.0,
+                Some((INNER_BG, 255)),
+                Some((HAIRLINE, 255, 1.0)),
+            );
             GdipDeleteGraphics(gp);
         }
-        self.paint_port(hdc, g.set_port_box);
     }
 
     unsafe fn draw_settings_nav(&self, ds: &DRAWITEMSTRUCT, id: usize) {
@@ -4878,14 +4766,10 @@ impl App {
                 .filter(|d| d.state == "device")
                 .map(|d| self.target_label(d))
                 .unwrap_or_else(|| "请先选择就绪设备".into());
-            if self.info.recognition() {
-                format!(
-                    "{target}    {}\r\n切换游戏内账号前请先清空记录。",
-                    self.text(self.info.tab.get())
-                )
-            } else {
-                format!("{target}    设备工具\r\n刷新、连接并诊断本机 MuMu 实例")
-            }
+            format!(
+                "{target}    {}\r\n切换游戏内账号前请先清空记录。",
+                self.text(self.info.tab.get())
+            )
         } else {
             let names = self
                 .daily
@@ -5000,7 +4884,6 @@ impl App {
         self.clear_picker();
         SendMessageW(self.control(DEVICES), LB_RESETCONTENT, 0, 0);
         if (self.tab.get() == PAGE_DAILY && self.focus_task.get() == 0)
-            || self.tab.get() == PAGE_TOOLS
             || (self.tab.get() == PAGE_SETTINGS && self.settings_section.get() == NAV_CONNECTION)
         {
             self.show(DEVICES, true);
@@ -5080,13 +4963,7 @@ impl App {
         if event == 0
             && matches!(
                 id,
-                INFO_START
-                    | INFO_DEVICES
-                    | INFO_ITEMS
-                    | INFO_OUTFITS
-                    | INFO_CURRENT
-                    | INFO_CLEAR
-                    | INFO_STOP
+                INFO_START | INFO_ITEMS | INFO_OUTFITS | INFO_CURRENT | INFO_CLEAR | INFO_STOP
             )
         {
             self.info_command(id);
