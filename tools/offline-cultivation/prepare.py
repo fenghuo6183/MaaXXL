@@ -25,6 +25,20 @@ def patch(source: bytes) -> bytes:
         raise ValueError("未定位到唯一角色载入或培欲入口")
     source = source.replace(marker, newline.join(helpers.splitlines()) + newline * 2 + marker)
     source = source.replace(login, login + newline + b"        syncCardUnlock(gch);")
+    # Both passive bond rewards and the offline max-bond action used to set
+    # the same client flag. Neither is evidence of a perfect card game.
+    edits = (
+        (b"ch.flag = ((ch.flag || 0) | 16) >>> 0;", b"syncCardUnlock(ch);"),
+        (b"ch.flag = ((ch.flag || 64) | 16) >>> 0;",
+         b"ch.flag = (((ch.flag || 64) & ~16) | (ch.femdom.perfectRound === true ? 16 : 0)) >>> 0;"),
+        (b"      if (!fchar) {",
+         b"      if (!fchar || !takeRound(G.yiff, fidx, fchar)) {"),
+        (b" + fidx + ' no bound char'", b" + fidx + ' no matching round'"),
+    )
+    for old, new in edits:
+        if source.count(old) != 1:
+            raise ValueError("未定位到唯一结算或契合度标记入口")
+        source = source.replace(old, new)
     replace_block(b"      var sroom = findBound(bound, sidx);",
                   b"    if (tail === 'femdom/finish') {",
                   b"      return startCultivation(G, sidx, skip);" + newline + b"    }" + newline * 2)

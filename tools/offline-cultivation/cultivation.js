@@ -1,17 +1,10 @@
-  // The client reads bit 4 of the character flags to display the skip button.
+  // Only a perfect finish can grant this. Older saves recorded the union of
+  // multiple games, and also set bit 4 for max bond, so neither proves a win.
   function syncCardUnlock(ch) {
-    var answers = TABLES.cards[ch.id], cards = ch.femdom && ch.femdom.cards;
-    if (!answers || answers.length !== 3 || !cards) return false;
-    var opened = {};
-    for (var i = 0; i < cards.length; i++) {
-      var card = cards[i];
-      if (card && card.opened) opened[card.id] = true;
-    }
-    for (var j = 0; j < answers.length; j++) {
-      if (!opened[answers[j]]) return false;
-    }
-    ch.flag = (ch.flag | 16) >>> 0;
-    return true;
+    if (!TABLES.cards[ch.id]) return false;
+    var unlocked = !!ch.femdom && ch.femdom.perfectRound === true;
+    ch.flag = (unlocked ? ch.flag | 16 : ch.flag & ~16) >>> 0;
+    return unlocked;
   }
 
   function recordAnswers(ch, played) {
@@ -33,6 +26,8 @@
       card.opened = 1;
       card.played = 1;
     }
+    // Count distinct answer IDs submitted in this one three-round game.
+    if (played.length === 3 && correct === 3) ch.femdom.perfectRound = true;
     syncCardUnlock(ch);
     return correct;
   }
@@ -44,15 +39,16 @@
     var remaining = G.yiff.remainTimes || 0;
     var exp = 0, cards = [];
     if (id && answers && remaining > 0) {
-      var ch = charState(G, id);
-      var complete = syncCardUnlock(ch);
-      if (skip > 0 && (ch.flag & 16)) {
+      var ch = G.chars && G.chars[id];
+      var complete = ch && syncCardUnlock(ch);
+      if (skip > 0 && complete) {
         var count = Math.min(skip, remaining);
         remaining -= count;
         exp = count * 20000; // original build's three-correct result per PLAY
         awardBoundExp(G, ch, exp);
       } else if (!skip && !complete) {
         remaining--;
+        G.yiff.activeRound = {idx: idx, charId: id};
         cards = answers;
       }
       // A stale draw after completion is not consent to spend PLAY on a skip.
@@ -61,4 +57,11 @@
     var result = cat(fVar(1, idx), fVar(2, remaining));
     for (var i = 0; i < cards.length; i++) result = cat(result, fVar(3, cards[i]));
     return cat(result, fVar(4, exp));
+  }
+
+  function takeRound(yiff, idx, charId) {
+    var round = yiff.activeRound;
+    if (!round || round.idx !== idx || round.charId !== charId) return false;
+    delete yiff.activeRound;
+    return true;
   }
