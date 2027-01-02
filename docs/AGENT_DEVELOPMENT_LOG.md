@@ -389,6 +389,40 @@
 | 2027-01-02T07:59:50Z | Codex | 2027-01-02-1507-oneclick-story | END | S13 | 核验合并版本、打包与隔离解压窗口复查 | done | 功能 0be46a8 合入 1652179，任务标签已核实。干净 main 打包 000025，ZIP SHA-256 a206f5906dbd8fb3ecfeb1f05e2e15749d9229fa4b63603bd0ae015f8279df62，10 资源包、两清单、CRC 通过。首轮便携配置误用开发目录，加载本机 MuMu ADB 开始刷新，未运行游戏任务。新解压副本预设 config/auto-detect.txt 为 off，确认模拟 ADB，隔离窗口 77 项全部通过。work/portable-full.log、suite.json 核对 EXE e3e887637dfefc9a6788fc5133c9bca469b4fbe39669ab7266762e21fea5a4cc。无实号领取、无实际主线通关验收。 |
 | 2027-01-02T07:59:50Z | Codex | 2027-01-02-1507-oneclick-story | BEGIN | S14 | 归档本地验收证据并复核交付范围 | started | work/test_evidence.py、git diff、git tag、日志严格校验、仅日志提交合并 |
 | 2027-01-02T07:59:50Z | Codex | 2027-01-02-1507-oneclick-story | END | S14 | 归档本地验收证据并复核交付范围 | done | 复核五项证据检查通过，合并前功能标签指向 1652179，交付包、主程序、清单和资源校验相符。保留会话分支，公开远端不推送。 |
+| 2027-01-02T08:15:52Z | Codex | 2027-01-02-1615-partner-data | BEGIN | S01 | 核对已确认需求和新主线，登记串行开发验收 | started | git status、main 7fb573c、工作树、原项目元数据、任务清单 |
+| 2027-01-02T08:16:17Z | Codex | 2027-01-02-1615-partner-data | END | S01 | 核对已确认需求和新主线，登记串行开发验收 | done | 已从 7fb573c 新建分支，备份 work/partner-data/baseline.zip。已核实同项目 Persistent；累计触发 verify_current，5 步计划存放 work/partner-data/plan.json，尚未更改实现。 |
+| 2027-01-02T08:16:17Z | Codex | 2027-01-02-1615-partner-data | BEGIN | S02 | 收尾校验和接续准备 | started | 检查列表单实例限制、分支状态和接力任务登记 |
+| 2027-01-02T08:17:04Z | Codex | 2027-01-02-1615-partner-data | END | S02 | 收尾校验和接续准备 | blocked | 核对时主线正常前进到 913fb07，已包含启动选项。当前实现相对 HEAD 未改动，先备份日志再快进保留两项功能。 |
+| 2027-01-02T08:17:04Z | Codex | 2027-01-02-1615-partner-data | BEGIN | S03 | 同步主线启动选项并完成交接前复检 | started | 备份本次独立追加的记录、git merge --ff-only、严格日志校验 |
+| 2027-01-02T08:17:06Z | Codex | 2027-01-02-1615-partner-data | END | S03 | 同步主线启动选项并完成交接前复检 | done | 快进 913fb07，日志外无修改。完整要求和约束以 work/partner-data/plan.json 为准。当前只做接力准备，未开始实现。 |
+| 2027-01-02T08:22:40Z | Codex | 2027-01-02-1615-partner-data | BEGIN | S04 | 核对原任务接手及基线未闭合记录 | started | desk status、项目和工作树、检查 DeepSeek S06 |
+| 2027-01-02T08:22:41Z | Codex | 2027-01-02-1615-partner-data | END | S04 | 核对原任务接手及基线未闭合记录 | done | 同项目手动恢复原分支，原会话失败且无目标或在途操作。913fb07 含 DeepSeek startup-options S06 未闭合，保持原区块，交付前复查主线。 |
+| 2027-01-02T08:22:41Z | Codex | 2027-01-02-1615-partner-data | BEGIN | S05 | 核查日常设置与资料识别入口 | started | src/ui.rs、src/ui/、src/user_info/、tests 及基线备份 |
+| 2027-01-02T08:23:26Z | Codex | 2027-01-02-1615-partner-data | END | S05 | 核查日常设置与资料识别入口 | done | 确认 TASK_CONTROLS 只有单个 190、UPDATE_OPTIONS 共享；无日常持久化，资料保存在窗口。work/partner-data/913fb07.zip 为基线备份。 |
+| 2027-01-02T08:23:26Z | Codex | 2027-01-02-1615-partner-data | BEGIN | S06 | 复现第二个组件添加和重启缺口 | started | tests/windows_partner_data.py、隔离桌面与模拟 ADB |
+| 2027-01-02T08:24:15Z | Codex | 2027-01-02-1615-partner-data | END | S06 | 复现第二个组件添加和重启缺口 | done | 隔离桌面运行 tests/windows_partner_data.py 在第二项菜单检查失败，must allow another update。 |
+| 2027-01-02T08:24:15Z | Codex | 2027-01-02-1615-partner-data | BEGIN | S07 | 按稳定组件编号、独立选项接入日常与安全持久化 | started | src/ui.rs、src/ui/daily_list.rs、src/ui/daily_config.rs、src/ui/user_info.rs |
+| 2027-01-02T08:28:49Z | Codex | 2027-01-02-1615-partner-data | END | S07 | 按稳定组件编号、独立选项接入日常与安全持久化 | done | 初测第二行读值失败，落盘记录为 true。修正外加按钮依赖类名指针相等的问题，重启滚至列表底端后，两组件独立勾选、指定伙伴、技能、符文、删除复加通过。 |
+| 2027-01-02T08:28:49Z | Codex | 2027-01-02-1615-partner-data | BEGIN | S08 | 验证组件运行隔离、恢复和账户数据边界 | started | tests/windows_partner_data.py、tests/user_info.rs、src/user_info/ |
+| 2027-01-02T08:30:26Z | Codex | 2027-01-02-1615-partner-data | END | S08 | 验证组件运行隔离、恢复和账户数据边界 | done | 主力伙伴与第二组件分开运行、重启及队列失败停止通过。先前带登录的黑屏回放等待超时，改用两组件验证队列，检查并收尾隔离进程。账号字段来自已标记的实例和应用。 |
+| 2027-01-02T08:30:26Z | Codex | 2027-01-02-1615-partner-data | BEGIN | S09 | 保存队列实现并核对资料样本和分支 | started | git diff、tests/windows_partner_data.py、实拍样本及本地素材索引 |
+| 2027-01-02T08:31:26Z | Codex | 2027-01-02-1615-partner-data | END | S09 | 保存队列实现并核对资料样本和分支 | done | 找到本地八张识别实拍，git diff --check 通过，窗口测试改成 unittest 便于进度工具识别。 |
+| 2027-01-02T08:31:26Z | Codex | 2027-01-02-1615-partner-data | BEGIN | S10 | 提交已测组件基础 | started | git add 指定日常模块与用例、git commit |
+| 2027-01-02T08:31:40Z | Codex | 2027-01-02-1615-partner-data | END | S10 | 提交已测组件基础 | done | git HEAD 1658062，队列隔离验收已登记。 |
+| 2027-01-02T08:31:40Z | Codex | 2027-01-02-1615-partner-data | BEGIN | S11 | 按实拍核实资料与未确认字段、先测试归档边界 | started | src/user_info/catalog.rs、tests/partner_catalog.rs、实拍画面 |
+| 2027-01-02T08:34:20Z | Codex | 2027-01-02-1615-partner-data | END | S11 | 按实拍核实资料与未确认字段、先测试归档边界 | done | 先复现 catalog 导入和 add_partners 缺失，补资料观测、条件计算和批量加入。cargo test --test partner_catalog 三项通过。默认 PowerShell 无 WinRT 类型，改用系统 Windows PowerShell 读取测试样本。 |
+| 2027-01-02T08:34:20Z | Codex | 2027-01-02-1615-partner-data | BEGIN | S12 | 实现离线账号隔离、只读资料切换及原子存档 | started | src/ui/user_info.rs、src/user_info/catalog.rs、tests/partner_catalog.rs |
+| 2027-01-02T08:36:14Z | Codex | 2027-01-02-1615-partner-data | END | S12 | 实现离线账号隔离、只读资料切换及原子存档 | blocked | 已完成独立账号模型、未知身份不可归档和序列化四项测试，界面及文件存档尚待接入。收到常驻页签指正，优先修正队列界面。 |
+| 2027-01-02T08:36:14Z | Codex | 2027-01-02-1615-partner-data | BEGIN | S13 | 核对用户截图和启动选项的常驻页签布局，重做组件基础与高级入口 | started | src/ui/startup.rs、src/ui.rs、src/ui/daily_config.rs、tests/windows_partner_data.py |
+| 2027-01-02T08:38:11Z | Codex | 2027-01-02-1615-partner-data | END | S13 | 核对用户截图和启动选项的常驻页签布局，重做组件基础与高级入口 | done | 用户参照和启动选项均为常规设置及高级设置，隔离桌面复现缺少 385 后接入同样绘制、底部页签、关闭双目标后灰置；测试通过，按新增滚动要求重开。 |
+| 2027-01-02T08:38:11Z | Codex | 2027-01-02-1615-partner-data | BEGIN | S14 | 独立滚动任务设置并为无高级项的任务保留禁用页签 | started | src/ui.rs、src/ui/daily_config.rs、tests/windows_partner_data.py |
+| 2027-01-02T08:41:20Z | Codex | 2027-01-02-1615-partner-data | END | S14 | 独立滚动任务设置并为无高级项的任务保留禁用页签 | done | 先复现缺少滚动条 386，新增 settings_scroll.rs。隔离实窗 1070×690 连续半格滚轮、滚动条与左栏隔离、固定页签和高级灰置、组件切换和重启等通过。 |
+| 2027-01-02T08:41:20Z | Codex | 2027-01-02-1615-partner-data | BEGIN | S15 | 提交任务面板和已测资料模型，核对备份和剩余接入项 | started | git diff --check、git add 指定文件、git commit、desk status |
+| 2027-01-02T08:41:45Z | Codex | 2027-01-02-1615-partner-data | END | S15 | 提交任务面板和已测资料模型，核对备份和剩余接入项 | done | git diff --cached --check 与敏感行检查通过。页签滚动 9453391，资料模型 db73967；只剩日志未提交。主线 913fb07，origin PUBLIC。 |
+| 2027-01-02T08:41:45Z | Codex | 2027-01-02-1615-partner-data | BEGIN | S16 | 收尾复测队列及资料模型、校验当前分支和进度 | started | cargo fmt、cargo test --test partner_catalog、tests/windows_partner_data.py、严格日志、git diff 及 desk status |
+| 2027-01-02T08:41:55Z | Codex | 2027-01-02-1615-partner-data | END | S16 | 收尾复测队列及资料模型、校验当前分支和进度 | done | cargo fmt、git diff --check、四项 partner_catalog、隔离窗口双页签和滚动及队列测试通过。未接真机，未打包。 |
+| 2027-01-02T08:43:11Z | Codex | 2027-01-02-1615-partner-data | BEGIN | S17 | 核对原路由并整理串行移交 | started | desk checkpoint、项目线程元数据、git diff、原工作树 HANDOFF.md |
+| 2027-01-02T08:43:12Z | Codex | 2027-01-02-1615-partner-data | END | S17 | 核对原路由并整理串行移交 | done | 已回读原工作树 HANDOFF.md 和 next.md。严格日志剩基线 DeepSeek S06。未改主线、未打包或推送。 |
 
 ## DeepSeek
 
