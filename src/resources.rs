@@ -373,7 +373,7 @@ impl Resources {
         let mut best: Option<semver::Version> = None;
         for version in versions {
             let parsed = stable_version(&version)?;
-            if best.as_ref().map_or(true, |current| parsed > *current) {
+            if best.as_ref().is_none_or(|current| parsed > *current) {
                 best = Some(parsed);
                 result.version = Some(version);
             }
@@ -416,7 +416,7 @@ fn parse_bundle(bytes: &[u8], expected_id: Option<&str>) -> Result<ParsedBundle,
         return Err(BAD_PACK.into());
     }
     let mut zip = ZipArchive::new(Cursor::new(bytes)).map_err(|_| BAD_PACK)?;
-    if zip.len() == 0 || zip.len() > BUILTIN.len() + 2 {
+    if zip.is_empty() || zip.len() > BUILTIN.len() + 2 {
         return Err(BAD_PACK.into());
     }
     let mut version: Option<String> = None;

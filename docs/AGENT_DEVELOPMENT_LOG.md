@@ -230,12 +230,25 @@
 | 2027-01-02T06:30:23Z | Codex | 2027-01-02-1415-pet-settlement | BEGIN | S09 | 接入正式日常队列和无消耗界面 | started | src/ui.rs、src/ui/daily_list.rs、tests/windows_preview.py、cargo build |
 | 2027-01-02T06:33:05Z | Codex | 2027-01-02-1415-pet-settlement | END | S09 | 接入正式日常队列和无消耗界面 | done | 编译时发现移除旧控件误删布局绑定，已修复。release 成功，23 组离线验证通过。窗口首次在旧拖动测试超时，复查夹具滚动边界。 |
 | 2027-01-02T06:33:05Z | Codex | 2027-01-02-1415-pet-settlement | BEGIN | S10 | 回归模拟设备和隔离窗口，核查主线新增用户信息改动 | started | tests/mock_adb.cs、tests/windows_preview.py、git diff main、work/ui.log |
+| 2027-01-02T06:35:07Z | Codex | 2027-01-02-1434-daily-update | BEGIN | S01 | 登记日常更新数据和工具两项入口 | started | 核对仓库、当前分支、项目元数据和上次验收范围 |
+| 2027-01-02T06:35:07Z | Codex | 2027-01-02-1434-daily-update | END | S01 | 登记日常更新数据和工具两项入口 | done | 7a29733 主线，窗口入口验收需要重做；此前用户信息识别逻辑可复用，未接管其他设备任务 |
+| 2027-01-02T06:35:07Z | Codex | 2027-01-02-1434-daily-update | BEGIN | S02 | 确认串行工作区与续接条件 | started | 检查本地项目归属、进度与额度，保留实际工作目录 |
+| 2027-01-02T06:35:45Z | Codex | 2027-01-02-1434-daily-update | END | S02 | 确认串行工作区与续接条件 | done | 原线程历史证实项目及当前工作树一致，累计用量 verify_current，执行已有授权的串行接续。未改业务文件。 |
+| 2027-01-02T06:35:45Z | Codex | 2027-01-02-1434-daily-update | BEGIN | S03 | 验证起点并整理接续断点 | started | git diff --stat、日志校验、desk checkpoint |
+| 2027-01-02T06:35:45Z | Codex | 2027-01-02-1434-daily-update | END | S03 | 验证起点并整理接续断点 | done | src tests README 均与 7a29733 一致，原功能可复用，新增需求尚待实现。仅本分支日志发生变化 |
 | 2027-01-02T06:37:09Z | Codex | 2027-01-02-1415-pet-settlement | END | S10 | 回归模拟设备和隔离窗口，核查主线新增用户信息改动 | done | 23 组本地回放、11 项策略和流程单元测试通过；窗口全量旧拖动测试超时，撤回推测性改动。隔离复测已通过实际 EXE 的金色领取一次、灰色跳过、错误标签零点击并停队列。未使用设备。 |
 | 2027-01-02T06:37:09Z | Codex | 2027-01-02-1415-pet-settlement | BEGIN | S11 | 复核源码与文档，提交结算流程并同步主线 | started | git diff --check、git merge-tree、docs/CULTIVATION*、src/、tests/ |
 | 2027-01-02T06:37:12Z | Codex | 2027-01-02-1415-pet-settlement | END | S11 | 复核源码与文档，提交结算流程并同步主线 | done | 格式与差异检查完成，无新增凭据命中。合入并保留用户信息面板与已有日志，纠正首次教程规则。 |
 
 | 2027-01-02T06:37:12Z | Codex | 2027-01-02-1415-pet-settlement | BEGIN | S12 | 验证合并后代码并对照基线窗口 | started | cargo test --locked --offline、cargo build --release、work/desktop.py |
 
+| 2027-01-02T06:37:18Z | Codex | 2027-01-02-1434-daily-update | BEGIN | S04 | 核实用户追加的工具页参考图并更新验收 | started | 用户提供 MAA 工具页截图和明确要求 |
+| 2027-01-02T06:37:18Z | Codex | 2027-01-02-1434-daily-update | END | S04 | 核实用户追加的工具页参考图并更新验收 | done | 确认参考图为横排二级工具标签、中央大结果区、底部选项与右下开始识别。撤销左右布局假设，不移植无关业务。项目 history 路径匹配 |
+| 2027-01-02T06:39:25Z | Codex | 2027-01-02-1434-daily-update | BEGIN | S05 | 保留交接点并在当前会话接回任务 | started | auto-relay 插件 project_root_not_found、回执、git status |
+| 2027-01-02T06:39:25Z | Codex | 2027-01-02-1434-daily-update | END | S05 | 保留交接点并在当前会话接回任务 | done | 确认未创建目标，未发信，无 live 执行者，takeback 已确认，继续当前 Persistent 会话。 |
+| 2027-01-02T06:39:25Z | Codex | 2027-01-02-1434-daily-update | BEGIN | S06 | 核对任务插入、队列与参考图布局后补充入口测试 | started | src/ui.rs、src/ui/daily_list.rs、src/user_info/scan.rs 和 tests |
+| 2027-01-02T06:42:14Z | Codex | 2027-01-02-1434-daily-update | END | S06 | 核对任务插入、队列与参考图布局后补充入口测试 | done | 新窗口用例针对旧版失败，原任务列表无更新数据；备份 work/daily-update/before.zip |
+| 2027-01-02T06:42:14Z | Codex | 2027-01-02-1434-daily-update | BEGIN | S07 | 接入可选更新数据任务、按类别执行和横排工具栏 | started | src/ui.rs、src/ui/daily_list.rs、src/ui/user_info.rs、src/user_info/scan.rs |
 | 2027-01-02T06:44:14Z | Codex | 2027-01-02-1415-pet-settlement | END | S12 | 验证合并后代码并对照基线窗口 | done | cargo test --locked --offline 202 项通过。基线 390ec77 也复现拖动自动滚动超时。聚焦隔离测试不运行该分组，合入用户信息改动后 release 程序 65 项通过，包括 3 项培欲模拟 ADB 端到端及队列异常。未实机领取。严格 Clippy 遇既有 resources.rs 告警。 |
 
 | 2027-01-02T06:44:14Z | Codex | 2027-01-02-1415-pet-settlement | BEGIN | S13 | 收尾复查第一版合并条件并登记追加需求 | started | git diff --check、日志严格校验、HANDOFF.md、本机代码与窗口证据 |
@@ -245,6 +258,65 @@
 | 2027-01-02T06:46:47Z | Codex | 2027-01-02-1415-pet-settlement | BEGIN | S14 | 复核本地主线交付包并登记跨阶段接续 | started | git log、完成/000022、work/pack.log、work/pack-ui3.log、HANDOFF.md |
 
 | 2027-01-02T06:46:47Z | Codex | 2027-01-02-1415-pet-settlement | END | S14 | 复核本地主线交付包并登记跨阶段接续 | done | main ac0730e 合并后在干净主线打包 000022，ZIP SHA256 f844ca410e7eed97fa66378894a9583230836a5a8330f5729578cebc68b0a022。解压主程序与清单、10 个资源包摘要和 CRC 核对通过。修正隔离夹具换行和便携版配置后 6 项模拟 ADB 专项通过。无真机操作，公开 origin 暂未推送。第二栏和连续主线另做。 |
+| 2027-01-02T07:02:38Z | Codex | 2027-01-02-1434-daily-update | END | S07 | 接入可选更新数据任务、按类别执行和横排工具栏 | blocked | 前次会话异常结束，界面和用例未提交，未接通 scan.rs。已保留原工作树，由新会话接续验证。 |
+| 2027-01-02T07:02:38Z | Codex | 2027-01-02-1502-daily-update | BEGIN | S01 | 接续与核实基线 | started | git status、工作树、项目、原任务交接单和在途状态 |
+| 2027-01-02T07:02:38Z | Codex | 2027-01-02-1502-daily-update | END | S01 | 接续与核实基线 | done | main f3c84e0，原分支 7a29733 未提交，旧会话异常已停，项目匹配，保留新主线培欲队列。 |
+| 2027-01-02T07:02:38Z | Codex | 2027-01-02-1502-daily-update | BEGIN | S02 | 备份并核对原补丁 | started | work/daily、git diff、git apply --check |
+| 2027-01-02T07:02:58Z | Codex | 2027-01-02-1502-daily-update | END | S02 | 备份并核对原补丁 | done | work/daily/old.patch、baseline-log.md。原界面补丁不匹配新主线 ui.rs，逐段对照，保留新增培欲。 |
+| 2027-01-02T07:02:58Z | Codex | 2027-01-02-1502-daily-update | BEGIN | S03 | 恢复任务登记并备份 | started | desk resume、backup、sense |
+| 2027-01-02T07:02:59Z | Codex | 2027-01-02-1502-daily-update | BEGIN | S04 | 检查原识别界面、回放用例和扫描流程 | started | src/ui/user_info.rs、src/user_info/scan.rs、tests/windows_user_info.py |
+| 2027-01-02T07:03:15Z | Codex | 2027-01-02-1502-daily-update | END | S03 | 恢复任务登记并备份 | done | desk 已接续，live 为空，work/daily/baseline.zip 已生成，初次用量 continue。 |
+| 2027-01-02T07:03:15Z | Codex | 2027-01-02-1502-daily-update | END | S04 | 检查原识别界面、回放用例和扫描流程 | done | scan.rs 还缺日常串行和分类当前项，原工具测试覆盖单项和请求发起。 |
+| 2027-01-02T07:03:15Z | Codex | 2027-01-02-1502-daily-update | BEGIN | S05 | 复现入口缺失并检查可用回放素材 | started | tests/windows_user_info.py、tests/user_info.rs、上一主线程序 |
+| 2027-01-02T07:03:49Z | Codex | 2027-01-02-1502-daily-update | END | S05 | 复现入口缺失并检查可用回放素材 | done | 主线 release 运行新 tests/windows_user_info.py，无法找到更新数据控件 190，既有角色和背包实拍样本可用。 |
+| 2027-01-02T07:03:49Z | Codex | 2027-01-02-1502-daily-update | BEGIN | S06 | 迁移窗口和列表改动 | started | src/ui.rs、src/ui/daily_list.rs、src/ui/user_info.rs，按唯一锚点合入 |
+| 2027-01-02T07:05:10Z | Codex | 2027-01-02-1502-daily-update | END | S06 | 迁移窗口和列表改动 | done | 四个界面及窗口用例文件已迁移，保留培欲可执行顺序，新增无选项提示。 |
+| 2027-01-02T07:05:10Z | Codex | 2027-01-02-1502-daily-update | BEGIN | S07 | 验证新识别模式缺口 | started | tests/user_info.rs、cargo test --test user_info |
+| 2027-01-02T07:06:20Z | Codex | 2027-01-02-1502-daily-update | END | S07 | 验证新识别模式缺口 | done | 新用例和窗口构建报 E0599，缺 Daily、CurrentOutfit、CurrentItem，下一步接通扫描。 |
+| 2027-01-02T07:06:20Z | Codex | 2027-01-02-1502-daily-update | BEGIN | S08 | 接通两类识别和返回复核 | started | src/user_info/scan.rs、src/ui.rs |
+| 2027-01-02T07:06:21Z | Codex | 2027-01-02-1502-daily-update | END | S08 | 接通两类识别和返回复核 | done | src/user_info/scan.rs 共用大厅识别、列表和返回，按类别限制当前项，保留原有接口。 |
+| 2027-01-02T07:06:21Z | Codex | 2027-01-02-1502-daily-update | BEGIN | S09 | 编译并回放窗口与截图 | started | cargo build、cargo test --test user_info、windows_user_info.py |
+| 2027-01-02T07:07:17Z | Codex | 2027-01-02-1502-daily-update | END | S09 | 编译并回放窗口与截图 | done | debug 窗口两组通过，新增角色和背包当前项按类别过滤。user_info 含实拍回放共 4 项通过，无真机操作。 |
+| 2027-01-02T07:07:18Z | Codex | 2027-01-02-1502-daily-update | BEGIN | S10 | 检查完整导航回放和默认任务回归约束 | started | tests/mock_adb.cs、tests/windows_preview.py、实拍画面识别区域复核 |
+| 2027-01-02T07:08:13Z | Codex | 2027-01-02-1502-daily-update | END | S10 | 检查完整导航回放和默认任务回归约束 | done | 旧用例假定九项即全满，默认设备工具。另有同项目设备相关会话活跃，本次使用隔离模拟 ADB 与本机素材。 |
+| 2027-01-02T07:08:13Z | Codex | 2027-01-02-1502-daily-update | BEGIN | S11 | 调整既有窗口回归 | started | tests/windows_preview.py |
+| 2027-01-02T07:08:13Z | Codex | 2027-01-02-1502-daily-update | END | S11 | 调整既有窗口回归 | done | 键盘真实下拉添加第十项、全满占位、移除还原、工具栏默认角色及设备页。 |
+| 2027-01-02T07:08:13Z | Codex | 2027-01-02-1502-daily-update | BEGIN | S12 | 运行全窗口回归 | started | tests/windows_preview.py、release 构建 |
+| 2027-01-02T07:09:17Z | Codex | 2027-01-02-1502-daily-update | BEGIN | S13 | 校准回放夹具与返回入口 | started | 本机实拍帧、work/daily/probe.rs 和独立回放，仅测试路径 |
+| 2027-01-02T07:09:31Z | Codex | 2027-01-02-1502-daily-update | END | S12 | 运行全窗口回归 | blocked | 旧拖动边缘用例等待打工消失超时，定位最后一行坐标与滚动阈值。 |
+| 2027-01-02T07:09:31Z | Codex | 2027-01-02-1502-daily-update | BEGIN | S14 | 定位拖动用例、复核构建目录 | started | tests/windows_preview.py、src/ui/daily_list.rs、target/debug |
+| 2027-01-02T07:10:34Z | Codex | 2027-01-02-1502-daily-update | END | S13 | 校准回放夹具与返回入口 | done | 离线样本 OCR 确认大厅伙伴、背包标题和四种页面返回图标。原格子 10002 与详情 10008 不一致，只作反向用例。 |
+| 2027-01-02T07:12:06Z | Codex | 2027-01-02-1502-daily-update | END | S14 | 定位拖动用例、复核构建目录 | done | 主线及本分支同样失败，捕获从 True 变为 False，另有独立工作树在同时跑窗口。切换到独立测试桌面避免抢焦点。 |
+| 2027-01-02T07:12:06Z | Codex | 2027-01-02-1502-daily-update | BEGIN | S15 | 在独立桌面复测拖动与整套回归 | started | work/daily/desktop.py、tests/windows_preview.py |
+| 2027-01-02T07:13:04Z | Codex | 2027-01-02-1502-daily-update | END | S15 | 在独立桌面复测拖动与整套回归 | blocked | 旧脚本未生成同桌面窗口，切换创建子进程时指定桌面。追踪显示方向 1 无 tick，任务滚动和自动更新同为 4，先匹配更新分支。 |
+| 2027-01-02T07:13:04Z | Codex | 2027-01-02-1502-daily-update | BEGIN | S16 | 修复拖动滚动计时器冲突 | started | src/ui.rs WM_TIMER、src/ui/daily_list.rs、src/ui/update_page.rs |
+| 2027-01-02T07:13:04Z | Codex | 2027-01-02-1502-daily-update | END | S16 | 修复拖动滚动计时器冲突 | done | src/ui/daily_list.rs 使用未占用的 5，资源检查保留 4。 |
+| 2027-01-02T07:13:04Z | Codex | 2027-01-02-1502-daily-update | BEGIN | S17 | 隔离测试进程验证滚动与窗口 | started | work/daily/isolated.py、tests/windows_preview.py、release |
+| 2027-01-02T07:14:30Z | Codex | 2027-01-02-1502-daily-update | BEGIN | S18 | 补齐连续导航窗口回放并校正时间顺序 | started | tests/windows_user_info.py、tests/mock_adb.cs、docs/AGENT_DEVELOPMENT_LOG.md |
+| 2027-01-02T07:14:30Z | Codex | 2027-01-02-1502-daily-update | END | S18 | 补齐连续导航窗口回放并校正时间顺序 | done | 仅在临时目录构造最小列表，记录并比对每次导航。原任务历史行按原始时间并入。 |
+| 2027-01-02T07:14:31Z | Codex | 2027-01-02-1502-daily-update | BEGIN | S19 | 复测两项独立和连续导航 | started | tests/windows_user_info.py、隔离桌面、模拟 ADB |
+| 2027-01-02T07:15:08Z | Codex | 2027-01-02-1502-daily-update | END | S17 | 隔离测试进程验证滚动与窗口 | blocked | 拖动自动滚动、落位、重启及工具布局通过，旧控件白名单拒绝新版开始识别，更新用例后重跑。 |
+| 2027-01-02T07:15:08Z | Codex | 2027-01-02-1502-daily-update | BEGIN | S20 | 同步窗口文案白名单和按钮契约 | started | tests/windows_preview.py |
+| 2027-01-02T07:15:08Z | Codex | 2027-01-02-1502-daily-update | BEGIN | S21 | 回归新界面全部窗口路径 | started | tests/windows_preview.py |
+| 2027-01-02T07:15:08Z | Codex | 2027-01-02-1502-daily-update | END | S20 | 同步窗口文案白名单和按钮契约 | done | tests/windows_preview.py 按新控件 ID 允许识别文案，验证 owner-draw、键盘焦点。 |
+| 2027-01-02T07:16:19Z | Codex | 2027-01-02-1502-daily-update | END | S19 | 复测两项独立和连续导航 | done | Release 窗口 5 组全过。两类单选和双选均按预期点击、核对结果并回厅，另验证停止、未知页和设备切换。 |
+| 2027-01-02T07:16:19Z | Codex | 2027-01-02-1502-daily-update | BEGIN | S22 | 同步用户说明和开发验收步骤 | started | README.md、docs/DEVELOPMENT.md |
+| 2027-01-02T07:16:20Z | Codex | 2027-01-02-1502-daily-update | END | S22 | 同步用户说明和开发验收步骤 | done | README.md、docs/DEVELOPMENT.md 明确添加和勾选、可用页面、当屏范围与模拟验证。 |
+| 2027-01-02T07:16:20Z | Codex | 2027-01-02-1502-daily-update | BEGIN | S23 | 静态检查、Rust 全量与 Python 回归 | started | cargo fmt、clippy、cargo test、unittest |
+| 2027-01-02T07:17:38Z | Codex | 2027-01-02-1502-daily-update | BEGIN | S24 | 复核变更边界和包校验流程 | started | git diff、cargo clippy --all-targets、tools/package.py、docs/DEVELOPMENT.md |
+| 2027-01-02T07:18:55Z | Codex | 2027-01-02-1502-daily-update | END | S23 | 静态检查、Rust 全量与 Python 回归 | blocked | 格式通过，Rust 202 通过、3 个本地素材用例默认忽略；Python 25 通过。严格 Clippy 先在 resources.rs 发现既有警告，复查全目标。 |
+| 2027-01-02T07:18:55Z | Codex | 2027-01-02-1502-daily-update | END | S24 | 复核变更边界和包校验流程 | done | 普通 Clippy 定位原 resources.rs 两处、tests/updates.rs 和 ui.rs 各一处。CI 要求零警告，已核对清单字段与 tools/package.py。 |
+| 2027-01-02T07:18:55Z | Codex | 2027-01-02-1502-daily-update | BEGIN | S25 | 满足项目 CI 的严格 Clippy 校验 | started | src/resources.rs、src/ui.rs、tests/updates.rs、.github/workflows/ci.yml |
+| 2027-01-02T07:19:01Z | Codex | 2027-01-02-1502-daily-update | END | S25 | 满足项目 CI 的严格 Clippy 校验 | done | 仅等价改写原有 Option、归档空判断、静态控件条件和借用切片，cargo fmt、clippy --all-targets -- -D warnings 通过。 |
+| 2027-01-02T07:19:01Z | Codex | 2027-01-02-1502-daily-update | BEGIN | S26 | 验证最终源码 | started | cargo test --locked --offline、user_info 实拍、Windows 发布构建 |
+| 2027-01-02T07:20:05Z | Codex | 2027-01-02-1502-daily-update | BEGIN | S27 | 复查文档、变更范围与验收断点 | started | README.md、docs/DEVELOPMENT.md、git diff、desk update |
+| 2027-01-02T07:20:06Z | Codex | 2027-01-02-1502-daily-update | END | S27 | 复查文档、变更范围与验收断点 | done | 审查基线 f3c84e0，纠正工具页按钮说明，12 项实现和文档清单，移除临时探针。 |
+| 2027-01-02T07:20:39Z | Codex | 2027-01-02-1502-daily-update | END | S21 | 回归新界面全部窗口路径 | done | work/daily/full.log 68 项通过，含下拉入口、拖动滚动、顺序、设备工具、队列中止、最小及宽窗口和正常退出。 |
+| 2027-01-02T07:20:40Z | Codex | 2027-01-02-1502-daily-update | BEGIN | S28 | 提交前审阅与敏感内容检查 | started | git diff --check、scope.txt 和导出 ZIP 脚本；复核项目 CI |
+| 2027-01-02T07:20:42Z | Codex | 2027-01-02-1502-daily-update | END | S28 | 提交前审阅与敏感内容检查 | done | 13 个预期路径，未见凭据、个人路径或遗留探针。差异格式检查通过。 |
+| 2027-01-02T07:22:02Z | Codex | 2027-01-02-1502-daily-update | END | S26 | 验证最终源码 | done | cargo test [202, 0, 3]（通过、失败、忽略）；user_info 含实拍回放 4 项及 release 实窗 5 组通过，正常退出。 |
+| 2027-01-02T07:22:02Z | Codex | 2027-01-02-1502-daily-update | BEGIN | S29 | 提交实现、文档与测试 | started | git add 明确清单、git diff --cached --check、git commit |
+| 2027-01-02T07:22:03Z | Codex | 2027-01-02-1502-daily-update | END | S29 | 提交实现、文档与测试 | done | 实现 01bdfd9，限定 12 个路径，严格日志和暂存区检查已通过。 |
 
 ## DeepSeek
 

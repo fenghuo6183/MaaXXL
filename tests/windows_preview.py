@@ -888,14 +888,14 @@ def check_daily_membership():
     assert visible(ADD_TASK) and enabled(ADD_TASK)
     add, select, clear = map(client_rect, (ADD_TASK, ALL, NONE))
     assert add[2] < select[0] and select[2] < clear[0]
-    assert add[2] - add[0] <= round(40 * dpi_scale()) and read(ADD_TASK) == "全部任务已在列表"
+    assert add[2] - add[0] <= round(40 * dpi_scale()) and read(ADD_TASK) == "添加任务"
     assert max(abs(add[edge] - select[edge]) for edge in (1, 3)) <= 1, (add, select)
     assert all(visible(i) and enabled(i) for i in REMOVE_TASK)
     click(REMOVE_TASK[0])
     assert not visible(CHECK_LOGIN) and not visible(REMOVE_TASK[0])
     assert read(PANEL_TITLE) == "任务设置 · 公会"
     assert not send(CHECK_LOGIN, BM_GETCHECK) and "（0）" in read(LOGIN)
-    assert send(ADD_TASK, 0x146) == 2 and read(ADD_TASK) == "添加任务"  # placeholder plus one absent task
+    assert send(ADD_TASK, 0x146) == 3 and read(ADD_TASK) == "添加任务"  # placeholder, removed login and optional update
     click(ALL)
     assert not send(CHECK_LOGIN, BM_GETCHECK) and "（8）" in read(LOGIN)
     assert "登录" not in read(RUN_STATUS).split("执行顺序")[-1]
@@ -909,8 +909,8 @@ def check_daily_membership():
         send(ADD_TASK, 0x101, key)
     assert not send(ADD_TASK, 0x157)
     assert visible(CHECK_LOGIN) and not send(CHECK_LOGIN, BM_GETCHECK)
-    assert enabled(ADD_TASK) and read(ADD_TASK) == "全部任务已在列表"
-    assert send(ADD_TASK, 0x146) == 1 and send(ADD_TASK, 0x147) == 0
+    assert enabled(ADD_TASK) and read(ADD_TASK) == "添加任务"
+    assert send(ADD_TASK, 0x146) == 2 and send(ADD_TASK, 0x147) == 0
     assert read(PANEL_TITLE) == "任务设置 · 登录"
     log_has("已添加“登录”，尚未勾选。")
     assert client_rect(CHECK_LOGIN)[1] > client_rect(CHECK_MARKET)[1]
@@ -925,7 +925,7 @@ def check_daily_empty(restart):
         click(REMOVE_TASK[i])
     assert not any(visible(i) for i in TASKS + REMOVE_TASK + [DEVICES, DETAIL_BODY])
     assert "为空" in read(PANEL_TITLE) and "添加任务" in read(PANEL_DESC)
-    assert visible(ADD_TASK) and enabled(ADD_TASK) and send(ADD_TASK, 0x146) == 10
+    assert visible(ADD_TASK) and enabled(ADD_TASK) and send(ADD_TASK, 0x146) == 11
     assert read(ADD_TASK) == "添加任务"
     assert not any(enabled(i) for i in (ALL, NONE, LOGIN))
     assert not any(send(i, BM_GETCHECK) for i in TASKS + MARKET_OPTIONS)
@@ -940,8 +940,8 @@ def check_daily_empty(restart):
         if i != 2:
             add_task(TASK_NAMES[i])
     assert not any(send(i, BM_GETCHECK) for i in TASKS + MARKET_OPTIONS)
-    assert enabled(ADD_TASK) and read(ADD_TASK) == "全部任务已在列表"
-    assert send(ADD_TASK, 0x146) == 1 and send(ADD_TASK, 0x147) == 0
+    assert enabled(ADD_TASK) and read(ADD_TASK) == "添加任务"
+    assert send(ADD_TASK, 0x146) == 2 and send(ADD_TASK, 0x147) == 0
     assert visible_task_order() == [2, 8, 7, 6, 5, 4, 3, 1, 0]
     task_pointer(0, checkbox=True)
     passed("empty list recovers via add, appends in add order, cultivation is runnable and paid options stay off")
@@ -1006,21 +1006,33 @@ def check_task_drag_add(restart):
     assert visible_task_order() == default_order
     assert all(visible(i) and enabled(i) for i in TASKS + REMOVE_TASK)
     assert visible(ADD_TASK) and enabled(ADD_TASK)
-    assert read(ADD_TASK) == "全部任务已在列表"
+    assert read(ADD_TASK) == "添加任务"
+    assert send(ADD_TASK, 0x146) == 2 and send(ADD_TASK, 0x147) == 0
+    send(ADD_TASK, 0x14F, 1)
+    assert send(ADD_TASK, 0x157)
+    screenshot("task-add-update.png")
+    for key in (0x28, 0x0D):
+        send(ADD_TASK, 0x100, key)
+        send(ADD_TASK, 0x101, key)
+    wait(lambda: visible(190) and not send(ADD_TASK, 0x157), "add update via keyboard")
+    assert ctrl_text(190) == "更新数据" and not send(190, BM_GETCHECK)
+    assert visible(341) and read(ADD_TASK) == "全部任务已在列表"
     assert send(ADD_TASK, 0x146) == 1 and send(ADD_TASK, 0x147) == 0
-    send(ADD_TASK, 0x14F, 1)  # real drop-down still opens with one placeholder row
+    send(ADD_TASK, 0x14F, 1)
     assert send(ADD_TASK, 0x157)
     screenshot("task-add-all-present.png")
     for key in (0x28, 0x0D):
         send(ADD_TASK, 0x100, key)
         send(ADD_TASK, 0x101, key)
     wait(lambda: not send(ADD_TASK, 0x157), "empty add menu closes after Enter")
-    assert visible_task_order() == default_order and read(ADD_TASK) == "全部任务已在列表"
-    passed("add task stays enabled with all tasks present and explains why the menu has no entry")
+    assert read(ADD_TASK) == "全部任务已在列表"
+    click(341)
+    assert visible_task_order() == default_order and read(ADD_TASK) == "添加任务"
+    passed("optional update appends unchecked, all-present menu remains usable and removal restores defaults")
 
     click(REMOVE_TASK[4])
     assert not visible(CHECK_WORK) and read(ADD_TASK) == "添加任务"
-    assert send(ADD_TASK, 0x146) == 2 and send(ADD_TASK, 0x147) == 0
+    assert send(ADD_TASK, 0x146) == 3 and send(ADD_TASK, 0x147) == 0
     send(ADD_TASK, 0x14F, 1)
     assert send(ADD_TASK, 0x157)
     for key in (0x28, 0x0D):
@@ -1031,9 +1043,9 @@ def check_task_drag_add(restart):
     assert not send(CHECK_WORK, BM_GETCHECK)
     assert read(PANEL_TITLE) == "任务设置 · 打工"
     log_has("已添加“打工”，尚未勾选。")
-    assert enabled(ADD_TASK) and read(ADD_TASK) == "全部任务已在列表"
-    assert send(ADD_TASK, 0x146) == 1 and send(ADD_TASK, 0x147) == 0
-    passed("add task appends unchecked at the end and returns to the all-present placeholder")
+    assert enabled(ADD_TASK) and read(ADD_TASK) == "添加任务"
+    assert send(ADD_TASK, 0x146) == 2 and send(ADD_TASK, 0x147) == 0
+    passed("add task appends unchecked at the end and keeps the optional update available")
 
     x, y = task_drag_start(4)
     dest = client_rect(CHECK_LOGIN)[1] + 3
@@ -1092,7 +1104,7 @@ def check_task_drag_add(restart):
     restart()
     assert visible_task_order() == default_order
     assert all(visible(i) and enabled(i) for i in TASKS + REMOVE_TASK)
-    assert visible(ADD_TASK) and enabled(ADD_TASK) and read(ADD_TASK) == "全部任务已在列表"
+    assert visible(ADD_TASK) and enabled(ADD_TASK) and read(ADD_TASK) == "添加任务"
     passed("task order is per-session and restores the default sequence after restart")
 
 
@@ -1635,8 +1647,15 @@ def check_four_tabs():
     assert not visible(SORTIE_DIFF_NORMAL) and not visible(SORTIE_CHAPTER)
     assert not enabled(SORTIE_ACTION), "sortie action needs a ready device"
 
-    # 工具: shares the connection controls and device list with settings.
+    # Tools open on the first recognition tab, with shared device settings on the third.
     click(TAB_TOOLS)
+    assert all(visible(i) and enabled(i) for i in (182, 183, 179))
+    assert [ctrl_text(i) for i in (182, 183, 179)] == ["角色识别", "背包识别", "设备工具"]
+    assert visible(188) and not visible(DEVICES) and not visible(PATH)
+    assert visible(178) and not enabled(178) and ctrl_text(178) == "开始识别"
+    assert "设备工具" in ctrl_text(187)
+    check_visible_layout("tools-user-info")
+    click(179)
     assert ctrl_text(TOOLS_TITLE) == "设备工具"
     assert ctrl_text(TOOLS_HINT).startswith("使用 MuMu 自带的 adb.exe")
     for i in [PATH_LABEL, PATH, BROWSE, PORT_LABEL, PORT, CONNECT, REFRESH, DIAGNOSE, DEV_LABEL, DEVICES]:
@@ -1645,16 +1664,9 @@ def check_four_tabs():
     assert enabled(REFRESH) and enabled(PORT) and enabled(PATH) and not enabled(DIAGNOSE)
     assert not visible(LOG) and not visible(TASKS_TITLE) and not visible(BATTLE_TITLE)
     assert not visible(BATTLE_DETAIL) and not visible(SETTINGS_TITLE) and not visible(NAV_CONNECTION)
-    assert visible(LOGIN) and not enabled(LOGIN), "batch run button stays disabled on tools tab"
+    assert not visible(LOGIN) and not enabled(LOGIN), "daily batch action is hidden on the tools page"
     check_port_alignment()
     check_visible_layout("tools-empty")
-    assert visible(178) and ctrl_text(178) == "获取用户信息"
-    click(178)
-    assert visible(188) and not visible(DEVICES) and not visible(PATH)
-    assert all(visible(i) and not enabled(i) for i in (182, 183, 184, 185, 186))
-    assert "设备工具" in ctrl_text(187)
-    check_visible_layout("tools-user-info")
-    click(179)
     assert visible(DEVICES) and not visible(188)
     screenshot("ui-tools.png")
 
@@ -1686,11 +1698,11 @@ def test(adb, appdata):
         assert not U.GetDlgItem(window, i), f"removed control {i} still exists"
     for i in all_child_ids():
         label = ctrl_text(i)
-        assert ("识别" not in label or i in (181, 182, 183, 187, 189)) and "雷霆" not in label and "●" not in label, (i, label)
+        assert ("识别" not in label or i in (178, 180, 181, 182, 183, 185, 187, 188, 191, 192)) and "雷霆" not in label and "●" not in label, (i, label)
     passed("startup tab texts, login panel, log timestamp and removed recognition controls")
 
     # Native control contract: owner-drawn buttons keep BUTTON semantics; log stays a memo.
-    for i in OWNER_BUTTONS + SETTINGS_NAV + [302, 303, PROGRAM_CHECK, PROGRAM_LOCAL, PROGRAM_APPLY, RESOURCES_CHECK, RESOURCES_LOCAL, RESOURCES_APPLY, RESTORE_RESOURCES]:
+    for i in OWNER_BUTTONS + SETTINGS_NAV + [178, 179, 182, 183, 184, 185, 186, 190, 191, 192, 341, 302, 303, PROGRAM_CHECK, PROGRAM_LOCAL, PROGRAM_APPLY, RESOURCES_CHECK, RESOURCES_LOCAL, RESOURCES_APPLY, RESTORE_RESOURCES]:
         assert class_name(i) == "Button", (i, class_name(i))
         st = style(i)
         assert st & 0xF == 0xB, (i, hex(st))  # BS_OWNERDRAW
