@@ -7,6 +7,7 @@ import json
 import math
 import os
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -431,7 +432,7 @@ def choose(button, path):
     name = C.create_unicode_buffer(str(path.resolve()))
     assert U.SendMessageW(field, 12, 0, C.addressof(name))
     U.PostMessageW(U.GetDlgItem(dialog, 1), BM_CLICK, 0, 0)
-    wait(lambda: not U.IsWindow(dialog), "file selected", 5)
+    wait(lambda: not (U.IsWindow(dialog) and U.IsWindowVisible(dialog)), "file selected", 5)
     wait(lambda: U.IsWindowEnabled(window), "dialog released window")
 
 def base_cover(template_dir):
@@ -1276,8 +1277,15 @@ def check_task_views():
     passed("independent task views preserve selection and batch validation precedes execution")
 
 
+def startup_settled(path=None):
+    log = read(LOG)
+    decided = "MaaXXL 已启动。" in log and ("正在刷新设备列表…" in log or "自动检测已关闭" in log or "未检测到已注册的 MuMu" in log)
+    if not decided or not enabled(REFRESH) or not enabled(DONE_LABEL):
+        return False
+    return path is None or Path(read(PATH)) == path
+
 def check_completion_options():
-    wait(lambda: enabled(REFRESH) and enabled(DONE_LABEL), "startup idle")
+    wait(startup_settled, "startup idle")
     assert class_name(DONE_LABEL).lower() == "combobox" and visible(DONE_LABEL)
     assert send(DONE_LABEL, 0x146) == 4 and send(DONE_LABEL, 0x147) == 0
     for index, label in enumerate(("停在游戏大厅", "关闭游戏（所选模拟器）", "电脑熄屏", "电脑关机")):
@@ -1519,9 +1527,9 @@ def check_auto_detect(adb, pref, restart):
     passed("detection preference write failure stays in manual mode")
 
 
-def check_wallpaper_recovery(sdk, appdata, restart):
-    """The test owns this SDK, its synthetic files and its private LOCALAPPDATA."""
-    config = appdata / "MaaXXL" / "wallpaper.txt"
+def check_wallpaper_recovery(sdk, config_dir, restart):
+    """The test owns this SDK, its synthetic files and its isolated config directory."""
+    config = config_dir / "wallpaper.txt"
     assert not config.exists()
     pic = sdk / "sample.png"
     Image.new("RGB", (240, 140), "black").save(pic)
@@ -1580,9 +1588,9 @@ def check_wallpaper_recovery(sdk, appdata, restart):
     click(TAB_DAILY)
 
 
-def check_ui_opacity(sdk, appdata, restart):
+def check_ui_opacity(sdk, config_dir, restart):
     """Glass transparency choices live in the wallpaper section and persist separately."""
-    config = appdata / "MaaXXL" / "ui-transparency.txt"
+    config = config_dir / "ui-transparency.txt"
     assert not config.exists()
     click(TAB_SETTINGS)
     click(NAV_WALLPAPER)
@@ -1723,9 +1731,9 @@ def check_four_tabs():
     passed("four tabs order, battle sortie controls, two recognition tools and return to daily")
 
 
-def check_startup_options(appdata):
+def check_startup_options(appdata, config_dir):
     """Startup options are embedded in the daily login panel and auto-save."""
-    config = appdata / "MaaXXL" / "startup-options.json"
+    config = config_dir / "startup-options.json"
     def saved():
         return json.loads(config.read_text(encoding="utf-8")) if config.exists() else {}
     wait(lambda: enabled(REFRESH) and visible(ST_HINT), "startup panel ready")
@@ -1819,7 +1827,7 @@ def check_startup_options(appdata):
     screenshot("startup-report.png")
     passed("screenshot test reports missing device; battle report shows all startup options and selected tasks")
 
-def test(adb, appdata):
+def test(adb, appdata, config_dir):
     # Initial state: startup fill of the isolated ADB path, default daily tab.
     log_has("已载入 ADB：")
     assert Path(read(PATH)) == adb, read(PATH)
@@ -2025,7 +2033,7 @@ def test(adb, appdata):
     assert adb.with_name("selected_launches").read_text() == "offline"
     click(TAB_SETTINGS)
     passed("explicit offline package failure stops without switching to the official app")
-    prefs = appdata / "MaaXXL" / "device-profiles.json"
+    prefs = config_dir / "device-profiles.json"
     saved = prefs.read_bytes()
     assert set(json.loads(saved).values()) == {"large", "small"}
     select_device(1)
@@ -2940,10 +2948,11 @@ def test(adb, appdata):
     passed("refresh recovery after empty result")
 
 def main():
-    global proc, window, path_file
+    global proc, window, path_file, EXE
     SUITE.unlink(missing_ok=True)
     require_x64(EXE)
     exe_hash = hashlib.sha256(EXE.read_bytes()).hexdigest()
+    source_exe = EXE
     with tempfile.TemporaryDirectory(prefix="Mock SDK ", dir=ART, ignore_cleanup_errors=True) as tmp:
         sdk = Path(tmp)
         adb = sdk / "platform-tools" / "adb.exe"
@@ -2966,8 +2975,20 @@ def main():
         passed("Windows x64 app and compiled ADB fixture")
         appdata = sdk / "appdata"
         appdata.mkdir()
-        pref = appdata / "MaaXXL" / "auto-detect.txt"
-        pref.parent.mkdir()
+        portable = ((EXE.parent / "resource" / "resources.json").is_file()
+                    and (EXE.parent / "config").is_dir() and (EXE.parent / "data").is_dir())
+        if portable:
+            # Run from an isolated copy so portable config files never leak between runs
+            # and the extracted delivery being checked stays untouched.
+            isolated = sdk / "portable"
+            (isolated / "config").mkdir(parents=True)
+            (isolated / "data").mkdir()
+            shutil.copytree(EXE.parent / "resource", isolated / "resource")
+            shutil.copy2(EXE, isolated / EXE.name)
+            EXE = isolated / EXE.name
+        config_dir = (EXE.parent / "config") if portable else (appdata / "MaaXXL")
+        config_dir.mkdir(parents=True, exist_ok=True)
+        pref = config_dir / "auto-detect.txt"
         pref.write_text("off", encoding="utf-8")
         fixture_env = {**os.environ, "ANDROID_SDK_ROOT": str(sdk), "ANDROID_HOME": str(sdk),
                        "LOCALAPPDATA": str(appdata), "MAAXXL_NO_AUTO_UPDATE": "1",
@@ -2979,7 +3000,7 @@ def main():
             window = wait(find, "main window")
             def restart(between=None):
                 global window, proc
-                wait(lambda: enabled(REFRESH) and enabled(DONE_LABEL), "idle before restart")
+                wait(startup_settled, "idle before restart")
                 U.PostMessageW(window, 0x10, 0, 0)
                 assert proc.wait(timeout=8) == 0
                 window = None
@@ -2987,7 +3008,7 @@ def main():
                     between()
                 proc = subprocess.Popen([str(EXE)], cwd=EXE.parent, env=fixture_env)
                 window = wait(find, "restart window")
-                wait(lambda: enabled(REFRESH) and enabled(DONE_LABEL) and Path(read(PATH)) == adb, "isolated restart")
+                wait(lambda: startup_settled(adb), "isolated restart")
 
             check_completion_options()
             check_auto_detect(adb, pref, restart)
@@ -2998,8 +3019,8 @@ def main():
             check_daily_scroll()
             check_task_drag_add(restart)
             check_settings_navigation()
-            check_wallpaper_recovery(sdk, appdata, restart)
-            check_ui_opacity(sdk, appdata, restart)
+            check_wallpaper_recovery(sdk, config_dir, restart)
+            check_ui_opacity(sdk, config_dir, restart)
             task_pointer(2)
             click(CHECK_PET)
             restart()
@@ -3007,8 +3028,8 @@ def main():
             assert not send(CHECK_PET, BM_GETCHECK) and "只结算" in read(DETAIL_BODY)
             task_pointer(0)
             passed("cultivation: restart never auto-selects settlement")
-            check_startup_options(appdata)
-            test(adb, appdata)
+            check_startup_options(appdata, config_dir)
+            test(adb, appdata, config_dir)
         except Exception:
             try:
                 print("STATE LOG:\n" + read(LOG), flush=True)
@@ -3026,7 +3047,8 @@ def main():
                 raise
         assert proc.returncode == 0, proc.returncode
         passed("clean process exit")
-    assert hashlib.sha256(EXE.read_bytes()).hexdigest() == exe_hash, "app changed during tests"
+        assert hashlib.sha256(EXE.read_bytes()).hexdigest() == exe_hash, "app changed during tests"
+    assert hashlib.sha256(source_exe.read_bytes()).hexdigest() == exe_hash, "delivery exe changed during tests"
     SUITE.write_text(json.dumps(dict(tests=len(checks), skipped=0, failures=0, errors=0,
                                      exe_sha256=exe_hash)), encoding="utf-8")
     print(f"ALL {len(checks)} CHECKS PASSED", flush=True)
