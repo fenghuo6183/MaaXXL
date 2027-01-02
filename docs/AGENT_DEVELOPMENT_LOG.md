@@ -101,3 +101,14 @@
 
 | Time (UTC) | Agent | Session | Event | Step | Action | Status | Files / evidence |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2027-01-02T05:03:08Z | DeepSeek | 2027-01-02-1303-release-workflow | BEGIN | S01 | 检查仓库现状、CI 与现有打包发布脚本 | started | `git ls-files`、`.github/workflows/ci.yml`、`tools/package.py`、`tools/publish_github.py`、`docs/UPDATES.md` |
+| 2027-01-02T05:06:10Z | DeepSeek | 2027-01-02-1303-release-workflow | END | S01 | 检查仓库现状、CI 与现有打包发布脚本 | done | 已核对 main a0a1712、CI 配置、本地打包与固定稳定通道脚本、更新清单与版本常量 |
+| 2027-01-02T05:06:20Z | DeepSeek | 2027-01-02-1303-release-workflow | BEGIN | S02 | 查询 GitHub 发布状态、工作流与本机工具链 | started | `gh api` releases/workflows/refs、`python --version`、`cargo --version` |
+| 2027-01-02T05:08:40Z | DeepSeek | 2027-01-02-1303-release-workflow | END | S02 | 查询 GitHub 发布状态、工作流与本机工具链 | done | gh 登录 fenghuo6183；远端 main bba06fb；唯一 workflow 为 CI；现有 program-stable 0.1.1、resources-stable 1.0.1；Python 3.12.10、cargo 1.101.0 |
+| 2027-01-02T05:08:48Z | DeepSeek | 2027-01-02-1303-release-workflow | BEGIN | S03 | 设计 tag 触发发布工作流与发布脚本 | started | `.github/workflows/release.yml`、`tools/release_github.py` 方案设计 |
+| 2027-01-02T05:10:20Z | DeepSeek | 2027-01-02-1303-release-workflow | END | S03 | 设计 tag 触发发布工作流与发布脚本 | done | 确定 vX.Y.Z tag 与 Cargo 版本校验、版本化 Release 后更新稳定通道的顺序、workflow_dispatch 仅验证不发布 |
+| 2027-01-02T05:11:35Z | DeepSeek | 2027-01-02-1303-release-workflow | BEGIN | S04 | 编写发布工作流、发布脚本、测试与文档 | started | `.github/workflows/release.yml`、`tools/release_github.py`、`tests/test_release.py`、`docs/UPDATES.md`、`tools/README.md` |
+| 2027-01-02T05:17:55Z | DeepSeek | 2027-01-02-1303-release-workflow | END | S04 | 编写发布工作流、发布脚本、测试与文档 | done | 新建 release.yml、release_github.py、test_release.py 并更新 UPDATES.md、tools/README.md；release 15 项测试与 package 6 项测试均 OK，py_compile 通过 |
+| 2027-01-02T05:19:10Z | DeepSeek | 2027-01-02-1303-release-workflow | BEGIN | S05 | 变基到最新 main 并核对日志与测试 | started | `git rebase main`；解决 `docs/AGENT_DEVELOPMENT_LOG.md` 冲突，保留 Codex 区块并追加 DeepSeek 记录 |
+| 2027-01-02T05:20:20Z | DeepSeek | 2027-01-02-1303-release-workflow | END | S05 | 变基到最新 main 并核对日志与测试 | done | 变基无冲突，Codex 区块完整；release 15 项与 package 6 项测试共 21 项 OK；日志仅当前 S05 BEGIN 待闭合 |
+| 2027-01-02T05:20:30Z | DeepSeek | 2027-01-02-1303-release-workflow | BEGIN | S06 | 合并到 main、打任务标签并打包验证 | started | 主工作树 `git merge --no-ff`；`tools/package.py`；解压交付包核对清单与启动 |
