@@ -241,6 +241,29 @@ impl App {
         );
     }
 
+    pub(super) fn instance_index_for_port(&self, port: u16) -> Option<u64> {
+        self.picker
+            .instances
+            .borrow()
+            .iter()
+            .find(|i| i.port == Some(port))
+            .map(|i| i.index)
+    }
+
+    pub(super) unsafe fn choose_app_by_package(&self, package: &str) -> Option<GameApp> {
+        let app = self
+            .picker
+            .apps
+            .borrow()
+            .iter()
+            .copied()
+            .find(|a| a.package == package)?;
+        self.picker.app.set(Some(app));
+        self.sync_picker();
+        InvalidateRect(self.control(APPLICATION), ptr::null(), 1);
+        Some(app)
+    }
+
     fn instance_index(&self, device: &Device) -> Option<usize> {
         let port = ports::local_port(&device.serial)?;
         self.picker
@@ -325,9 +348,14 @@ impl App {
     }
 
     pub(super) unsafe fn populate_apps(&self, device: &Device, apps: Vec<GameApp>) {
-        self.picker.app.set(match apps.as_slice() {
-            [only] => Some(*only),
-            _ => None,
+        self.picker.app.set(if self.startup_panel_active() {
+            let package = self.startup.borrow().desired_package();
+            apps.iter().copied().find(|a| a.package == package)
+        } else {
+            match apps.as_slice() {
+                [only] => Some(*only),
+                _ => None,
+            }
         });
         self.picker.apps.replace(apps);
         let profiles = load_profiles();
@@ -342,6 +370,10 @@ impl App {
         self.refresh_app_options(device);
         let hint = match self.picker.app.get() {
             Some(app) => format!("XXL {}。请核对账号后运行。", self.app_label(device, app)),
+            None if self.startup_panel_active() => format!(
+                "未检测到所选客户端（{}），请确认已安装后刷新。",
+                self.startup.borrow().client_name()
+            ),
             None => "检测到多个应用，请先选择目标应用。".to_owned(),
         };
         self.connection_feedback(&format!("已选择 {}。{hint}", device.serial));

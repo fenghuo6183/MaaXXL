@@ -84,3 +84,11 @@
 
 | Time (UTC) | Agent | Session | Event | Step | Action | Status | Files / evidence |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2027-01-02T05:03:10Z | DeepSeek | 2027-01-02-1244-startup-options | BEGIN | S01 | 核对工作树、客户端类型依据与 MuMu 接口资料 | started | `git status`、`src/`、公开素材库 |
+| 2027-01-02T05:03:40Z | DeepSeek | 2027-01-02-1244-startup-options | END | S01 | 核对工作树、客户端类型依据与 MuMu 接口资料 | done | 工作树分支 `session/2027-01-02-1244-startup-options` 干净；公开资源记录官服 `com.nightfun.xxlwoofia` 与 Google Play 版 `com.megagames.xxlwoofia`；MuMu 截图接口已有实测记录 |
+| 2027-01-02T05:04:18Z | DeepSeek | 2027-01-02-1244-startup-options | BEGIN | S02 | 同步共享开发日志与校验脚本 | started | `git merge --no-edit main`、`docs/AGENT_DEVELOPMENT_GUIDELINES.md`、`docs/AGENT_DEVELOPMENT_LOG.md` |
+| 2027-01-02T05:04:18Z | DeepSeek | 2027-01-02-1244-startup-options | END | S02 | 同步共享开发日志与校验脚本 | done | 快进合并 `a0a1712`，未改业务代码；已读守则 v1.3、日志和校验器 |
+| 2027-01-02T05:14:41Z | DeepSeek | 2027-01-02-1244-startup-options | BEGIN | S03 | 核查界面控件、请求流、配置与 MuMu 截屏接口 | started | `src/ui.rs`、`src/ui/targets.rs`、`src/adb.rs`、`src/ports.rs`、`src/profiles.rs` |
+| 2027-01-02T05:14:41Z | DeepSeek | 2027-01-02-1244-startup-options | END | S03 | 核查界面控件、请求流、配置与 MuMu 截屏接口 | done | 已定位顶栏、布局、可见性、命令、请求线程、设备选择与包名逻辑；记录 MuMu 截屏 DLL 实测结论 |
+| 2027-01-02T05:14:41Z | DeepSeek | 2027-01-02-1244-startup-options | BEGIN | S04 | 细化启动选项实现设计 | started | `src/ui.rs`、`src/ui/startup.rs`、`src/adb.rs`、`src/profiles.rs` |
+| 2027-01-02T05:14:41Z | DeepSeek | 2027-01-02-1244-startup-options | END | S04 | 细化启动选项实现设计 | done | 确定独立启动页、常规/高级页签、测试与增强截屏通道及未接入触控模式回退方案 |

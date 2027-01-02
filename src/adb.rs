@@ -261,6 +261,12 @@ impl<T: Transport> Adb<T> {
         decode(&data)
     }
 
+    /// 仅检查设备并抓取一帧原始画面，不执行任何自动点击。
+    pub fn quick_screenshot(&self, d: &Device) -> Result<Frame, String> {
+        self.check(d)?;
+        self.raw_screencap(d)
+    }
+
     /// 截图并按需自动处理玩法说明弹窗：有弹窗就翻页/关闭后重新截图，直到画面干净。
     fn screencap(&self, d: &Device) -> Result<Frame, String> {
         let frame = self.raw_screencap(d)?;
@@ -534,6 +540,40 @@ pub(crate) fn mumu_install() -> Option<MumuInstall> {
                 let root = PathBuf::from(OsString::from_wide(&buffer[..len]));
                 if let Some(install) = MumuInstall::from_root(root) {
                     return Some(install);
+                }
+            }
+        }
+    }
+    None
+}
+
+#[cfg(windows)]
+pub fn find_mumu_root() -> Option<PathBuf> {
+    use std::{ffi::OsString, os::windows::ffi::OsStringExt, ptr::null_mut};
+    use windows_sys::Win32::System::Registry::*;
+    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<_>>();
+    let key = wide(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\MuMuPlayer");
+    let value = wide("InstallLocation");
+    for hive in [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER] {
+        for view in [RRF_SUBKEY_WOW6464KEY, RRF_SUBKEY_WOW6432KEY] {
+            let mut buffer = [0u16; 1024];
+            let mut bytes = std::mem::size_of_val(&buffer) as u32;
+            let status = unsafe {
+                RegGetValueW(
+                    hive,
+                    key.as_ptr(),
+                    value.as_ptr(),
+                    view | RRF_RT_REG_SZ,
+                    null_mut(),
+                    buffer.as_mut_ptr().cast(),
+                    &mut bytes,
+                )
+            };
+            if status == 0 {
+                let len = buffer.iter().position(|v| *v == 0).unwrap_or(buffer.len());
+                let root = PathBuf::from(OsString::from_wide(&buffer[..len]));
+                if MumuInstall::from_root(root.clone()).is_some() {
+                    return Some(root);
                 }
             }
         }

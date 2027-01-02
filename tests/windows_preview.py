@@ -126,9 +126,15 @@ OPACITY_MEDIUM = 218
 OPACITY_HIGH = 219
 OPACITY_BUTTONS = [OPACITY_OPAQUE, OPACITY_LIGHT, OPACITY_MEDIUM, OPACITY_HIGH]
 INSTANCE, APPLICATION, ROLE, APP_LABEL, ROLE_LABEL = range(325, 330)
+ST_HINT, ST_TAB_GENERAL, ST_TAB_ADVANCED = 351, 352, 353
+ST_CLIENT_LABEL, ST_CLIENT, ST_LAUNCH = 354, 355, 356
+ST_PROFILE_LABEL, ST_PROFILE, ST_TOUCH_LABEL, ST_TOUCH = 357, 358, 359, 360
+ST_ENHANCE, ST_MUMU_LABEL, ST_MUMU_PATH, ST_MUMU_BROWSE = 361, 362, 363, 364
+ST_BRIDGE, ST_BRIDGE_LABEL, ST_BRIDGE_INDEX = 365, 366, 367
+ST_SCREENSHOT, ST_REPORT, ST_STATUS, ST_MUMU_HINT = 368, 369, 370, 371
 
 OWNER_BUTTONS = [TAB_DAILY, TAB_BATTLE, TAB_TOOLS, TAB_SETTINGS, CONNECT, REFRESH, DIAGNOSE, CLEAR,
-                 BROWSE, LOGIN, ALL, NONE, PET_DAILY_ROUND] + TASKS + MARKET_OPTIONS + PET_ROOMS + SORTIE_MODES + [SORTIE_ACTION] + SORTIE_DIFFS
+                 BROWSE, LOGIN, ALL, NONE, PET_DAILY_ROUND, ST_TAB_GENERAL, ST_TAB_ADVANCED, ST_MUMU_BROWSE, ST_SCREENSHOT, ST_REPORT] + TASKS + MARKET_OPTIONS + PET_ROOMS + SORTIE_MODES + [SORTIE_ACTION] + SORTIE_DIFFS
 REMOVED = [105, 107, 110, 113, 122, 123, 124, 125, 126, 144, 149, 154, 155, 156, 157, 158]
 LB_GETCURSEL, LB_GETTEXT, LB_GETTEXTLEN, LB_GETCOUNT = range(0x188, 0x18c)
 BM_GETCHECK, BM_CLICK = 0xF0, 0xF5
@@ -193,6 +199,14 @@ def read(i):
 def edit(i, value):
     buf = C.create_unicode_buffer(value)
     assert send(i, 12, 0, C.addressof(buf))
+
+def type_edit(i, value):
+    # Real WM_CHAR typing fires EN_CHANGE, matching the user path used by the startup panel.
+    send(i, 0x00B1, 0, -1)  # EM_SETSEL
+    if not value:
+        send(i, 0x0303, 0, 0)  # WM_CLEAR
+    for ch in value:
+        send(i, 0x0102, ord(ch), 0)  # WM_CHAR
 
 def enabled(i):
     return bool(U.IsWindowEnabled(handle(i)))
@@ -309,6 +323,16 @@ def choose_option(control, index):
     assert enabled(control)
     assert send(control, 0x14E, index) == index
     U.SendMessageW(window, 0x111, control | (1 << 16), handle(control))
+
+def combo_items(control):
+    count = send(control, 0x146)
+    items = []
+    for i in range(count):
+        length = send(control, 0x149, i)
+        buf = C.create_unicode_buffer(length + 1)
+        send(control, 0x148, i, C.addressof(buf))
+        items.append(buf.value)
+    return items
 
 def select_device(index):
     idle = enabled(REFRESH)
@@ -1247,7 +1271,7 @@ def check_task_views():
     click(SORTIE_MODE_ACTIVITY)
     click(NONE)
     task_pointer(0)
-    assert not send(CHECK_LOGIN, BM_GETCHECK) and visible(DEVICES)
+    assert not send(CHECK_LOGIN, BM_GETCHECK) and visible(ST_HINT) and not visible(DEVICES)
     screenshot("after-target.png")
     passed("independent task views preserve selection and batch validation precedes execution")
 
@@ -1339,7 +1363,7 @@ def check_queue_guard(adb, capture=screenshot):
                 task_pointer(1)
                 assert "公会" in read(PANEL_TITLE) and not send(CHECK_GUILD, BM_GETCHECK)
                 task_pointer(0)
-                assert visible(DEVICES) and not enabled(DEVICES)
+                assert not visible(DEVICES) and not enabled(DEVICES) and visible(ST_HINT)
                 assert read(RUN_STATUS) == status and not send(CHECK_LOGIN, BM_GETCHECK)
                 capture("after-locked-login.png")
                 task_pointer(7)
@@ -1457,7 +1481,7 @@ def check_settings_navigation():
 
 def check_auto_detect(adb, pref, restart):
     """Use an isolated SDK. Never auto-connect this suite to an installed emulator."""
-    assert Path(read(PATH)) == adb and not visible(AUTO_DETECT)
+    assert Path(read(PATH)) == adb and visible(AUTO_DETECT) and not send(AUTO_DETECT, BM_GETCHECK)
     assert send(DEVICES, LB_GETCOUNT) == 0 and "正在刷新" not in read(LOG)
     click(TAB_SETTINGS)
     assert visible(AUTO_DETECT) and not send(AUTO_DETECT, BM_GETCHECK)
@@ -1695,6 +1719,103 @@ def check_four_tabs():
     passed("four tabs order, battle sortie controls, tools connection controls and return to daily")
 
 
+def check_startup_options(appdata):
+    """Startup options are embedded in the daily login panel and auto-save."""
+    config = appdata / "MaaXXL" / "startup-options.json"
+    def saved():
+        return json.loads(config.read_text(encoding="utf-8")) if config.exists() else {}
+    wait(lambda: enabled(REFRESH) and visible(ST_HINT), "startup panel ready")
+    assert visible(TAB_DAILY) and visible(ST_HINT)
+    assert ctrl_text(ST_HINT) == "以下选项为多任务共用"
+    assert ctrl_text(ST_TAB_GENERAL) == "常规设置" and ctrl_text(ST_TAB_ADVANCED) == "高级设置"
+    assert combo_items(ST_CLIENT) == ["官服", "国际服"]
+    assert combo_items(ST_PROFILE) == ["通用模式", "MuMu 模拟器"]
+    assert combo_items(ST_TOUCH) == ["ADB Input（默认）", "Minitouch（未接入）", "MaaTouch（未接入）", "MuMu 触控增强（未接入）"]
+    assert send(ST_CLIENT, 0x147) == 0 and send(ST_PROFILE, 0x147) == 1 and send(ST_TOUCH, 0x147) == 0
+    assert send(ST_LAUNCH, BM_GETCHECK) == 1
+    assert send(ST_ENHANCE, BM_GETCHECK) == 0 and send(ST_BRIDGE, BM_GETCHECK) == 0
+    assert not send(AUTO_DETECT, BM_GETCHECK)
+    assert "自动检测已关闭" in read(ST_STATUS)
+    assert all(not visible(i) for i in (ST_ENHANCE, ST_MUMU_LABEL, ST_MUMU_PATH, ST_MUMU_BROWSE, ST_BRIDGE, ST_BRIDGE_LABEL, ST_BRIDGE_INDEX, ST_MUMU_HINT))
+    assert not visible(DEVICES) and not visible(DIAGNOSE) and not visible(DEV_EMPTY)
+    check_visible_layout("startup-general")
+    screenshot("startup-general.png")
+    passed("startup panel: client choices are only official/international; defaults and embedded layout")
+
+    initial_mumu = read(ST_MUMU_PATH)
+    initial_bridge = read(ST_BRIDGE_INDEX)
+    # Advanced tab: MuMu capture enhancement, install path, bridge, instance index.
+    click(ST_TAB_ADVANCED)
+    wait(lambda: visible(ST_ENHANCE) and saved().get("advanced") is True, "advanced tab")
+    assert all(visible(i) for i in (ST_ENHANCE, ST_MUMU_LABEL, ST_MUMU_PATH, ST_MUMU_BROWSE, ST_BRIDGE, ST_BRIDGE_LABEL, ST_BRIDGE_INDEX, ST_MUMU_HINT))
+    assert all(not visible(i) for i in (ST_CLIENT_LABEL, ST_CLIENT, ST_LAUNCH, AUTO_DETECT, ST_PROFILE_LABEL, ST_PROFILE, PATH_LABEL, PATH, BROWSE, PORT_LABEL, PORT, CONNECT, REFRESH, ST_TOUCH_LABEL, ST_TOUCH))
+    assert read(ST_STATUS) == "已切换到高级设置。"
+    check_visible_layout("startup-advanced")
+    screenshot("startup-advanced.png")
+    click(ST_ENHANCE)
+    assert send(ST_ENHANCE, BM_GETCHECK) == 1 and saved().get("enhance") is True
+    assert "MuMu 截屏增强：已开启" in read(ST_STATUS)
+    click(ST_BRIDGE)
+    assert send(ST_BRIDGE, BM_GETCHECK) == 1 and saved().get("bridge") is True
+    assert "MuMu 网络桥接模式：已开启" in read(ST_STATUS)
+    type_edit(ST_BRIDGE_INDEX, "7")
+    assert read(ST_BRIDGE_INDEX) == "7"
+    wait(lambda: saved().get("bridge_index") == "7", "bridge index saved")
+    temp_mumu = str(appdata / "FakeMuMu")
+    type_edit(ST_MUMU_PATH, temp_mumu)
+    assert read(ST_MUMU_PATH) == temp_mumu
+    wait(lambda: saved().get("mumu_path") == temp_mumu, "mumu path saved")
+    type_edit(ST_MUMU_PATH, initial_mumu)
+    wait(lambda: saved().get("mumu_path") == initial_mumu, "mumu path restored")
+    type_edit(ST_BRIDGE_INDEX, initial_bridge)
+    wait(lambda: saved().get("bridge_index") == initial_bridge, "bridge index restored")
+    click(ST_ENHANCE)
+    click(ST_BRIDGE)
+    assert send(ST_ENHANCE, BM_GETCHECK) == 0 and saved().get("enhance") is False
+    assert send(ST_BRIDGE, BM_GETCHECK) == 0 and saved().get("bridge") is False
+    wait(lambda: "截屏增强：已关闭" in read(ST_STATUS) or "已关闭" in read(ST_STATUS), "advanced toggles off")
+    passed("advanced startup options: capture enhancement, path, bridge mode and instance index persist")
+
+    # General tab: launch toggle, connection profile, touch fallback, client switch.
+    click(ST_TAB_GENERAL)
+    wait(lambda: visible(ST_CLIENT) and saved().get("advanced") is False, "general tab")
+    assert read(ST_STATUS) == "已切换到常规设置。"
+    click(ST_LAUNCH)
+    assert send(ST_LAUNCH, BM_GETCHECK) == 0 and saved().get("launch_client") is False
+    assert "是否启动客户端：已关闭" in read(ST_STATUS)
+    click(ST_LAUNCH)
+    assert send(ST_LAUNCH, BM_GETCHECK) == 1 and saved().get("launch_client") is True
+    choose_option(ST_PROFILE, 0)
+    wait(lambda: saved().get("profile") == 0 and "连接配置：通用模式" in read(ST_STATUS), "generic profile")
+    choose_option(ST_PROFILE, 1)
+    wait(lambda: saved().get("profile") == 1 and "连接配置：MuMu 模拟器" in read(ST_STATUS), "mumu profile")
+    assert "自动检测连接已关闭" in read(ST_STATUS)
+    choose_option(ST_TOUCH, 1)
+    wait(lambda: "尚未接入" in read(ST_STATUS), "touch fallback notice")
+    assert send(ST_TOUCH, 0x147) == 0 and saved().get("touch") == 0 and "ADB Input" in read(ST_STATUS)
+    choose_option(ST_CLIENT, 1)
+    wait(lambda: saved().get("client") == 1 and "客户端类型：国际服" in read(ST_STATUS), "international client")
+    assert "未检测到该客户端" in read(ST_STATUS)
+    choose_option(ST_CLIENT, 0)
+    wait(lambda: saved().get("client") == 0 and "客户端类型：官服" in read(ST_STATUS), "official client")
+    passed("general startup options: launch switch, connection profile, touch fallback and client switch")
+
+    # Screenshot test without a ready device, then the three-line report.
+    assert send(DEVICES, LB_GETCOUNT) == 0 and not enabled(LOGIN)
+    click(ST_SCREENSHOT)
+    wait(lambda: read(ST_STATUS) == "截图测试失败：没有就绪设备，请先连接模拟器并刷新。", "screenshot no device")
+    log_has("截图测试失败：没有就绪设备，请先连接模拟器并刷新。")
+    click(ST_REPORT)
+    wait(lambda: read(ST_STATUS).startswith("作战日报 "), "battle report")
+    report = read(ST_STATUS).splitlines()
+    assert len(report) == 3, report
+    assert re.match(r"^作战日报 \d{4}-\d{2}-\d{2} \d{2}:\d{2}$", report[0]), report[0]
+    assert report[1] == "官服（未选择客户端）｜启动：是｜触控：ADB Input｜任务：登录", report[1]
+    assert report[2] == "未选择设备｜MuMu｜截屏增强：关｜桥接：关", report[2]
+    assert all(line in read(LOG) for line in report)
+    screenshot("startup-report.png")
+    passed("screenshot test reports missing device; battle report shows all startup options and selected tasks")
+
 def test(adb, appdata):
     # Initial state: startup fill of the isolated ADB path, default daily tab.
     log_has("已载入 ADB：")
@@ -1706,9 +1827,10 @@ def test(adb, appdata):
     assert ctrl_text(LOGIN) == "运行所选任务（1）"
     assert ctrl_text(TASKS_TITLE) == "任务列表" and ctrl_text(REPORT_TITLE) == "运行日志"
     assert ctrl_text(PANEL_TITLE) == "任务设置 · 登录"
-    assert "TAP TO START" in ctrl_text(PANEL_DESC)
-    assert "今日不再显示" in ctrl_text(PANEL_DESC)
-    assert "平台会员登录表单" in ctrl_text(PANEL_DESC)
+    assert ctrl_text(PANEL_DESC) == "配置启动客户端、连接、触控与 MuMu；修改自动保存。"
+    assert all(visible(i) for i in (ST_HINT, ST_TAB_GENERAL, ST_TAB_ADVANCED, ST_SCREENSHOT, ST_REPORT, ST_STATUS, ST_CLIENT_LABEL, ST_CLIENT, ST_LAUNCH, AUTO_DETECT, ST_PROFILE_LABEL, ST_PROFILE, PATH_LABEL, PATH, BROWSE, PORT_LABEL, PORT, CONNECT, REFRESH, ST_TOUCH_LABEL, ST_TOUCH))
+    assert all(not visible(i) for i in (ST_ENHANCE, ST_MUMU_LABEL, ST_MUMU_PATH, ST_MUMU_BROWSE, ST_BRIDGE, ST_BRIDGE_LABEL, ST_BRIDGE_INDEX, ST_MUMU_HINT))
+    assert all(not visible(i) for i in (DEVICES, DEV_EMPTY, DEV_LABEL, DIAGNOSE, DETAIL_BODY, INSTANCE, APPLICATION, ROLE, APP_LABEL, ROLE_LABEL))
     assert read(DONE_LABEL) == "停在游戏大厅"
     text = read(LOG)
     assert re.search(r"\[\d{2}:\d{2}:\d{2}\] MaaXXL 已启动。", text), text
@@ -1746,11 +1868,11 @@ def test(adb, appdata):
         assert rects[a][2] <= rects[b][0], (rects[a], rects[b])
     assert rects[TASKS_TITLE][1] < rects[CHECK_LOGIN][1] and rects[TASKS_TITLE][2] <= rects[CHECK_LOGIN][2]
     left = [CHECK_LOGIN, ADD_TASK, ALL, NONE, DONE_LABEL, LOGIN]
-    middle = [PANEL_TITLE, PANEL_DESC, PATH_LABEL, PORT_LABEL, DEVICES]
+    middle = [PANEL_TITLE, PANEL_DESC, PATH_LABEL, PATH, BROWSE, PORT_LABEL, PORT, CONNECT, REFRESH, ST_HINT, ST_TAB_GENERAL, ST_SCREENSHOT, ST_REPORT, ST_STATUS]
     assert max(rects[i][2] for i in left) < min(rects[i][0] for i in middle)
     assert rects[LOGIN][0] <= rects[DONE_LABEL][0] < rects[DONE_LABEL][2] <= rects[LOGIN][2] + 1
-    assert max(rects[i][2] for i in [PANEL_TITLE, PANEL_DESC, DEVICES, PATH_LABEL, PATH, BROWSE, PORT_LABEL, PORT, CONNECT, REFRESH, DIAGNOSE, DONE_LABEL]) < rects[LOG][0]
-    assert rects[PORT][3] <= rects[CONNECT][1], "port row sits above connection buttons"
+    assert max(rects[i][2] for i in [PANEL_TITLE, PANEL_DESC, PATH_LABEL, PATH, BROWSE, PORT_LABEL, PORT, CONNECT, REFRESH, ST_HINT, ST_TAB_GENERAL, ST_SCREENSHOT, ST_REPORT, ST_STATUS, DONE_LABEL]) < rects[LOG][0]
+    assert min(rects[PORT][3], rects[CONNECT][3]) > max(rects[PORT][1], rects[CONNECT][1]) and rects[PORT][2] <= rects[CONNECT][0], "port and connect share the address row"
     scale = dpi_scale()
     assert rects[LOG][0] < rects[TAB_SETTINGS][2] and rects[LOG][3] > ch - round(110 * scale)
     ys = [rects[TASKS[i]][1] for i in [0, 1, 2, 6, 4, 8, 5, 7, 3]]
@@ -1762,7 +1884,7 @@ def test(adb, appdata):
     assert rects[ALL][3] < rects[DONE_LABEL][1] < rects[LOGIN][1], "task actions, completion and run"
     assert rects[LOGIN][3] > ch - round(80 * scale) and rects[LOGIN][3] <= ch, "run task button lives in the footer bar"
     assert rects[TAB_DAILY][3] < rects[TASKS_TITLE][1] and rects[TAB_SETTINGS][3] < rects[TASKS_TITLE][1]
-    assert visible(DEV_EMPTY) and ctrl_text(DEV_EMPTY) == "未发现设备，点击“刷新”重试" and not visible(DETAIL_BODY)
+    assert not visible(DEV_EMPTY) and not visible(DETAIL_BODY)
     shot = screenshot("ui-daily-empty.png")
     assert shot.width >= 900 and shot.height >= 600, shot.size
     passed(f"daily three-column geometry {cw}x{ch}: top bar, task rail, task settings, log")
@@ -1860,6 +1982,7 @@ def test(adb, appdata):
     # Clear log, then refresh through the isolated ADB fixture.
     click(CLEAR)
     wait(lambda: read(LOG) == "", "log cleared")
+    click(TAB_SETTINGS)
     click(REFRESH)
     log_has("已刷新，发现 4 台本机设备。")
     assert send(DEVICES, LB_GETCOUNT) == 4 and send(DEVICES, LB_GETCURSEL) == -1
@@ -1883,18 +2006,20 @@ def test(adb, appdata):
     assert enabled(APPLICATION) and not enabled(ROLE) and not enabled(LOGIN)
     assert read(APPLICATION) == "请选择应用"
     choose_option(APPLICATION, 1)
-    assert enabled(LOGIN) and read(ROLE) == "未标记"
+    assert enabled(APPLICATION) and read(ROLE) == "未标记"
     choose_option(ROLE, 1)
-    assert "正式版 · 大号" in read(RUN_STATUS)
+    assert "官服 · 大号" in read(RUN_STATUS)
     choose_option(APPLICATION, 2)
     assert read(ROLE) == "未标记"
     choose_option(ROLE, 2)
     assert "离线版 · 小号" in read(RUN_STATUS)
     assert "大号 / 小号" in list_text(1) and "小号" not in list_text(3)
+    click(TAB_DAILY)
     click(LOGIN)
     log_has("无法启动 XXL")
     wait(lambda: enabled(REFRESH) and enabled(ROLE), "explicit app launch error")
     assert adb.with_name("selected_launches").read_text() == "offline"
+    click(TAB_SETTINGS)
     passed("explicit offline package failure stops without switching to the official app")
     prefs = appdata / "MaaXXL" / "device-profiles.json"
     saved = prefs.read_bytes()
@@ -1929,30 +2054,36 @@ def test(adb, appdata):
     assert "已选择 emulator-5554" in read(LOG)
     click(DIAGNOSE)
     log_has("失败：设备离线或未就绪")
+    wait(lambda: enabled(REFRESH) and enabled(DIAGNOSE), "offline diagnose idle")
     select_device(1)
-    assert read(PORT) == "16384" and enabled(LOGIN) and enabled(DIAGNOSE)
+    assert read(PORT) == "16384" and enabled(ROLE) and enabled(DIAGNOSE)
     click(DIAGNOSE)
     log_has("127.0.0.1:16384 · Android 15 · API 35 · 连接检查通过。")
-    wait(lambda: enabled(LOGIN) and enabled(REFRESH), "diagnose idle")
+    wait(lambda: enabled(ROLE) and enabled(REFRESH), "diagnose idle")
     select_device(2)
     assert read(PORT) == "15555" and not enabled(LOGIN)
     click(DIAGNOSE)
     log_has("设备未授权，请在模拟器里确认调试授权后刷新。")
     log_has("失败：设备未授权，请在模拟器内确认 ADB 调试授权。")
     wait(lambda: enabled(REFRESH) and enabled(DIAGNOSE), "unauthorized diagnose idle")
-    assert not enabled(LOGIN), "unauthorized device keeps login disabled"
+    assert not enabled(ROLE), "unauthorized device keeps target role disabled"
     select_device(3)
-    assert read(PORT) == "15556" and enabled(LOGIN)
+    assert read(PORT) == "15556"
+    click(TAB_DAILY)
+    assert enabled(LOGIN)
     click(LOGIN)
     log_has("失败：系统版本过低，请换用 Android 10（API 29）或更高版本。")
-    wait(lambda: enabled(DIAGNOSE), "android 9 diagnose idle")
-    wait(lambda: enabled(LOGIN), "login re-enabled after version error")
+    wait(lambda: enabled(LOGIN) and enabled(REFRESH), "login re-enabled after version error")
+    click(TAB_SETTINGS)
     passed("device selection updates port; offline, unauthorized and Android 9 rejected")
 
     # Real login flow against mock: background wait, title tap, then lobby.
+    click(TAB_DAILY)
     shot = screenshot("ui-daily-ready.png")
     assert shot.width >= 900
+    click(TAB_SETTINGS)
     select_device(1)
+    click(TAB_DAILY)
     click(NONE)
     log_has("已清空任务勾选。")
     click(CHECK_LOGIN)
@@ -2593,7 +2724,7 @@ def test(adb, appdata):
     select_device(1)
     assert enabled(DIAGNOSE) and "已选择" in read(CONNECTION_STATUS)
     click(TAB_DAILY)
-    assert send(DEVICES, LB_GETCURSEL) == 1
+    assert send(DEVICES, LB_GETCURSEL) == 1 and not visible(DEVICES) and visible(ST_HINT)
     click(TAB_SETTINGS)
     edit(PORT, "65536")
     click(CONNECT)
@@ -2604,7 +2735,8 @@ def test(adb, appdata):
     assert visible(CONNECTION_STATUS) and "1 到 65535" in read(CONNECTION_STATUS)
     screenshot("settings-invalid-port.png")
     click(TAB_DAILY)
-    assert visible(DEV_EMPTY) and visible(LOG)
+    assert visible(LOG) and not visible(DEVICES) and visible(ST_HINT)
+    click(TAB_SETTINGS)
     passed("settings connect succeeds on 16384 and invalid port is rejected with cleared selection")
 
     (clear / "empty").touch()
@@ -2626,13 +2758,16 @@ def test(adb, appdata):
     log_has("ADB 路径已更改，请确认后刷新设备列表。")
     edit(PATH, f'"{adb}"')
     log_has("ADB 路径已更改，请确认后刷新设备列表。")
+    click(TAB_DAILY)
     click(CLEAR)
+    click(TAB_SETTINGS)
     click(REFRESH)
     wait(lambda: enabled(REFRESH) and send(DEVICES, LB_GETCOUNT) == 4, "quoted path refresh idle")
     assert "已刷新，发现 4 台本机设备。" in read(LOG)
     passed("path edit invalidates devices; file dialog selects mock adb; quoted path works")
 
     # Resize to minimum and wide; controls stay inside client and never overlap.
+    click(TAB_DAILY)
     try:
         scale = dpi_scale()
         assert U.SetWindowPos(window, 0, 0, 0, round(1080 * scale), round(700 * scale), 0x16)
@@ -2780,6 +2915,7 @@ def main():
             assert "只结算" in read(DETAIL_BODY) and all(not enabled(i) for i in PET_ROOMS)
             task_pointer(0)
             passed("cultivation settings: restart never re-enables a daily draw or restores a room")
+            check_startup_options(appdata)
             test(adb, appdata)
         except Exception:
             try:
