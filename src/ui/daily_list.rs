@@ -100,7 +100,7 @@ impl DailyList {
         self.indices().filter(|&i| RUNNABLE_TASKS.contains(&i))
     }
 
-    // Off-screen rows still participate. Removed and preview-only rows never do.
+    // Off-screen rows still participate. Removed rows never do.
     pub(super) fn selected(&self) -> impl Iterator<Item = usize> + '_ {
         self.runnable().filter(|&i| check_state(TASK_CONTROLS[i]))
     }

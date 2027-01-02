@@ -542,3 +542,30 @@ fn missing_invalid_and_uniform_templates_cannot_identify_a_page() {
     fs::remove_file(dir.join("link.png")).unwrap();
     assert!(PetVision::load(dir).is_err());
 }
+
+#[test]
+fn gold_on_cultivation_list_has_a_narrower_span_and_different_edges() {
+    let samples = Samples::new("gold-spacing");
+    let mut v = samples.vision();
+    for (gap, expected) in [
+        (127, SettlementState::Available),
+        (126, SettlementState::Unknown),
+    ] {
+        let mut f = samples.list();
+        paint(&mut f, [376, 1188, 153, 46], GOLD);
+        for (side, x, delta) in [("left", 374, 20), ("right", 374 + gap, 22)] {
+            let mut edge = asset(&format!("guild/claim_gold_{side}.png"));
+            for px in edge.bgra.as_chunks_mut::<4>().0 {
+                // Disturb only the outside of the corner. Darkening the whole
+                // image also removes the button fill required by this test.
+                if px[2] < 233 || px[1] < 205 {
+                    for channel in &mut px[..3] {
+                        *channel = channel.saturating_sub(delta);
+                    }
+                }
+            }
+            blit(&mut f, &edge, x, 1186);
+        }
+        assert_eq!(stable(&mut v, &f).settlement, expected);
+    }
+}

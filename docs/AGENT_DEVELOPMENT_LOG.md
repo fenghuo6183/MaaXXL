@@ -190,14 +190,27 @@
 | 2027-01-02T06:11:36Z | Codex | 2027-01-02-1353-user-info | END | S11 | 提取非图像按钮特征并核实行列位置 | done | 实测点暗化的背包标题可退出金酒铃详情并回到相同列表，匹配衣架、返回图标、卡片角标，校准中间造型与相邻标签。 |
 | 2027-01-02T06:11:36Z | Codex | 2027-01-02-1353-user-info | END | S09 | 实现状态语义及 Windows OCR 底层 | done | cargo test --offline --test user_info 初次状态回归 1 项通过，WinRT 原生识别依赖已离线编译 |
 | 2027-01-02T06:11:36Z | Codex | 2027-01-02-1353-user-info | BEGIN | S12 | 实现可复核的逐项读取与停止边界 | started | src/user_info.rs、src/user_info/vision.rs、src/adb.rs、tests/user_info.rs |
+| 2027-01-02T06:15:44Z | Codex | 2027-01-02-1415-pet-settlement | BEGIN | S01 | 核对规则与独立工作树并为第一版建立基线 | started | git status、main、AGENTS.md、docs/AGENT_DEVELOPMENT_GUIDELINES.md、docs/AGENT_DEVELOPMENT_LOG.md |
+| 2027-01-02T06:15:45Z | Codex | 2027-01-02-1415-pet-settlement | END | S01 | 核对规则与独立工作树并为第一版建立基线 | done | 从干净 main 390ec77 在当前独立工作树建立 session/2027-01-02-1415-pet-settlement。基线提交保留全部原文件，其他工作树不动。只结算，不抽牌，教程首次体验不按每日赠送。 |
+| 2027-01-02T06:15:45Z | Codex | 2027-01-02-1415-pet-settlement | BEGIN | S02 | 登记任务并核实基线、素材与验证入口 | started | work/、src/pet/vision.rs、tests/pet_vision.rs、tools/README.md、git remote |
 | 2027-01-02T06:16:16Z | Codex | 2027-01-02-1353-user-info | END | S12 | 实现可复核的逐项读取与停止边界 | done | 状态和实拍详情 2 项通过，标题末字 OCR 漏读已结合双标题复核。继续核验逐个导航 |
 | 2027-01-02T06:16:16Z | Codex | 2027-01-02-1353-user-info | BEGIN | S13 | 集成工具窗口、后台扫描和实拍回放检查 | started | src/ui.rs、src/ui/user_info.rs、tests/user_info.rs |
+| 2027-01-02T06:16:23Z | Codex | 2027-01-02-1415-pet-settlement | END | S02 | 登记任务并核实基线、素材与验证入口 | done | 登记 pet-settlement-v1。gh repo view 返回 PUBLIC，禁止自动推送。主线只有预览和本地识别，已找到旧实拍与模板目录。 |
+| 2027-01-02T06:16:23Z | Codex | 2027-01-02-1415-pet-settlement | BEGIN | S03 | 复核实拍和识别条件并复现基线缺口 | started | src/pet/vision.rs、examples/pet_inspect.rs、本机离线历史截图，原图保持不动 |
+| 2027-01-02T06:20:50Z | Codex | 2027-01-02-1415-pet-settlement | END | S03 | 复核实拍和识别条件并复现基线缺口 | done | 基线 pet_inspect 重复帧 expF_list、expD_list2、now_yiff1 均为 List / Unknown。离线文字核对契合度结算在右，左右边 x374 和 501，间距 127，RGB RMS 19.70 和 22.08，金色 5405 像素。小游戏结算是独立页面。 |
+| 2027-01-02T06:20:50Z | Codex | 2027-01-02-1415-pet-settlement | BEGIN | S04 | 先验证金色按钮实拍间距和颜色变化 | started | tests/pet_vision.rs、cargo test --test pet_vision |
 | 2027-01-02T06:20:56Z | Codex | 2027-01-02-1353-user-info | END | S13 | 集成工具窗口、后台扫描和实拍回放检查 | done | 首次窗口检查发现运行状态任务名与私有字段问题，修复后 cargo build 及 tests/windows_user_info.py 均通过；实拍回放 3 项通过。严格 Clippy 有 4 条既有警告 |
 | 2027-01-02T06:20:56Z | Codex | 2027-01-02-1353-user-info | BEGIN | S14 | 核验本地实际窗口与 0 号离线版逐项路径 | started | 独立配置、唯一目标检查、只操作可确认的列表与预览，实测少量后停止 |
+| 2027-01-02T06:21:45Z | Codex | 2027-01-02-1415-pet-settlement | END | S04 | 先验证金色按钮实拍间距和颜色变化 | done | 新增用例在基线如预期失败，127 像素时 Unknown 而非 Available，保留 126 负例。 |
+| 2027-01-02T06:21:45Z | Codex | 2027-01-02-1415-pet-settlement | BEGIN | S05 | 校准金色边缘并提取共享的已定位按钮 | started | src/pet/vision.rs、tests/pet_vision.rs、cargo test、pet_inspect |
 | 2027-01-02T06:23:09Z | Codex | 2027-01-02-1353-user-info | END | S14 | 核验本地实际窗口与 0 号离线版逐项路径 | blocked | 窗口识别了唯一 0 号与离线版。屏幕已回到大厅，另有培欲会话在执行，程序未点道具，停止真机检查；用实拍回放继续核验，整屏真机仍待空闲 |
 | 2027-01-02T06:23:09Z | Codex | 2027-01-02-1353-user-info | BEGIN | S15 | 复查识别安全、界面交互和验证文档 | started | 审核变更，补齐运行时明确错误、文档和自动回归 |
 | 2027-01-02T06:23:10Z | Codex | 2027-01-02-1353-user-info | END | S15 | 复查识别安全、界面交互和验证文档 | done | 初始造型起步不重复向左回扫，完善伙伴名一致性、更新隔离测试、使用说明和复验步骤。 |
 | 2027-01-02T06:23:10Z | Codex | 2027-01-02-1353-user-info | BEGIN | S16 | 开展构建和自动验收 | started | cargo fmt、cargo test、cargo clippy、Python 测试和本地窗口实拍回放 |
+| 2027-01-02T06:23:46Z | Codex | 2027-01-02-1415-pet-settlement | END | S05 | 校准金色边缘并提取共享的已定位按钮 | done | 控制测试边缘扰动以免移除填色，14 项 pet_vision 测试通过。原始 1080 图三组单图重复回放均从 Unknown 变为 Available，未操作设备。 |
+| 2027-01-02T06:23:46Z | Codex | 2027-01-02-1415-pet-settlement | BEGIN | S06 | 提交识别修正并建立实拍回放用例 | started | git add src/pet/vision.rs tests/pet_vision.rs、tests/pet_settlement.rs |
+| 2027-01-02T06:24:53Z | Codex | 2027-01-02-1415-pet-settlement | END | S06 | 提交识别修正并建立实拍回放用例 | done | 识别提交 6426c4b。独立模拟 Transport 测试先因缺少 pet::run 无法编译，历史实拍与构造情况分开记载。 |
+| 2027-01-02T06:24:53Z | Codex | 2027-01-02-1415-pet-settlement | BEGIN | S07 | 接入稳定判页、单次结算与大厅复读 | started | src/pet.rs、src/pet/settlement.rs、src/pet/vision.rs、src/adb.rs、tests/pet_settlement.rs |
 | 2027-01-02T06:25:37Z | Codex | 2027-01-02-1353-user-info | END | S16 | 开展构建和自动验收 | done | cargo fmt --check、198 项常规 Rust 和 2 项附加实拍回放、25 项 Python 与窗口实测通过。Clippy 默认严格模式存在基线 4 项警告，仅放行这些 lint 后无其他错误 |
 | 2027-01-02T06:25:37Z | Codex | 2027-01-02-1353-user-info | BEGIN | S17 | 核对交付范围与日志并提交功能 | started | git diff --check、git add 指定文件、敏感模式核对与会话提交 |
 | 2027-01-02T06:25:38Z | Codex | 2027-01-02-1353-user-info | END | S17 | 核对交付范围与日志并提交功能 | done | 提交 30c68f1，仅指定的源码、依赖清单、测试和文档，敏感模式和 git diff --check 无命中 |
@@ -211,6 +224,24 @@
 | 2027-01-02T06:27:40Z | Codex | 2027-01-02-1353-user-info | END | S21 | 从干净主线打包并核验解压程序 | done | 主线 ede4c4978c76b710f0f0062106d7bc0196c1105b，完成/MaaXXL-000021-20270102-142645-ede4c4978c76.zip，SHA-256 21385ba5233c1d12b16d1448e6ee23733a3da85590ad0299cd4f872d37040251。ZIP CRC、主程序、两份清单、10 个资源包及解压程序工具页实拍帧回放均通过，模拟 ADB。 |
 | 2027-01-02T06:27:40Z | Codex | 2027-01-02-1353-user-info | BEGIN | S22 | 核定远端公开性、打标和交付复核 | started | gh repo view、任务 annotated tag、严格日志及 git status |
 | 2027-01-02T06:27:42Z | Codex | 2027-01-02-1353-user-info | END | S22 | 核定远端公开性、打标和交付复核 | done | task-2027-01-02-1353-user-info 指向打包合并版本；既有 origin 为 PUBLIC，不外发。仅剩核验记录归档 |
+| 2027-01-02T06:28:35Z | Codex | 2027-01-02-1415-pet-settlement | END | S07 | 接入稳定判页、单次结算与大厅复读 | done | 初次回放大厅缩放及结果中排遮挡失败。校准后 20 组有边界断言的离线回放通过，含 720/1080、重复金色、置灰、构造结果和未知页；真实领取未执行。 |
+| 2027-01-02T06:28:35Z | Codex | 2027-01-02-1415-pet-settlement | BEGIN | S08 | 加入可分发回归和日常勾选验收，确认原界面失败 | started | tests/windows_preview.py、src/pet/settlement.rs、work/、cargo build |
+| 2027-01-02T06:30:23Z | Codex | 2027-01-02-1415-pet-settlement | END | S08 | 加入可分发回归和日常勾选验收，确认原界面失败 | done | 旧版程序在隔离桌面运行更新后的窗口检查，移除登录后全选只有 7 项，未含培欲，触发新断言。 |
+| 2027-01-02T06:30:23Z | Codex | 2027-01-02-1415-pet-settlement | BEGIN | S09 | 接入正式日常队列和无消耗界面 | started | src/ui.rs、src/ui/daily_list.rs、tests/windows_preview.py、cargo build |
+| 2027-01-02T06:33:05Z | Codex | 2027-01-02-1415-pet-settlement | END | S09 | 接入正式日常队列和无消耗界面 | done | 编译时发现移除旧控件误删布局绑定，已修复。release 成功，23 组离线验证通过。窗口首次在旧拖动测试超时，复查夹具滚动边界。 |
+| 2027-01-02T06:33:05Z | Codex | 2027-01-02-1415-pet-settlement | BEGIN | S10 | 回归模拟设备和隔离窗口，核查主线新增用户信息改动 | started | tests/mock_adb.cs、tests/windows_preview.py、git diff main、work/ui.log |
+| 2027-01-02T06:37:09Z | Codex | 2027-01-02-1415-pet-settlement | END | S10 | 回归模拟设备和隔离窗口，核查主线新增用户信息改动 | done | 23 组本地回放、11 项策略和流程单元测试通过；窗口全量旧拖动测试超时，撤回推测性改动。隔离复测已通过实际 EXE 的金色领取一次、灰色跳过、错误标签零点击并停队列。未使用设备。 |
+| 2027-01-02T06:37:09Z | Codex | 2027-01-02-1415-pet-settlement | BEGIN | S11 | 复核源码与文档，提交结算流程并同步主线 | started | git diff --check、git merge-tree、docs/CULTIVATION*、src/、tests/ |
+| 2027-01-02T06:37:12Z | Codex | 2027-01-02-1415-pet-settlement | END | S11 | 复核源码与文档，提交结算流程并同步主线 | done | 格式与差异检查完成，无新增凭据命中。合入并保留用户信息面板与已有日志，纠正首次教程规则。 |
+
+| 2027-01-02T06:37:12Z | Codex | 2027-01-02-1415-pet-settlement | BEGIN | S12 | 验证合并后代码并对照基线窗口 | started | cargo test --locked --offline、cargo build --release、work/desktop.py |
+
+| 2027-01-02T06:44:14Z | Codex | 2027-01-02-1415-pet-settlement | END | S12 | 验证合并后代码并对照基线窗口 | done | cargo test --locked --offline 202 项通过。基线 390ec77 也复现拖动自动滚动超时。聚焦隔离测试不运行该分组，合入用户信息改动后 release 程序 65 项通过，包括 3 项培欲模拟 ADB 端到端及队列异常。未实机领取。严格 Clippy 遇既有 resources.rs 告警。 |
+
+| 2027-01-02T06:44:14Z | Codex | 2027-01-02-1415-pet-settlement | BEGIN | S13 | 收尾复查第一版合并条件并登记追加需求 | started | git diff --check、日志严格校验、HANDOFF.md、本机代码与窗口证据 |
+
+| 2027-01-02T06:44:14Z | Codex | 2027-01-02-1415-pet-settlement | END | S13 | 收尾复查第一版合并条件并登记追加需求 | done | 核对第一版 6426c4b、24dcdf7 和合入主线的 2b59809，更新开发指引。第二标签改为一键功能及连续推图为新验收项，需要另行验证。 |
+
 ## DeepSeek
 
 | Time (UTC) | Agent | Session | Event | Step | Action | Status | Files / evidence |

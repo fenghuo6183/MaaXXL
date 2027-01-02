@@ -7,7 +7,7 @@ use maa_xxl::adb::{find_adb, Adb, Device, Program, Version, MIN_API};
 use maa_xxl::guild::{self, GuildOutcome};
 use maa_xxl::login::{self, LoginOutcome};
 use maa_xxl::market::{self, MarketOptions, MarketOutcome};
-use maa_xxl::pet::{PetOptions, TargetRoom};
+use maa_xxl::pet::{self, Settlement};
 use maa_xxl::ports::{self, Discovery};
 use maa_xxl::profiles::{self, AppTransport, GameApp};
 use maa_xxl::quest::{self, QuestOutcome};
@@ -107,10 +107,6 @@ const CHECK_SUMMON: usize = 137;
 const CHECK_QUEST: usize = 138;
 const CHECK_MARKET: usize = 139;
 const CHECK_SAUSAGE: usize = 170;
-const PET_DAILY_ROUND: usize = 321;
-const PET_ROOM_1: usize = 322;
-const PET_ROOM_2: usize = 323;
-const PET_ROOM_3: usize = 324;
 const OPT_SILVER_20: usize = 116;
 const OPT_SILVER_50: usize = 117;
 const OPT_GOLD_20: usize = 118;
@@ -155,7 +151,6 @@ const SORTIE_CHAPTER: usize = 168;
 const SORTIE_STAGE: usize = 169;
 const SORTIE_DIFF_CONTROLS: [usize; 2] = [SORTIE_DIFF_NORMAL, SORTIE_DIFF_HARD];
 const SORTIE_TARGET_CONTROLS: [usize; 3] = [SORTIE_TARGET_CAPTION, SORTIE_CHAPTER, SORTIE_STAGE];
-const PET_ROOM_CONTROLS: [usize; 3] = [PET_ROOM_1, PET_ROOM_2, PET_ROOM_3];
 const WALLPAPER_LABEL: usize = 300;
 const WALLPAPER_PATH: usize = 301;
 const WALLPAPER_BROWSE: usize = 302;
@@ -178,7 +173,7 @@ const FIELD_PAD: i32 = 12;
 const PORT_ROW: i32 = 32;
 const DEVICE_ROW: i32 = 42;
 const DEVICE_PAD: i32 = 3;
-const RUNNABLE_TASKS: [usize; 8] = [0, 1, 6, 4, 8, 5, 7, 3];
+const RUNNABLE_TASKS: [usize; 9] = [0, 1, 2, 6, 4, 8, 5, 7, 3];
 const NAV_CONNECTION: usize = 314;
 const NAV_WALLPAPER: usize = 315;
 const NAV_HELP: usize = 316;
@@ -401,34 +396,6 @@ fn market_options_from_state() -> MarketOptions {
     }
 }
 
-fn pet_options_from_state() -> PetOptions {
-    if !check_state(PET_DAILY_ROUND) {
-        return PetOptions::settlement_only();
-    }
-    let room = PET_ROOM_CONTROLS
-        .into_iter()
-        .find(|&id| check_state(id))
-        .and_then(pet_room_from_control);
-    PetOptions::daily_round(room)
-}
-
-fn pet_room_from_control(id: usize) -> Option<TargetRoom> {
-    match id {
-        PET_ROOM_1 => Some(TargetRoom::Room1),
-        PET_ROOM_2 => Some(TargetRoom::Room2),
-        PET_ROOM_3 => Some(TargetRoom::Room3),
-        _ => None,
-    }
-}
-
-fn pet_room_label(room: TargetRoom) -> &'static str {
-    match room {
-        TargetRoom::Room1 => "第 1 间",
-        TargetRoom::Room2 => "第 2 间",
-        TargetRoom::Room3 => "第 3 间",
-    }
-}
-
 const fn rgb(r: u32, g: u32, b: u32) -> u32 {
     r | (g << 8) | (b << 16)
 }
@@ -480,11 +447,11 @@ const TASKS: [Task; 9] = [
     },
     Task {
         name: "培欲",
-        desc: "设置仅在本次窗口内有效。培欲未接入任务队列，不会操作模拟器。",
+        desc: "一键结算所有已配置房间的契合度，确认回到大厅后继续下一项任务。",
         plan: &[
-            "默认只结算全部已配置房间的契合度",
-            "可选开启每日一局并选择第 1、2 或第 3 间房",
-            "页面识别和设备流程接入后再执行并返回大厅",
+            "确认大厅或培欲列表，只领取一次契合度",
+            "按钮置灰时跳过，结果不明时停止",
+            "确认返回大厅，不进房、不消耗 PLAY",
         ],
     },
     Task {
@@ -1127,6 +1094,7 @@ enum Request {
     Summon(Device),
     Quest(Device),
     Guild(Device),
+    Pet(Device),
     Work(Device),
     Sausage(Device),
     CloseGame(Device),
@@ -1175,6 +1143,7 @@ enum Response {
     Summon(Device, Result<SummonOutcome, String>),
     Quest(Device, Result<QuestOutcome, String>),
     Guild(Device, Result<GuildOutcome, String>),
+    Pet(Device, Result<Settlement, String>),
     Work(Device, WorkOutcome),
     Sausage(Device, Result<SausageOutcome, String>),
 }
@@ -1190,6 +1159,7 @@ impl Request {
             Self::Summon(..) => Some("召唤"),
             Self::Quest(..) => Some("任务"),
             Self::Guild(..) => Some("公会"),
+            Self::Pet(..) => Some("培欲"),
             Self::Work(..) => Some("打工"),
             Self::Sausage(..) => Some("香肠伯"),
             _ => None,
@@ -1205,6 +1175,7 @@ impl Request {
             | Self::Summon(d)
             | Self::Quest(d)
             | Self::Guild(d)
+            | Self::Pet(d)
             | Self::Work(d)
             | Self::Sausage(d)
             | Self::CloseGame(d) => Some(d),
@@ -1307,6 +1278,10 @@ impl Request {
             Self::Quest(device) => {
                 let outcome = quest::run(adb, &device);
                 Ok(Response::Quest(device, outcome))
+            }
+            Self::Pet(device) => {
+                let result = pet::run(adb, &device);
+                Ok(Response::Pet(device, result))
             }
             Self::Guild(device) => {
                 let outcome = guild::run(adb, &device);
@@ -1915,7 +1890,7 @@ impl App {
             ),
             (CHECK_LOGIN, w!("BUTTON"), "登录", button),
             (CHECK_GUILD, w!("BUTTON"), "公会", button),
-            (CHECK_PET, w!("BUTTON"), "培欲 · 仅设置", button),
+            (CHECK_PET, w!("BUTTON"), "培欲", button),
             (CHECK_SORTIE, w!("BUTTON"), "出击", button),
             (CHECK_WORK, w!("BUTTON"), "打工", button),
             (CHECK_SUMMON, w!("BUTTON"), "召唤", button),
@@ -1962,10 +1937,6 @@ impl App {
             (SORTIE_TARGET_CAPTION, w!("STATIC"), "指定关卡：左为章节，右为关卡（都留空自动）", SS_NOPREFIX),
             (SORTIE_CHAPTER, w!("EDIT"), "", edit | WS_BORDER),
             (SORTIE_STAGE, w!("EDIT"), "", edit | WS_BORDER),
-            (PET_DAILY_ROUND, w!("BUTTON"), "每日一局 · 关闭", button),
-            (PET_ROOM_1, w!("BUTTON"), "第 1 间", button),
-            (PET_ROOM_2, w!("BUTTON"), "第 2 间", button),
-            (PET_ROOM_3, w!("BUTTON"), "第 3 间", button),
             (WALLPAPER_LABEL, w!("STATIC"), "当前使用默认背景", SS_NOPREFIX),
             (WALLPAPER_PATH, w!("EDIT"), "", edit | ES_READONLY as u32),
             (WALLPAPER_BROWSE, w!("BUTTON"), "选择图片", button),
@@ -2107,12 +2078,6 @@ impl App {
                         for id in SORTIE_TARGET_CONTROLS {
                             visible[id] = true;
                         }
-                    }
-                }
-                if self.focus_task.get() == 2 {
-                    visible[PET_DAILY_ROUND] = true;
-                    for id in PET_ROOM_CONTROLS {
-                        visible[id] = true;
                     }
                 }
             }
@@ -2328,29 +2293,6 @@ impl App {
         }
     }
 
-    unsafe fn refresh_pet_detail(&self) {
-        let options = pet_options_from_state();
-        if options.daily_round {
-            self.set(PET_DAILY_ROUND, "每日一局 · 开启");
-            let target = match (options.validate(), options.target_room) {
-                (Ok(()), Some(room)) => format!("目标房间为{}。", pet_room_label(room)),
-                _ => "请选择第 1、2 或第 3 间房。".into(),
-            };
-            self.set(
-                DETAIL_BODY,
-                &format!(
-                    "{target}\r\n\r\n先结算全部已配置房间的契合度，再在目标房间抽牌。房间不可用时跳过，不换房。\r\n\r\n每天最多使用 1 次已有 PLAY，不购买、不补充。"
-                ),
-            );
-        } else {
-            self.set(PET_DAILY_ROUND, "每日一局 · 关闭");
-            self.set(
-                DETAIL_BODY,
-                "只结算全部已配置房间的契合度，不进房，不消耗 PLAY。\r\n\r\n开启每日一局后可选择抽牌房间。选房不影响契合度结算范围。",
-            );
-        }
-    }
-
     unsafe fn sortie_settings(&self) -> Result<SortieSettings, String> {
         let mode = self.sortie_mode.get();
         let story_difficulty = if mode == SortieMode::Story {
@@ -2408,7 +2350,7 @@ impl App {
             } else if index == 3 {
                 self.refresh_sortie_detail();
             } else if index == 2 {
-                self.refresh_pet_detail();
+                self.set(DETAIL_BODY, "只结算全部已配置房间的契合度，不进房、不抽牌、不消耗 PLAY。\r\n\r\n可领取时只点一次，按钮置灰时直接跳过。确认回到大厅后才会继续下一项任务。结果不明时停止，请人工核实。\r\n\r\n仅首次进入培欲的教程提供一次免费体验，之后没有每日赠送。遇到教程请手动完成。");
             } else {
                 self.set(DETAIL_BODY, &detail_text(task));
             }
@@ -2961,29 +2903,6 @@ impl App {
                         y: body_y,
                         w: inner.w,
                         h: (inner.bottom() - body_y - 10).max(80),
-                    },
-                );
-            } else if self.focus_task.get() == 2 {
-                self.place(PET_DAILY_ROUND, B4 { h: 36, ..inner });
-                let gap = 8;
-                let room_w = (inner.w - gap * 2) / 3;
-                for (i, id) in PET_ROOM_CONTROLS.iter().enumerate() {
-                    self.place(
-                        *id,
-                        B4 {
-                            x: inner.x + (room_w + gap) * i as i32,
-                            y: inner.y + 46,
-                            w: room_w,
-                            h: 34,
-                        },
-                    );
-                }
-                self.place(
-                    DETAIL_BODY,
-                    B4 {
-                        y: inner.y + 96,
-                        h: inner.h - 96,
-                        ..inner
                     },
                 );
             } else {
@@ -3601,14 +3520,7 @@ impl App {
     unsafe fn paint_daily_cards(&self, hdc: HDC, g: &Geometry) {
         let focus = self.focus_task.get();
         let (_, content) = self.task_panel(g);
-        let supported = focus == 0
-            || focus == 1
-            || focus == 3
-            || focus == 4
-            || focus == 5
-            || focus == 6
-            || focus == 7
-            || focus == 8;
+        let supported = RUNNABLE_TASKS.contains(&focus);
         let chip = RECT {
             left: g.middle.right() - 22 - 64,
             top: g.panel_title_y + 2,
@@ -4142,8 +4054,6 @@ impl App {
         let primary = id == LOGIN;
         let mode_selected = mode_from_control(id) == Some(self.sortie_mode.get());
         let diff_selected = diff_from_control(id) == Some(self.sortie_difficulty.get());
-        let pet_selected =
-            (id == PET_DAILY_ROUND || PET_ROOM_CONTROLS.contains(&id)) && check_state(id);
         let opacity_selected = opacity_from_control(id) == Some(self.ui_transparency.get());
         let soft = matches!(
             id,
@@ -4155,7 +4065,6 @@ impl App {
                 | RESOURCES_APPLY
         ) || mode_selected
             || diff_selected
-            || pet_selected
             || opacity_selected;
         let ghost = matches!(id, CLEAR);
         let hovered = hover_id() == id;
@@ -4281,14 +4190,7 @@ impl App {
         let hdc = ds.hDC;
         let rect = ds.rcItem;
         let enabled = (ds.itemState & ODS_DISABLED_RAW) == 0;
-        let supported = id == CHECK_LOGIN
-            || id == CHECK_GUILD
-            || id == CHECK_SORTIE
-            || id == CHECK_SUMMON
-            || id == CHECK_QUEST
-            || id == CHECK_MARKET
-            || id == CHECK_WORK
-            || id == CHECK_SAUSAGE;
+        let supported = task_index(id).is_some_and(|i| RUNNABLE_TASKS.contains(&i));
         let checked = supported && check_state(id);
         let focused = task_index(id) == Some(self.focus_task.get());
         let dragging = task_index(id).is_some_and(|i| self.daily.moving(i));
@@ -4995,11 +4897,6 @@ impl App {
         }
         self.set_enabled(LOGIN, countdown || (idle && ready && runnable && on_daily));
         let editing_sortie = (on_daily && focus == 3) || on_battle;
-        let editing_pet = on_daily && focus == 2;
-        self.set_enabled(PET_DAILY_ROUND, idle && editing_pet);
-        for id in PET_ROOM_CONTROLS {
-            self.set_enabled(id, idle && editing_pet && check_state(PET_DAILY_ROUND));
-        }
         for id in SORTIE_MODE_CONTROLS {
             self.set_enabled(id, idle && editing_sortie);
         }
@@ -5155,29 +5052,6 @@ impl App {
             (TAB_BATTLE, 0) => self.set_tab(PAGE_BATTLE),
             (TAB_TOOLS, 0) => self.set_tab(PAGE_TOOLS),
             (TAB_SETTINGS, 0) => self.set_tab(PAGE_SETTINGS),
-            (PET_DAILY_ROUND, 0) if self.tab.get() == PAGE_DAILY && self.focus_task.get() == 2 => {
-                let enabled = !check_state(PET_DAILY_ROUND);
-                set_check_state(PET_DAILY_ROUND, enabled);
-                if !enabled {
-                    for id in PET_ROOM_CONTROLS {
-                        set_check_state(id, false);
-                    }
-                }
-                self.refresh_pet_detail();
-                self.enable_actions();
-            }
-            (id, 0)
-                if PET_ROOM_CONTROLS.contains(&id)
-                    && self.tab.get() == PAGE_DAILY
-                    && self.focus_task.get() == 2
-                    && check_state(PET_DAILY_ROUND) =>
-            {
-                for room in PET_ROOM_CONTROLS {
-                    set_check_state(room, room == id);
-                    InvalidateRect(self.control(room), ptr::null(), 1);
-                }
-                self.refresh_pet_detail();
-            }
             (id, 0) if MARKET_OPTION_IDS.contains(&id) => {
                 let checked = !check_state(id);
                 set_check_state(id, checked);
@@ -5422,6 +5296,7 @@ impl App {
                     requests.push(Request::Sortie(device.clone(), self.sortie_settings()?));
                 }
                 1 => requests.push(Request::Guild(device.clone())),
+                2 => requests.push(Request::Pet(device.clone())),
                 4 => requests.push(Request::Work(device.clone())),
                 5 => requests.push(Request::Summon(device.clone())),
                 6 => requests.push(Request::Quest(device.clone())),
@@ -5539,6 +5414,7 @@ impl App {
             Request::Summon(..) => 4u8,
             Request::Quest(..) => 5u8,
             Request::Guild(..) => 8u8,
+            Request::Pet(..) => 9u8,
             Request::Work(..) => 6u8,
             Request::Sausage(..) => 7u8,
             _ => 0u8,
@@ -5595,6 +5471,7 @@ impl App {
                 "运行任务“打工”：{}（先识别并执行一键领取，再识别并执行一键打工）",
                 d.serial
             ),
+            Request::Pet(d) => format!("运行任务“培欲”：{}（只结算全部已配置房间的契合度，不消耗 PLAY）",d.serial),
             Request::Guild(d) => format!(
                 "运行任务“公会”：{}（已加入时确认每日签到收据并领取一次达标档位奖励；未加入或入口无响应时跳过；不许愿、不捐献）",
                 d.serial
@@ -5847,6 +5724,20 @@ impl App {
                         }
                     }
                 }
+                Ok(Response::Pet(d, result)) if self.selected().as_ref() == Some(&d) => {
+                    match result {
+                        Ok(Settlement::Claimed) => {
+                            self.append_log("培欲完成：契合度已结算 1 次，已回大厅。")
+                        }
+                        Ok(Settlement::Empty) => {
+                            self.append_log("培欲跳过：暂无可结算契合度，已回大厅。")
+                        }
+                        Err(error) => {
+                            failed = true;
+                            self.append_log(&format!("培欲失败：{error}"));
+                        }
+                    }
+                }
                 Ok(Response::Guild(d, outcome)) if self.selected().as_ref() == Some(&d) => {
                     match outcome {
                         Ok(outcome) => {
@@ -5986,6 +5877,10 @@ impl App {
                 self.append_log(&format!("正在进行打工流程…（已用时 {secs} 秒）"));
             } else if self.task_kind.get() == 7 {
                 self.append_log(&format!("正在进行香肠伯体力领取…（已用时 {secs} 秒）"));
+            } else if self.task_kind.get() == 9 {
+                self.append_log(&format!(
+                    "正在核对培欲契合度结算与返回状态…（已用时 {secs} 秒）"
+                ));
             } else if self.task_kind.get() == 8 {
                 self.append_log(&format!("正在进行公会签到与奖励领取…（已用时 {secs} 秒）"));
             } else {
@@ -7079,18 +6974,6 @@ unsafe extern "system" fn button_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             return 0;
         }
         let id = GetDlgCtrlID(hwnd) as usize;
-        // The preview row is browsable, but cannot participate in a task selection.
-        if id == CHECK_PET {
-            return 0;
-        }
-        if id == PET_DAILY_ROUND || PET_ROOM_CONTROLS.contains(&id) {
-            // Use the same transitions as a click, including room exclusivity and reset.
-            let on = wp == BST_CHECKED as WPARAM;
-            if on != check_state(id) && (on || id == PET_DAILY_ROUND) {
-                SendMessageW(GetParent(hwnd), WM_COMMAND, id, hwnd as LPARAM);
-            }
-            return 0;
-        }
         set_check_state(id, wp == BST_CHECKED as WPARAM);
         let _ = InvalidateRect(hwnd, ptr::null(), 1);
         let parent = GetParent(hwnd);

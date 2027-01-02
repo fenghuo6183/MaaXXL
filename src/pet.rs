@@ -1,8 +1,6 @@
-//! 培欲的纯策略层。
-//!
-//! 本模块只负责参数校验、每日一局的去重决策和三回合选卡策略。
-//! 它不读取画面、不操作设备，也不持久化账号或游戏状态。
-
+//! 第一版只结算全部已配置房间的契合度。抽牌策略保留给独立研究，执行路径不进房。
+mod settlement;
+pub use settlement::{run, Settlement};
 pub mod vision;
 
 /// One of the three rooms shown in the cultivation list.
