@@ -120,6 +120,9 @@
 | 2027-01-02T05:49:02Z | Codex | 2027-01-02-1337-deepseek-standard | BEGIN | S11 | 从最终 main 重新运行打包验收 | started | `python -X utf8 -B tools/package.py` |
 | 2027-01-02T05:49:25Z | Codex | 2027-01-02-1337-deepseek-standard | END | S11 | 从最终 main 重新运行打包验收 | done | `tools/package.py` 成功，最终交付包 `完成/MaaXXL-000016-20270102-134925-0443c07fc3d6.zip`，ZIP SHA-256 `1a3f26bc2109d0b281cb456d201b9f778753f8345d283f2fe13a7f6d8e07200e` |
 | 2027-01-02T05:49:42Z | Codex | 2027-01-02-1337-deepseek-standard | BEGIN | S12 | 合并最终打包记录并做交付核对 | started | `git merge --no-ff`、严格日志校验、远端引用回读 |
+| 2027-01-02T05:53:37Z | Codex | 2027-01-02-1353-user-info | BEGIN | S01 | 核对未闭合记录及隔离分支 | started | git status、main 与 S12 |
+| 2027-01-02T05:53:38Z | Codex | 2027-01-02-1353-user-info | END | S01 | 核对未闭合记录及隔离分支 | done | 86fddfb 起点，1337-deepseek-standard S12 待原任务闭合，保留其原文并在合并前复查 |
+| 2027-01-02T05:53:38Z | Codex | 2027-01-02-1353-user-info | BEGIN | S02 | 登记需求并核对现有入口与识别证据 | started | src、tests、assets、docs、项目本地素材目录 |
 | 2027-01-02T05:53:39Z | Codex | 2027-01-02-1353-deepseek-handoff | BEGIN | S01 | 核对接续范围、守则版本与独立工作树 | started | 从 main 86fddfb 接手 deepseek-standard，核对 docs/ 两份原件并留存副本 |
 | 2027-01-02T05:53:40Z | Codex | 2027-01-02-1353-deepseek-handoff | END | S01 | 核对接续范围、守则版本与独立工作树 | done | AGENTS.md 与项目守则 v1.3 要求分区记录。独立工作树已建本次分支，两份文档的备份摘要一致，未占用旧分支。 |
 | 2027-01-02T05:53:40Z | Codex | 2027-01-02-1353-deepseek-handoff | BEGIN | S02 | 核实前序 S12 合并与日志状态 | started | git show 86fddfb、tools/validate_agent_development_log.py --strict |
@@ -138,6 +141,8 @@
 | 2027-01-02T05:56:16Z | Codex | 2027-01-02-1353-deepseek-handoff | BEGIN | S08 | 精简记录要求并补全安全与证据说明 | started | docs/DEEPSEEK_AGENT_DEVELOPMENT_STANDARD.md |
 | 2027-01-02T05:56:16Z | Codex | 2027-01-02-1353-deepseek-handoff | END | S08 | 精简记录要求并补全安全与证据说明 | done | 独立转发段加入只读与敏感操作边界，补入按证据分类的验收表与纯提示条件，回读内容一致。 |
 | 2027-01-02T05:56:16Z | Codex | 2027-01-02-1353-deepseek-handoff | BEGIN | S09 | 验证交错步骤、未闭合与跨区记录 | started | 在隔离样本上运行 tools/validate_agent_development_log.py --path 和 --strict |
+| 2027-01-02T05:56:27Z | Codex | 2027-01-02-1353-user-info | END | S02 | 登记需求并核对现有入口与识别证据 | done | 工具页仅设备功能。离线实拍衣柜选中孟叔·脱衣显示培欲获得，原始卡面不能判持有。0 号实例与服务进程端口匹配 |
+| 2027-01-02T05:56:27Z | Codex | 2027-01-02-1353-user-info | BEGIN | S03 | 核实可读页面及系统 OCR 能力 | started | 离线截图、0 号空闲状态、中文识别、src/adb.rs |
 | 2027-01-02T05:56:52Z | Codex | 2027-01-02-1353-deepseek-handoff | END | S09 | 验证交错步骤、未闭合与跨区记录 | done | 6 个临时用例符合预期。不同会话同编号可交错，未闭合、跨区和错配被严格模式拒绝，非严格允许在途，blocked 可闭合。 |
 | 2027-01-02T05:56:52Z | Codex | 2027-01-02-1353-deepseek-handoff | BEGIN | S10 | 复核规范、转发段、日志保真与新增内容 | started | AGENTS.md、两份变更文档、git diff --check |
 | 2027-01-02T05:57:22Z | Codex | 2027-01-02-1353-deepseek-handoff | END | S10 | 复核规范、转发段、日志保真与新增内容 | done | 入口与 4 个链接、转发段文件顺序、授权和验收字段通过。既有日志字节内容与 DeepSeek 区块保留，新增行 8 列，换行和敏感模式检查、git diff --check 通过。 |
@@ -146,6 +151,8 @@
 | 2027-01-02T05:57:22Z | Codex | 2027-01-02-1353-deepseek-handoff | BEGIN | S12 | 提交 DeepSeek 接续规范 | started | git commit，已暂存的 S01 至 S11 通过 --strict |
 | 2027-01-02T05:57:23Z | Codex | 2027-01-02-1353-deepseek-handoff | END | S12 | 提交 DeepSeek 接续规范 | done | 提交 6115881 包含规范和已闭合的前序日志，未改程序、配置与工作流。 |
 | 2027-01-02T05:57:23Z | Codex | 2027-01-02-1353-deepseek-handoff | BEGIN | S13 | 从主工作树合并接续规范 | started | git merge --no-ff，基线 86fddfb |
+| 2027-01-02T05:57:23Z | Codex | 2027-01-02-1353-user-info | END | S03 | 核实可读页面及系统 OCR 能力 | done | Windows zh-Hans-CN 可用，0 号离线版大厅实测有背包和伙伴。新要求明确走伙伴、角色卡、衣架 |
+| 2027-01-02T05:57:23Z | Codex | 2027-01-02-1353-user-info | BEGIN | S04 | 按用户指定路径校准伙伴与时装页 | started | 仅空闲离线版 0 号，素材匹配，禁止换装和消耗 |
 | 2027-01-02T05:57:24Z | Codex | 2027-01-02-1353-deepseek-handoff | END | S13 | 从主工作树合并接续规范 | done | 主线合并 70b67b33b21911301f165e2093bb28b201b00de8，干净 main 的严格日志校验和差异检查通过。 |
 | 2027-01-02T05:57:24Z | Codex | 2027-01-02-1353-deepseek-handoff | BEGIN | S14 | 用合并后的干净 main 构建交付包 | started | python -X utf8 -B tools/package.py，源码 70b67b33b21911301f165e2093bb28b201b00de8 |
 | 2027-01-02T05:58:00Z | Codex | 2027-01-02-1353-deepseek-handoff | END | S14 | 用合并后的干净 main 构建交付包 | done | 完成/MaaXXL-000017-20270102-135725-70b67b33b219.zip，ZIP SHA-256 023cfc1e630383f759d2fd10f2c12041ab511b201bb1a84f6f794ef12a36fdbc。 |
@@ -158,6 +165,8 @@
 | 2027-01-02T05:58:54Z | Codex | 2027-01-02-1353-deepseek-handoff | BEGIN | S18 | 为打包所用合并提交创建验收标签 | started | git tag -a task-2027-01-02-1353-deepseek-handoff 70b67b3 |
 | 2027-01-02T05:58:54Z | Codex | 2027-01-02-1353-deepseek-handoff | END | S18 | 为打包所用合并提交创建验收标签 | done | 已核实 task-2027-01-02-1353-deepseek-handoff 为 annotated tag，指向交付 ZIP 对应的 70b67b3。 |
 | 2027-01-02T05:58:54Z | Codex | 2027-01-02-1353-deepseek-handoff | BEGIN | S19 | 按授权边界检查交付是否允许自动推送 | started | 复核 gh repo view 与 origin 的 main 引用 |
+| 2027-01-02T05:59:32Z | Codex | 2027-01-02-1353-user-info | END | S04 | 按用户指定路径校准伙伴与时装页 | done | 0 号实测大厅→伙伴→孟叔卡→衣架→脱衣预览。两帧解锁，未点解锁。用户确认黄色表示已获得待解锁，撤销此前合并状态假设。获知另会话在培育，暂停设备操作 |
+| 2027-01-02T05:59:32Z | Codex | 2027-01-02-1353-user-info | BEGIN | S05 | 离线校准选中造型、状态和可导航素材 | started | 脱敏实拍区域、系统 OCR、背包素材检索 |
 | 2027-01-02T05:59:41Z | Codex | 2027-01-02-1353-deepseek-handoff | END | S19 | 按授权边界检查交付是否允许自动推送 | skipped | gh 再次确认 PUBLIC，按权限跳过推送。复读 git ls-remote 遇 curl 28 低速超时，改用仓库只读 API 核对。 |
 | 2027-01-02T05:59:41Z | Codex | 2027-01-02-1353-deepseek-handoff | BEGIN | S20 | 通过只读 API 确认远端 main 与本地交付的差异 | started | gh api 查询默认主线提交，git diff --name-only |
 | 2027-01-02T05:59:57Z | Codex | 2027-01-02-1353-deepseek-handoff | END | S20 | 通过只读 API 确认远端 main 与本地交付的差异 | done | 只读查询远端 main 为 c3c52d3，与本次打包提交 70b67b3 仅相差规范与过程日志。没有执行 push。检测到共享 main 在打包后有其他提交，合并日志前先核对。 |
@@ -167,6 +176,36 @@
 | 2027-01-02T06:00:46Z | Codex | 2027-01-02-1353-deepseek-handoff | END | S22 | 核对收尾证据和日志可合并性 | done | 隔离预检仅提示本步在途。两个分区的变更互不重叠，差异无空白错误，待提交文件仅有统一日志。 |
 | 2027-01-02T06:00:47Z | Codex | 2027-01-02-1353-deepseek-handoff | BEGIN | S23 | 整理验收记录与交付前核对 | started | git add docs/AGENT_DEVELOPMENT_LOG.md，提交及合并前复查日志、标签、文档、ZIP 和主线现场 |
 | 2027-01-02T06:00:47Z | Codex | 2027-01-02-1353-deepseek-handoff | END | S23 | 整理验收记录与交付前核对 | done | S22 闭合后严格校验通过。确认待归档内容仅有 Codex 验收记录，标签与包内提交一致，ZIP 摘要不变。转发文档已就绪，公开远端未推送。 |
+| 2027-01-02T06:03:37Z | Codex | 2027-01-02-1353-user-info | END | S05 | 离线校准选中造型、状态和可导航素材 | done | Windows OCR 本机实测裁出选中卡片并反色加白边后可完整读取孟叔·脱衣，底栏状态清晰。旧记录已闭合，gh 确认为 PUBLIC |
+| 2027-01-02T06:03:37Z | Codex | 2027-01-02-1353-user-info | BEGIN | S06 | 同步主线新增提交并备份待改文件 | started | git merge --ff-only main，保留原日志字节 |
+| 2027-01-02T06:03:38Z | Codex | 2027-01-02-1353-user-info | END | S06 | 同步主线新增提交并备份待改文件 | done | 快进至 37f342b，S12 由原任务收尾保留，git archive 备份改动前文件 |
+| 2027-01-02T06:03:38Z | Codex | 2027-01-02-1353-user-info | BEGIN | S07 | 验证卡片预览与获取状态分离的失败用例 | started | tests/user_info.rs、真实裁区与文本 |
+| 2027-01-02T06:04:44Z | Codex | 2027-01-02-1353-user-info | END | S07 | 验证卡片预览与获取状态分离的失败用例 | done | cargo test --offline --test user_info 预期失败，E0432 尚无 user_info 模块 |
+| 2027-01-02T06:04:44Z | Codex | 2027-01-02-1353-user-info | BEGIN | S08 | 核对独占并校准背包识别 | started | 先前脱衣会话 systemError，其他会话无在途设备操作，ADB 服务无客户端；验证同一预览与主页素材再进入背包 |
+| 2027-01-02T06:06:44Z | Codex | 2027-01-02-1353-user-info | END | S08 | 核对独占并校准背包识别 | blocked | 确认预览与原帧一致后匹配主页图标返回大厅；侧栏折叠未点背包，检测 busy 停止，待复核空闲 |
+| 2027-01-02T06:06:44Z | Codex | 2027-01-02-1353-user-info | BEGIN | S09 | 实现状态语义及 Windows OCR 底层 | started | Cargo.toml、src/user_info.rs、src/lib.rs、tests/user_info.rs |
+| 2027-01-02T06:07:09Z | Codex | 2027-01-02-1353-user-info | BEGIN | S10 | 复核模拟验收进程并进入背包 | started | 其他 MaaXXL 为 preview-check 隔离测试，无 ADB 客户端，复查屏幕与折叠箭头 |
+| 2027-01-02T06:09:18Z | Codex | 2027-01-02-1353-user-info | END | S10 | 复核模拟验收进程并进入背包 | done | 实测 0 号背包全部分类 6 列，选中第 3 项。详情金酒铃与持有 10008 和格内数一致，无使用操作。 |
+| 2027-01-02T06:09:18Z | Codex | 2027-01-02-1353-user-info | BEGIN | S11 | 提取非图像按钮特征并核实行列位置 | started | 本地截图二值几何、OCR 行框和亮度分布 |
+| 2027-01-02T06:11:36Z | Codex | 2027-01-02-1353-user-info | END | S11 | 提取非图像按钮特征并核实行列位置 | done | 实测点暗化的背包标题可退出金酒铃详情并回到相同列表，匹配衣架、返回图标、卡片角标，校准中间造型与相邻标签。 |
+| 2027-01-02T06:11:36Z | Codex | 2027-01-02-1353-user-info | END | S09 | 实现状态语义及 Windows OCR 底层 | done | cargo test --offline --test user_info 初次状态回归 1 项通过，WinRT 原生识别依赖已离线编译 |
+| 2027-01-02T06:11:36Z | Codex | 2027-01-02-1353-user-info | BEGIN | S12 | 实现可复核的逐项读取与停止边界 | started | src/user_info.rs、src/user_info/vision.rs、src/adb.rs、tests/user_info.rs |
+| 2027-01-02T06:16:16Z | Codex | 2027-01-02-1353-user-info | END | S12 | 实现可复核的逐项读取与停止边界 | done | 状态和实拍详情 2 项通过，标题末字 OCR 漏读已结合双标题复核。继续核验逐个导航 |
+| 2027-01-02T06:16:16Z | Codex | 2027-01-02-1353-user-info | BEGIN | S13 | 集成工具窗口、后台扫描和实拍回放检查 | started | src/ui.rs、src/ui/user_info.rs、tests/user_info.rs |
+| 2027-01-02T06:20:56Z | Codex | 2027-01-02-1353-user-info | END | S13 | 集成工具窗口、后台扫描和实拍回放检查 | done | 首次窗口检查发现运行状态任务名与私有字段问题，修复后 cargo build 及 tests/windows_user_info.py 均通过；实拍回放 3 项通过。严格 Clippy 有 4 条既有警告 |
+| 2027-01-02T06:20:56Z | Codex | 2027-01-02-1353-user-info | BEGIN | S14 | 核验本地实际窗口与 0 号离线版逐项路径 | started | 独立配置、唯一目标检查、只操作可确认的列表与预览，实测少量后停止 |
+| 2027-01-02T06:23:09Z | Codex | 2027-01-02-1353-user-info | END | S14 | 核验本地实际窗口与 0 号离线版逐项路径 | blocked | 窗口识别了唯一 0 号与离线版。屏幕已回到大厅，另有培欲会话在执行，程序未点道具，停止真机检查；用实拍回放继续核验，整屏真机仍待空闲 |
+| 2027-01-02T06:23:09Z | Codex | 2027-01-02-1353-user-info | BEGIN | S15 | 复查识别安全、界面交互和验证文档 | started | 审核变更，补齐运行时明确错误、文档和自动回归 |
+| 2027-01-02T06:23:10Z | Codex | 2027-01-02-1353-user-info | END | S15 | 复查识别安全、界面交互和验证文档 | done | 初始造型起步不重复向左回扫，完善伙伴名一致性、更新隔离测试、使用说明和复验步骤。 |
+| 2027-01-02T06:23:10Z | Codex | 2027-01-02-1353-user-info | BEGIN | S16 | 开展构建和自动验收 | started | cargo fmt、cargo test、cargo clippy、Python 测试和本地窗口实拍回放 |
+| 2027-01-02T06:25:37Z | Codex | 2027-01-02-1353-user-info | END | S16 | 开展构建和自动验收 | done | cargo fmt --check、198 项常规 Rust 和 2 项附加实拍回放、25 项 Python 与窗口实测通过。Clippy 默认严格模式存在基线 4 项警告，仅放行这些 lint 后无其他错误 |
+| 2027-01-02T06:25:37Z | Codex | 2027-01-02-1353-user-info | BEGIN | S17 | 核对交付范围与日志并提交功能 | started | git diff --check、git add 指定文件、敏感模式核对与会话提交 |
+| 2027-01-02T06:25:38Z | Codex | 2027-01-02-1353-user-info | END | S17 | 核对交付范围与日志并提交功能 | done | 提交 30c68f1，仅指定的源码、依赖清单、测试和文档，敏感模式和 git diff --check 无命中 |
+| 2027-01-02T06:25:38Z | Codex | 2027-01-02-1353-user-info | BEGIN | S18 | 复核主线和合并前日志 | started | git merge-tree、validate_agent_development_log.py、git status |
+| 2027-01-02T06:25:38Z | Codex | 2027-01-02-1353-user-info | END | S18 | 复核主线和合并前日志 | done | 当前主线干净，git merge-tree 未见冲突，保留其他会话缓存说明和日志记录 |
+| 2027-01-02T06:26:06Z | Codex | 2027-01-02-1353-user-info | BEGIN | S19 | 修正多会话追加日志的时间顺序 | started | 严格校验发现同步主线后本次较早记录在其他会话新记录之后，按 UTC 插入本会话记录 |
+| 2027-01-02T06:26:06Z | Codex | 2027-01-02-1353-user-info | END | S19 | 修正多会话追加日志的时间顺序 | done | 按 RFC 3339 排序本次记录，剔除新增行后与原日志逐字节比对通过（统一行尾） |
+| 2027-01-02T06:26:20Z | Codex | 2027-01-02-1353-user-info | BEGIN | S20 | 并入干净主线并核对合并范围 | started | git merge --no-ff 到 main，严格检查后由主线打包 |
 ## DeepSeek
 
 | Time (UTC) | Agent | Session | Event | Step | Action | Status | Files / evidence |
