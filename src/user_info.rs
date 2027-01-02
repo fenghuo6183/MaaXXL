@@ -1,10 +1,12 @@
 //! Per-selection inventory. A wardrobe preview is never evidence of ownership.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub mod catalog;
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum Ownership {
     Wearing,
     Owned,
     Pending,
     Unavailable,
+    #[default]
     Unknown,
 }
 
