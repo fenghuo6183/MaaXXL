@@ -1,6 +1,6 @@
 # Agent 开发守则（统一版）
 
-> 版本：v1.2（2027-01-02）
+> 版本：v1.3（2027-01-02）
 > 适用范围：本机所有 AI 编程代理（DeepSeek Harness、Codex CLI、Claude Code、OpenCode、Cline 等）的全部工作区与会话。
 > 来源：用户在各会话中明确给出的全部要求，汇总自 `default-workspace/AGENTS.md`、`D:\code\XXL MAA\AGENTS.md`、`C:\Users\34455\.codex\AGENTS.md` 及团队工作准则。
 > 唯一规范源（canonical）：`D:\code\XXL MAA\docs\AGENT_DEVELOPMENT_GUIDELINES.md`（MaaXXL 仓库）。同步副本与接入点见文末「同步清单」。
@@ -41,6 +41,15 @@
 - 不覆盖其他会话正在编辑的文件；合并时机由对方提交决定；暂停共享设备操作。
 - 发现同一任务已有活跃会话时不抢占：只读监控其事件流与设备状态，待其静默或结束后再接管；停止他人会话须获用户授权。
 - 不把内部子 Agent 会话当作满足「成员可见」；成员协作须在工作区可见会话中发起。
+
+### 1.5 统一开发过程日志
+- 每次开始开发前，先读取本守则，再读取仓库内的 `docs/AGENT_DEVELOPMENT_LOG.md`。两份文件都读完后才能执行第一步开发动作。
+- `docs/AGENT_DEVELOPMENT_LOG.md` 是本项目唯一的过程日志。Codex 只追加 `Codex` 区块，DeepSeek 只追加 `DeepSeek` 区块，不互相改写已有记录。
+- 每个有意义的动作都必须记录。检查、读取、编辑、测试、提交、合并、打包、推送和阻塞处理都算动作。动作开始前追加一条 `BEGIN`，结束后追加一条同一 `Agent`、`Session`、`Step` 的 `END`。
+- 每条 `END` 记录必须包含结果、涉及的相对路径或命令和可复核证据。一个命令包含多个动作时按动作拆分 `Step`，只读动作也要记录。
+- 时间统一使用 UTC 的 RFC 3339 格式，状态只能使用 `started`、`done`、`blocked`、`skipped`。阻塞必须写明原因和下一步。
+- 日志只写相对路径和脱敏摘要，不写密码、令牌、密钥、个人敏感信息或私有代码。需要校验时运行 `python -X utf8 -B tools/validate_agent_development_log.py`，交付前使用 `--strict`。
+- 代理接续时先读两份规范和日志，确认上一条 `END` 后再继续。发现未闭合的 `BEGIN`，先记录接手或阻塞状态。
 
 ## 2. 工作区、目录与 README
 
@@ -222,6 +231,7 @@
 | `C:\Users\34455\Documents\deepseek-harness\default-workspace\docs\AGENT_DEVELOPMENT_GUIDELINES.md` | 默认工作区同步副本 | 已写入（dsh-workspace `main`） |
 | `C:\Users\34455\Documents\deepseek-harness\default-workspace\AGENTS.md` | 默认工作区入口：顶部引用本守则 + 保留 Git/工作区约定 | 已同步（dsh-workspace `main`） |
 | `C:\Users\34455\.codex\AGENTS.md` | Codex 全局规则：顶部引用本守则 + 修订 Git 推送条款 | 已同步（全局文件） |
+| `D:\code\XXL MAA\docs\AGENT_DEVELOPMENT_LOG.md` | Codex 与 DeepSeek 共用的逐步开发日志，按代理分区追加 | 本次新增，待同步 |
 | DSH 常驻记忆槽位《Agent 开发守则（全局统一 v1）》 | 所有 DSH 会话每轮注入的摘要与路径 | 已写入（pinned rule） |
 | DSH L1 记忆 | 可检索的守则记录 | 已写入 |
 
@@ -232,4 +242,4 @@
 4. 同步与逐项核对结果列入任务汇报；未完成项要标注「待同步」，不得声称已生效。
 
 ---
-最后更新：2027-01-02 · v1.2
+最后更新：2027-01-02 · v1.3
