@@ -17,3 +17,14 @@ python -X utf8 -B tools/package.py
 轮换测试使用临时目录，可在仓库根目录运行 `python -X utf8 -B -m unittest discover -s tests -p test_package.py`。
 
 交付包通过验收且获得发布授权后，运行 `python -X utf8 -B tools/publish_github.py`，脚本会把「完成」目录中最新交付 ZIP 的两份清单与附件更新到 GitHub 固定稳定标签；规则见[发布 GitHub 稳定版](../docs/UPDATES.md#发布-github-稳定版)。
+
+## Agent 开发日志校验
+
+统一过程日志位于 [`docs/AGENT_DEVELOPMENT_LOG.md`](../docs/AGENT_DEVELOPMENT_LOG.md)。每次开发前先读取守则和日志，动作开始与结束分别写入 `BEGIN` 和 `END`。校验日志格式与配对记录可运行：
+
+```powershell
+python -X utf8 -B tools/validate_agent_development_log.py
+python -X utf8 -B tools/validate_agent_development_log.py --strict
+```
+
+`--strict` 会拒绝仍有未闭合 `BEGIN` 的日志，适合提交或交付前使用。
