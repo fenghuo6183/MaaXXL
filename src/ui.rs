@@ -218,6 +218,8 @@ static LAYOUT_BUSY: Cell<u32> = const { Cell::new(0) };
 
 mod completion;
 mod daily_config;
+mod settings_scroll;
+use settings_scroll::*;
 mod daily_list;
 use daily_config::*;
 use maa_xxl::user_info::ScanOptions;
@@ -1479,6 +1481,7 @@ struct App {
     focus_task: Cell<usize>,
     daily: daily_list::DailyList,
     config: Config,
+    viewport: Viewport,
     sortie_mode: Cell<SortieMode>,
     sortie_difficulty: Cell<StoryDifficulty>,
     devices: RefCell<Vec<Device>>,
@@ -1578,6 +1581,7 @@ pub fn run() -> Result<(), String> {
             focus_task: Cell::new(0),
             daily: daily_list::DailyList::default(),
             config: Config::default(),
+            viewport: Viewport::default(),
             sortie_mode: Cell::new(SortieMode::Activity),
             sortie_difficulty: Cell::new(StoryDifficulty::Normal),
             devices: RefCell::default(),
@@ -1752,6 +1756,10 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 0
             }
             WM_MOUSEWHEEL if app.daily_wheel(wp, lp) => 0,
+            WM_VSCROLL if lp as HWND == app.control(PANEL_SCROLL) => {
+                app.panel_scroll(wp);
+                0
+            }
             WM_VSCROLL if lp as HWND == app.control(TASK_SCROLL) => {
                 app.scroll_tasks(wp);
                 0
@@ -2089,6 +2097,7 @@ impl App {
             (INFO_STATUS, w!("STATIC"), "", SS_NOPREFIX),
             (UPDATE_NAME,w!("EDIT"),"",edit|WS_BORDER),
             (NAME_CAPTION,w!("STATIC"),"组件名称",SS_NOPREFIX),
+            (UPDATE_GENERAL,w!("BUTTON"),"常规设置",button),
             (UPDATE_ADV,w!("BUTTON"),"高级设置",button),
             (UPDATE_RUN,w!("BUTTON"),"仅运行此任务",button),
             (ONLY,w!("BUTTON"),"仅识别指定伙伴",button),
@@ -2120,6 +2129,7 @@ impl App {
             (OPT_COIN_SILVER, w!("BUTTON"), "金币 银酒铃", button),
             (OPT_COIN_GOLD, w!("BUTTON"), "金币 金酒铃", button),
             (ADD_TASK, w!("COMBOBOX"), "", dropdown),
+            (PANEL_SCROLL,w!("SCROLLBAR"),"任务设置滚动条",WS_TABSTOP | SBS_VERT as u32),
             (TASK_SCROLL, w!("SCROLLBAR"), "任务列表滚动条", WS_TABSTOP | SBS_VERT as u32),
             (ALL, w!("BUTTON"), "全选", button),
             (NONE, w!("BUTTON"), "清空", button),
@@ -2433,6 +2443,13 @@ impl App {
         for id in [INSTANCE, APP_LABEL, APPLICATION, ROLE_LABEL, ROLE] {
             visible[id] = visible[DEVICES];
         }
+        if self.tab.get() == PAGE_DAILY {
+            if (1..UPDATE_INDEX).contains(&self.focus_task.get()) {
+                visible[UPDATE_GENERAL] = true;
+                visible[UPDATE_ADV] = true;
+            }
+            self.limit_settings(&mut visible);
+        }
         visible
     }
 
@@ -2608,6 +2625,10 @@ impl App {
             return;
         }
         self.invalidate_task_row(previous);
+        if previous != index {
+            self.viewport.reset();
+            self.config.advanced.set(false);
+        }
         self.focus_task.set(index);
         let task = &TASKS[index.min(UPDATE_INDEX)];
         self.set(PANEL_TITLE, &format!("任务设置 · {}", self.row_name(index)));
@@ -2669,6 +2690,7 @@ impl App {
         let (w, h) = self.client_size();
         let geo = Geometry::new(w, h);
         self.daily.resize(&geo);
+        self.size_settings(&geo);
         self.hide_for_layout();
         self.place_topbar(w);
         self.place(LOGIN, geo.login);
@@ -3014,9 +3036,31 @@ impl App {
         if self.focus_task.get() == 0 {
             self.layout_startup_panel(content);
         } else {
-            let inner = content.inset(10, 10);
+            let mut inner = content.inset(14, 10);
+            if (1..UPDATE_INDEX).contains(&self.focus_task.get()) {
+                let y = inner.bottom() - 28;
+                self.place(
+                    UPDATE_GENERAL,
+                    B4 {
+                        x: inner.x,
+                        y,
+                        w: 100,
+                        h: 28,
+                    },
+                );
+                self.place(
+                    UPDATE_ADV,
+                    B4 {
+                        x: inner.x + 106,
+                        y,
+                        w: 100,
+                        h: 28,
+                    },
+                );
+                inner.h -= 38;
+            }
             if update_slot(self.focus_task.get()) {
-                self.layout_update(inner);
+                self.layout_update(content.inset(14, 10));
             } else if self.focus_task.get() == 7 {
                 // Reserve three option rows, then let the instructions use the rest.
                 let note_h = (inner.h - 3 * 42).min(152);
@@ -4118,6 +4162,7 @@ impl App {
         } else if INFO_TABS.contains(&id) {
             self.draw_info_tab(ds, id);
         } else if TABS.contains(&id)
+            || matches!(id, UPDATE_GENERAL | UPDATE_ADV)
             || id == startup::ST_TAB_GENERAL
             || id == startup::ST_TAB_ADVANCED
         {
@@ -4202,6 +4247,8 @@ impl App {
             TAB_DAILY => (self.tab.get() == PAGE_DAILY, 0, true),
             TAB_BATTLE => (self.tab.get() == PAGE_BATTLE, 1, true),
             TAB_TOOLS => (self.tab.get() == PAGE_TOOLS, 2, true),
+            UPDATE_GENERAL => (!self.config.advanced.get(), 0, false),
+            UPDATE_ADV => (self.config.advanced.get(), 0, false),
             startup::ST_TAB_GENERAL => (self.startup_panel_active(), 0, false),
             startup::ST_TAB_ADVANCED => (false, 0, false),
             _ => (self.tab.get() == PAGE_SETTINGS, 3, true),
@@ -4280,7 +4327,7 @@ impl App {
         let enabled = (ds.itemState & ODS_DISABLED_RAW) == 0;
         let pressed = (ds.itemState & ODS_SELECTED_RAW) != 0;
         let label = self.text(id);
-        let primary = matches!(id, LOGIN | INFO_START);
+        let primary = matches!(id, LOGIN | UPDATE_RUN);
         let mode_selected = mode_from_control(id) == Some(self.sortie_mode.get());
         let diff_selected = diff_from_control(id) == Some(self.sortie_difficulty.get());
         let opacity_selected = opacity_from_control(id) == Some(self.ui_transparency.get());
@@ -5343,7 +5390,7 @@ impl App {
             (id, 0)
                 if UPDATE_OPTIONS.contains(&id)
                     || EXTRA_CHECKS.contains(&id)
-                    || matches!(id, UPDATE_ADV | UPDATE_RUN) =>
+                    || matches!(id, UPDATE_GENERAL | UPDATE_ADV | UPDATE_RUN) =>
             {
                 self.edit_update(id)
             }

@@ -342,6 +342,9 @@ impl App {
     }
 
     pub(super) unsafe fn daily_wheel(&self, wp: WPARAM, lp: LPARAM) -> bool {
+        if self.panel_wheel(wp, lp) {
+            return true;
+        }
         if self.tab.get() != PAGE_DAILY || self.daily.overflow() == 0 {
             return false;
         }

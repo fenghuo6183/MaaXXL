@@ -7,6 +7,7 @@ pub(super) const UPDATE_SLOTS: usize = 32;
 pub(super) const COUNT: usize = UPDATE_INDEX + UPDATE_SLOTS;
 pub(super) const UPDATE_NAME: usize = 372;
 pub(super) const UPDATE_RUN: usize = 373;
+pub(super) const UPDATE_GENERAL: usize = 385;
 pub(super) const UPDATE_ADV: usize = 374;
 pub(super) const ONLY: usize = 375;
 pub(super) const NAMES: usize = 376;
@@ -84,7 +85,7 @@ impl Settings {
 #[derive(Default)]
 pub(super) struct Config {
     updates: RefCell<HashMap<usize, ScanOptions>>,
-    advanced: Cell<bool>,
+    pub(super) advanced: Cell<bool>,
     dirty: Cell<bool>,
     last: RefCell<Option<String>>,
 }
@@ -246,14 +247,10 @@ impl App {
     }
     pub(super) unsafe fn update_controls(&self, visible: &mut [bool; CONTROL_LIMIT]) {
         let advanced = self.config.advanced.get();
-        for id in [
-            UPDATE_NAME,
-            NAME_CAPTION,
-            UPDATE_ADV,
-            UPDATE_ROLES,
-            UPDATE_BAG,
-        ] {
-            visible[id] = true;
+        visible[UPDATE_GENERAL] = true;
+        visible[UPDATE_ADV] = true;
+        for id in [UPDATE_NAME, NAME_CAPTION, UPDATE_ROLES, UPDATE_BAG] {
+            visible[id] = !advanced;
         }
         for id in EXTRA_CHECKS
             .into_iter()
@@ -261,12 +258,13 @@ impl App {
         {
             visible[id] = advanced;
         }
-        visible[DETAIL_BODY] = !advanced;
+        visible[DETAIL_BODY] = true;
         visible[UPDATE_RUN] = !self.info.is_running();
         visible[INFO_STOP] = self.info.is_running();
     }
     pub(super) unsafe fn layout_update(&self, b: B4) {
-        let half = (b.w - 8) / 2;
+        let width = b.w - self.scrollbar_gap();
+        let dy = -self.viewport.top.get() * PITCH;
         let place = |id, x, y, w, h| {
             self.place(
                 id,
@@ -279,26 +277,39 @@ impl App {
             )
         };
         let row = |id, y| place(id, 0, y, b.w, 32);
-        place(NAME_CAPTION, 0, 4, 76, 26);
-        place(UPDATE_NAME, 80, 0, b.w - 80, 30);
-        place(UPDATE_ROLES, 0, 38, half, 32);
-        place(UPDATE_BAG, half + 8, 38, half, 32);
-        row(UPDATE_ADV, 78);
+        // Share the fixed tab baseline and footer of the startup options panel.
+        let tabs = b.h - TAB_FOOTER;
+        place(UPDATE_GENERAL, 0, tabs, 100, 28);
+        place(UPDATE_ADV, 106, tabs, 100, 28);
+        place(DETAIL_BODY, 0, tabs + 34, b.w, 66);
         if self.config.advanced.get() {
-            let gap = ((b.h - 160) / 6).clamp(26, 39);
-            let y = 116;
-            row(ONLY, y);
-            place(NAMES, 0, y + gap, b.w, 28);
-            place(RANGE_HINT, 0, y + 2 * gap, b.w, 25);
-            place(SKILLS, 0, y + 3 * gap, half, 30);
-            place(RUNES, half + 8, y + 3 * gap, half, 30);
-            place(BAG_CAPTION, 0, y + 4 * gap, b.w, 26);
-            let w = (b.w - 8) / 3;
-            for (n, id) in [CONSUMABLE, MATERIAL, FRAGMENT].into_iter().enumerate() {
-                place(id, n as i32 * (w + 4), y + 5 * gap, w, 30);
+            for (n, id) in [
+                ONLY,
+                NAMES,
+                RANGE_HINT,
+                SKILLS,
+                RUNES,
+                BAG_CAPTION,
+                CONSUMABLE,
+                MATERIAL,
+                FRAGMENT,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                place(
+                    id,
+                    0,
+                    dy + n as i32 * PITCH,
+                    width,
+                    if id == NAMES { 30 } else { 32 },
+                );
             }
         } else {
-            place(DETAIL_BODY, 0, 120, b.w, b.h - 168);
+            place(NAME_CAPTION, 0, dy + 4, 76, 26);
+            place(UPDATE_NAME, 80, dy, width - 80, 30);
+            place(UPDATE_ROLES, 0, dy + PITCH, width, 34);
+            place(UPDATE_BAG, 0, dy + PITCH * 2, width, 34);
         }
         row(
             if self.info.is_running() {
@@ -313,9 +324,18 @@ impl App {
         let index = self.focus_task.get();
         let can = idle && self.tab.get() == PAGE_DAILY && update_slot(index);
         let roles = can && check_state(UPDATE_ROLES);
-        for id in [UPDATE_NAME, UPDATE_ADV, UPDATE_ROLES, UPDATE_BAG] {
+        for id in [UPDATE_NAME, UPDATE_GENERAL, UPDATE_ROLES, UPDATE_BAG] {
             self.set_enabled(id, can);
         }
+        // No recognition target means there are no advanced settings to edit.
+        self.set_enabled(
+            UPDATE_ADV,
+            can && (check_state(UPDATE_ROLES) || check_state(UPDATE_BAG)),
+        );
+        self.set_enabled(
+            UPDATE_GENERAL,
+            idle && self.tab.get() == PAGE_DAILY && (1..COUNT).contains(&index),
+        );
         for id in [SKILLS, RUNES, ONLY] {
             self.set_enabled(id, roles);
         }
@@ -337,18 +357,13 @@ impl App {
         {
             return;
         }
-        if id == UPDATE_ADV {
-            let advanced = !self.config.advanced.get();
-            self.config.advanced.set(advanced);
-            self.set(
-                UPDATE_ADV,
-                if advanced {
-                    "收起高级设置"
-                } else {
-                    "高级设置"
-                },
-            );
+        if matches!(id, UPDATE_GENERAL | UPDATE_ADV) {
+            self.viewport.reset();
+            self.config.advanced.set(id == UPDATE_ADV);
             self.layout();
+            for tab in [UPDATE_GENERAL, UPDATE_ADV] {
+                InvalidateRect(self.control(tab), ptr::null(), 0);
+            }
             return;
         }
         if id == UPDATE_RUN {

@@ -141,8 +141,9 @@ struct StartupLayout {
     report: B4,
 }
 
-fn startup_layout(panel: B4) -> StartupLayout {
-    let inner = panel.inset(14, 10);
+fn startup_layout(panel: B4, top: i32, scroll_gap: i32) -> StartupLayout {
+    let mut inner = panel.inset(14, 10);
+    inner.w -= scroll_gap;
     let col = ((inner.w - 12) / 2).max(120);
     let x2 = inner.right() - col;
     let row = 32;
@@ -191,20 +192,20 @@ fn startup_layout(panel: B4) -> StartupLayout {
         w: (inner.w - 212).max(80),
         h: 22,
     };
+    let y0 = inner.y + 2 - top * PITCH;
     let screenshot = B4 {
         x: inner.x,
-        y: tab_y - 6 - 30,
+        y: y0 + 8 * PITCH,
         w: 132,
         h: 30,
     };
     let mumu_hint = B4 {
         x: inner.x,
-        y: screenshot.y - 4 - 18,
+        y: y0 + 7 * PITCH + 5,
         w: inner.w,
         h: 18,
     };
-    let y0 = inner.y + 2;
-    let step = ((mumu_hint.y - 4 - y0 - row) / 6).clamp(30, 38);
+    let step = PITCH;
     let y1 = y0 + step;
     let y2 = y1 + step;
     let y3 = y2 + step;
@@ -787,7 +788,7 @@ impl App {
     }
 
     pub(super) unsafe fn layout_startup_panel(&self, panel: B4) {
-        let l = startup_layout(panel);
+        let l = startup_layout(panel, self.viewport.top.get(), self.scrollbar_gap());
         self.place(ST_HINT, l.hint);
         self.place(ST_TAB_GENERAL, l.tab_general);
         self.place(ST_TAB_ADVANCED, l.tab_advanced);
@@ -820,7 +821,7 @@ impl App {
     }
 
     pub(super) unsafe fn paint_startup_panel(&self, hdc: HDC, panel: B4) {
-        let l = startup_layout(panel);
+        let l = startup_layout(panel, self.viewport.top.get(), self.scrollbar_gap());
         let gp = gfx(hdc);
         if !gp.is_null() {
             gp_round_rect(
@@ -830,7 +831,10 @@ impl App {
                 Some((INNER_BG, 255)),
                 Some((HAIRLINE, 255, 1.0)),
             );
-            for field in [l.path_box, l.mumu_box] {
+            for (row, field) in [(2, l.path_box), (5, l.mumu_box)] {
+                if !self.viewport.shows(row) {
+                    continue;
+                }
                 gp_round_rect(
                     gp,
                     rect_of(field),
@@ -841,6 +845,8 @@ impl App {
             }
             GdipDeleteGraphics(gp);
         }
-        self.paint_port(hdc, l.port_box);
+        if self.viewport.shows(3) {
+            self.paint_port(hdc, l.port_box);
+        }
     }
 }
