@@ -112,6 +112,7 @@
 | 2027-01-02T05:45:55Z | Codex | 2027-01-02-1337-deepseek-standard | BEGIN | S07 | 合并打包验收记录到 main | started | `git merge --no-ff` |
 | 2027-01-02T05:46:10Z | Codex | 2027-01-02-1337-deepseek-standard | END | S07 | 合并打包验收记录到 main | done | 已以 `--no-ff` 合并打包验收记录到 `main`，主分支包含 DeepSeek 专项规范 |
 | 2027-01-02T05:46:25Z | Codex | 2027-01-02-1337-deepseek-standard | BEGIN | S08 | 创建最终交付 tag | started | `task-2027-01-02-1346-deepseek-standard-final` |
+| 2027-01-02T05:46:51Z | Codex | 2027-01-02-1337-deepseek-standard | END | S08 | 创建最终交付 tag | done | 已创建 `task-2027-01-02-1346-deepseek-standard-final`，指向包含完整日志记录的最终 main |
 ## DeepSeek
 
 | Time (UTC) | Agent | Session | Event | Step | Action | Status | Files / evidence |
