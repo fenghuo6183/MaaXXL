@@ -278,6 +278,9 @@
 | 2027-01-02T07:06:21Z | Codex | 2027-01-02-1502-daily-update | BEGIN | S09 | 编译并回放窗口与截图 | started | cargo build、cargo test --test user_info、windows_user_info.py |
 | 2027-01-02T07:07:17Z | Codex | 2027-01-02-1502-daily-update | END | S09 | 编译并回放窗口与截图 | done | debug 窗口两组通过，新增角色和背包当前项按类别过滤。user_info 含实拍回放共 4 项通过，无真机操作。 |
 | 2027-01-02T07:07:18Z | Codex | 2027-01-02-1502-daily-update | BEGIN | S10 | 检查完整导航回放和默认任务回归约束 | started | tests/mock_adb.cs、tests/windows_preview.py、实拍画面识别区域复核 |
+| 2027-01-02T07:08:06Z | Codex | 2027-01-02-1507-oneclick-story | BEGIN | S01 | 接管原会话中断的一键功能与连续推图 | started | 原 oneclick-story 分支 S01 未闭合，原会话已异常结束且无在途操作，保留其工作树，接续自 main f3c84e0 |
+| 2027-01-02T07:08:06Z | Codex | 2027-01-02-1507-oneclick-story | END | S01 | 接管原会话中断的一键功能与连续推图 | done | 已核实本项目、任务要求、交接单与前序验收。原分支仅未提交日志，另从相同基线建独立会话分支，备份 work/log.baseline，不接设备。 |
+| 2027-01-02T07:08:06Z | Codex | 2027-01-02-1507-oneclick-story | BEGIN | S02 | 核对真实主线素材与现有出击、窗口、回放能力 | started | src/story.rs、src/story_ocr.rs、src/sortie.rs、src/ui.rs、tests、历史回放与参考目录 |
 | 2027-01-02T07:08:13Z | Codex | 2027-01-02-1502-daily-update | END | S10 | 检查完整导航回放和默认任务回归约束 | done | 旧用例假定九项即全满，默认设备工具。另有同项目设备相关会话活跃，本次使用隔离模拟 ADB 与本机素材。 |
 | 2027-01-02T07:08:13Z | Codex | 2027-01-02-1502-daily-update | BEGIN | S11 | 调整既有窗口回归 | started | tests/windows_preview.py |
 | 2027-01-02T07:08:13Z | Codex | 2027-01-02-1502-daily-update | END | S11 | 调整既有窗口回归 | done | 键盘真实下拉添加第十项、全满占位、移除还原、工具栏默认角色及设备页。 |
@@ -288,10 +291,14 @@
 | 2027-01-02T07:10:34Z | Codex | 2027-01-02-1502-daily-update | END | S13 | 校准回放夹具与返回入口 | done | 离线样本 OCR 确认大厅伙伴、背包标题和四种页面返回图标。原格子 10002 与详情 10008 不一致，只作反向用例。 |
 | 2027-01-02T07:12:06Z | Codex | 2027-01-02-1502-daily-update | END | S14 | 定位拖动用例、复核构建目录 | done | 主线及本分支同样失败，捕获从 True 变为 False，另有独立工作树在同时跑窗口。切换到独立测试桌面避免抢焦点。 |
 | 2027-01-02T07:12:06Z | Codex | 2027-01-02-1502-daily-update | BEGIN | S15 | 在独立桌面复测拖动与整套回归 | started | work/daily/desktop.py、tests/windows_preview.py |
+| 2027-01-02T07:12:07Z | Codex | 2027-01-02-1507-oneclick-story | END | S02 | 核对真实主线素材与现有出击、窗口、回放能力 | done | 查到普通主线 NEW、章节及支线战斗和结算实拍。旧出击调用速通与补充流程，须独立执行。Windows OCR 已核对样本，真实新关准备页、跨章仍缺同一局实拍。用户确认三处离线验收。 |
+| 2027-01-02T07:12:07Z | Codex | 2027-01-02-1507-oneclick-story | BEGIN | S03 | 复现旧版第二栏缺少独立按钮并核定窗口验收 | started | tests/windows_preview.py、work/desktop.py、原版解压程序的隔离桌面，禁用自动更新。 |
 | 2027-01-02T07:13:04Z | Codex | 2027-01-02-1502-daily-update | END | S15 | 在独立桌面复测拖动与整套回归 | blocked | 旧脚本未生成同桌面窗口，切换创建子进程时指定桌面。追踪显示方向 1 无 tick，任务滚动和自动更新同为 4，先匹配更新分支。 |
 | 2027-01-02T07:13:04Z | Codex | 2027-01-02-1502-daily-update | BEGIN | S16 | 修复拖动滚动计时器冲突 | started | src/ui.rs WM_TIMER、src/ui/daily_list.rs、src/ui/update_page.rs |
 | 2027-01-02T07:13:04Z | Codex | 2027-01-02-1502-daily-update | END | S16 | 修复拖动滚动计时器冲突 | done | src/ui/daily_list.rs 使用未占用的 5，资源检查保留 4。 |
 | 2027-01-02T07:13:04Z | Codex | 2027-01-02-1502-daily-update | BEGIN | S17 | 隔离测试进程验证滚动与窗口 | started | work/daily/isolated.py、tests/windows_preview.py、release |
+| 2027-01-02T07:13:07Z | Codex | 2027-01-02-1507-oneclick-story | END | S03 | 复现旧版第二栏缺少独立按钮并核定窗口验收 | done | 在程序 000022 的独立副本运行新增断言，控件 171 显示自动战斗，测试按预期失败。未运行真机。 |
+| 2027-01-02T07:13:07Z | Codex | 2027-01-02-1507-oneclick-story | BEGIN | S04 | 实现第二栏与独立培欲并隔离验证 | started | src/ui.rs、tests/windows_preview.py、cargo build --release --locked --offline、work/desktop.py |
 | 2027-01-02T07:14:30Z | Codex | 2027-01-02-1502-daily-update | BEGIN | S18 | 补齐连续导航窗口回放并校正时间顺序 | started | tests/windows_user_info.py、tests/mock_adb.cs、docs/AGENT_DEVELOPMENT_LOG.md |
 | 2027-01-02T07:14:30Z | Codex | 2027-01-02-1502-daily-update | END | S18 | 补齐连续导航窗口回放并校正时间顺序 | done | 仅在临时目录构造最小列表，记录并比对每次导航。原任务历史行按原始时间并入。 |
 | 2027-01-02T07:14:31Z | Codex | 2027-01-02-1502-daily-update | BEGIN | S19 | 复测两项独立和连续导航 | started | tests/windows_user_info.py、隔离桌面、模拟 ADB |
@@ -299,6 +306,8 @@
 | 2027-01-02T07:15:08Z | Codex | 2027-01-02-1502-daily-update | BEGIN | S20 | 同步窗口文案白名单和按钮契约 | started | tests/windows_preview.py |
 | 2027-01-02T07:15:08Z | Codex | 2027-01-02-1502-daily-update | BEGIN | S21 | 回归新界面全部窗口路径 | started | tests/windows_preview.py |
 | 2027-01-02T07:15:08Z | Codex | 2027-01-02-1502-daily-update | END | S20 | 同步窗口文案白名单和按钮契约 | done | tests/windows_preview.py 按新控件 ID 允许识别文案，验证 owner-draw、键盘焦点。 |
+| 2027-01-02T07:16:10Z | Codex | 2027-01-02-1507-oneclick-story | END | S04 | 实现第二栏与独立培欲并隔离验证 | done | 独立 Windows release 窗口 3 项通过；隔离模拟 ADB 7 项通过，含快捷培欲、日常勾选保留及运行锁定。连续推图入口待执行器完成才启用。 |
+| 2027-01-02T07:16:10Z | Codex | 2027-01-02-1507-oneclick-story | BEGIN | S05 | 实现可观察的连续推进与停止条件 | started | src/story.rs、src/story/progression.rs、src/story_ocr.rs、tests/，校准真实 NEW 标识和费用，使用离线回放核实。 |
 | 2027-01-02T07:16:19Z | Codex | 2027-01-02-1502-daily-update | END | S19 | 复测两项独立和连续导航 | done | Release 窗口 5 组全过。两类单选和双选均按预期点击、核对结果并回厅，另验证停止、未知页和设备切换。 |
 | 2027-01-02T07:16:19Z | Codex | 2027-01-02-1502-daily-update | BEGIN | S22 | 同步用户说明和开发验收步骤 | started | README.md、docs/DEVELOPMENT.md |
 | 2027-01-02T07:16:20Z | Codex | 2027-01-02-1502-daily-update | END | S22 | 同步用户说明和开发验收步骤 | done | README.md、docs/DEVELOPMENT.md 明确添加和勾选、可用页面、当屏范围与模拟验证。 |
@@ -311,6 +320,8 @@
 | 2027-01-02T07:19:01Z | Codex | 2027-01-02-1502-daily-update | BEGIN | S26 | 验证最终源码 | started | cargo test --locked --offline、user_info 实拍、Windows 发布构建 |
 | 2027-01-02T07:20:05Z | Codex | 2027-01-02-1502-daily-update | BEGIN | S27 | 复查文档、变更范围与验收断点 | started | README.md、docs/DEVELOPMENT.md、git diff、desk update |
 | 2027-01-02T07:20:06Z | Codex | 2027-01-02-1502-daily-update | END | S27 | 复查文档、变更范围与验收断点 | done | 审查基线 f3c84e0，纠正工具页按钮说明，12 项实现和文档清单，移除临时探针。 |
+| 2027-01-02T07:20:12Z | Codex | 2027-01-02-1507-oneclick-story | END | S05 | 实现可观察的连续推进与停止条件 | done | 首次测试因 push_story 未实现而失败。七组实拍入口回放及预先停止通过，实际 12-1 NEW 点位正确，章卡取整相差一像素，已按点击区域容差核对。 |
+| 2027-01-02T07:20:13Z | Codex | 2027-01-02-1507-oneclick-story | BEGIN | S06 | 验证胜利后跨关、换章、体力不足、战败、复帧与用户停止 | started | tests/story_progression.rs、work/story 本机实拍与混合序列，src/story/progression.rs、src/sortie.rs、cargo test |
 | 2027-01-02T07:20:39Z | Codex | 2027-01-02-1502-daily-update | END | S21 | 回归新界面全部窗口路径 | done | work/daily/full.log 68 项通过，含下拉入口、拖动滚动、顺序、设备工具、队列中止、最小及宽窗口和正常退出。 |
 | 2027-01-02T07:20:40Z | Codex | 2027-01-02-1502-daily-update | BEGIN | S28 | 提交前审阅与敏感内容检查 | started | git diff --check、scope.txt 和导出 ZIP 脚本；复核项目 CI |
 | 2027-01-02T07:20:42Z | Codex | 2027-01-02-1502-daily-update | END | S28 | 提交前审阅与敏感内容检查 | done | 13 个预期路径，未见凭据、个人路径或遗留探针。差异格式检查通过。 |
@@ -358,9 +369,22 @@
 | 2027-01-02T07:34:15Z | Codex | 2027-01-02-1526-recognition-only | BEGIN | S13 | 从干净主线打包并核对清单 | started | tools/package.py、work/recognition/verify_package.py |
 | 2027-01-02T07:34:28Z | Codex | 2027-01-02-1526-recognition-only | END | S13 | 从干净主线打包并核对清单 | done | 完成/MaaXXL-000024-20270102-153427-b56205c706e4.zip SHA256 1534cb3b97f8d5a409a7bbd1ccc1d18dffff1691e55eddf803c6c2e9f10e15f3，程序、两份清单和十个资源的版本、ID、摘要与 CRC 通过。 |
 | 2027-01-02T07:34:28Z | Codex | 2027-01-02-1526-recognition-only | BEGIN | S14 | 复验解压版工具入口与识别 | started | 解压目录 MaaXXL.exe、work/recognition/verify_portable.py、隔离模拟 ADB |
+| 2027-01-02T07:35:04Z | Codex | 2027-01-02-1507-oneclick-story | BEGIN | S07 | 按用户补充要求加入左上角剧情跳过及特定确认保护 | started | 核查实拍及参考流程，撤销旧流程作为完整验收的资格，纳入跨关及重复帧验证。 |
 | 2027-01-02T07:35:32Z | Codex | 2027-01-02-1526-recognition-only | END | S14 | 复验解压版工具入口与识别 | done | 程序原路径启动，确认旧控件移除、两个标签居中、连接设置选择设备、日常三组回厅与分类、手动停止及设备切换。5 组全过，启动日志和 EXE 哈希复检通过。模拟 ADB，未连接真机。 |
 | 2027-01-02T07:35:32Z | Codex | 2027-01-02-1526-recognition-only | BEGIN | S15 | 复核交付并归档验证记录 | started | git diff、工作树和标签、窗口截图、严格日志校验 |
 | 2027-01-02T07:35:33Z | Codex | 2027-01-02-1526-recognition-only | END | S15 | 复核交付并归档验证记录 | done | 工作树只剩日志，主线打包提交 b56205c。保留两张解压版实窗截图；origin PUBLIC，未推送或发布。归档合并仅变更日志。 |
+| 2027-01-02T07:36:38Z | Codex | 2027-01-02-1507-oneclick-story | BEGIN | S08 | 同步并发主线并保留数据识别改动 | started | git diff HEAD main、work/before-sync，另用 193 至 195 号控件。 |
+| 2027-01-02T07:37:01Z | Codex | 2027-01-02-1507-oneclick-story | END | S08 | 同步并发主线并保留数据识别改动 | done | 首次因工作树换行中断。已备份核对改动并快进接入主线，保留更新数据、用户信息和已有测试。已区分控件 ID。 |
+| 2027-01-02T07:40:40Z | Codex | 2027-01-02-1507-oneclick-story | BEGIN | S09 | 从主窗口验证连续过主线、跳过、战败和停止 | started | tests/mock_adb.cs、tests/windows_preview.py、独立窗口与原版快捷入口对照。 |
+| 2027-01-02T07:44:08Z | Codex | 2027-01-02-1507-oneclick-story | END | S06 | 验证胜利后跨关、换章、体力不足、战败、复帧与用户停止 | done | 初次仅点击第一关的回放失败，补齐流程后测试通过。红色费用 0.951 双次缩放不达 0.97 门槛，改用原始 720 费用模板，无降阈值。work/story18.log 记录跨关、换章和停止。 |
+| 2027-01-02T07:44:08Z | Codex | 2027-01-02-1507-oneclick-story | END | S07 | 按用户补充要求加入左上角剧情跳过及特定确认保护 | done | 活动剧情实拍 SKIP 及确认框独立复核，混合回放连续重复帧只点左上角与确认各一次，孤立确认框零次。无真实主线账号消耗。 |
+| 2027-01-02T07:44:08Z | Codex | 2027-01-02-1507-oneclick-story | END | S09 | 从主窗口验证连续过主线、跳过、战败和停止 | done | 独立 Windows release 程序与模拟 ADB 11 项检查通过，含保留日常勾选、12-1 至 12-2 胜利后识别 13-1、战败、重复关和手动停止。work/quick11.log。 |
+| 2027-01-02T07:44:08Z | Codex | 2027-01-02-1507-oneclick-story | BEGIN | S10 | 按用户目标和项目守则串行复核并跑全量回归 | started | git diff --merge-base bee5c43、cargo test、cargo clippy、tests/windows_preview.py、docs/DEVELOPMENT.md |
+| 2027-01-02T07:48:10Z | Codex | 2027-01-02-1507-oneclick-story | BEGIN | S11 | 更新窗口与连续主线文档及复核素材来源 | started | README.md、docs/DEVELOPMENT.md、docs/CULTIVATION_PROGRESS.md、docs/CULTIVATION_PROMPT.md |
+| 2027-01-02T07:48:10Z | Codex | 2027-01-02-1507-oneclick-story | END | S11 | 更新窗口与连续主线文档及复核素材来源 | done | 同步按钮、单次出击与连续主线区别、剧情、体力、验收缺口；原图标注为旧版。 |
+| 2027-01-02T07:52:47Z | Codex | 2027-01-02-1507-oneclick-story | END | S10 | 按用户目标和项目守则串行复核并跑全量回归 | done | 初版 76 项隔离窗口全量通过含拖动。补充唯一开放章节、双向滚动像素复核。窗口暂锁 EXE 的构建已在释放后复跑成功。最终 206 项 Rust、25 组主线回放、培欲本机回放及严格 Clippy、fmt 通过，work/all-final.log、work/story25-recheck.log。 |
+| 2027-01-02T07:52:47Z | Codex | 2027-01-02-1507-oneclick-story | BEGIN | S12 | 核验提交范围、并入主线及本地交付准备 | started | git diff --check、git status、git rev-parse、日志严格校验、提交前新增行检查、git merge --no-ff、tools/package.py |
+| 2027-01-02T07:52:47Z | Codex | 2027-01-02-1507-oneclick-story | END | S12 | 核验提交范围、并入主线及本地交付准备 | done | 主线 bee5c43 干净，16 个文件纳入复核，保留所有其他会话改动。已核实 origin 为 PUBLIC，不执行推送，交付结果另记。 |
 
 ## DeepSeek
 

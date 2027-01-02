@@ -10,6 +10,9 @@
 //! 按钮可用则走速通；否则点击出击并开启自动战斗，结算后返回大厅（成功则补满
 //! 体力，失败则报错返回大厅）。所有点击位置都先经模板匹配确认；任一识别失败
 //! 直接报错，不盲点消耗按钮。
+mod progression;
+pub use progression::push_story;
+
 use crate::adb::{decode, Adb, Device, Frame, Transport};
 use crate::login::match_rms;
 use crate::sortie::{self, SortieMethod, SortieOutcome, StoryDifficulty, StoryTarget};

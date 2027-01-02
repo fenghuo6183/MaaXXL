@@ -434,6 +434,15 @@ pub(crate) fn same_page(a: &[OcrLabel], b: &[OcrLabel]) -> bool {
 
 /// 在 720 帧的 ROI 内搜索模板，按 BGR 三通道联合零均值 NCC 判定。
 pub(crate) fn ncc_matches(image: &Frame, template: &Frame, roi: [u32; 4], min_ncc: f64) -> bool {
+    ncc_location(image, template, roi, min_ncc).is_some()
+}
+
+pub(crate) fn ncc_location(
+    image: &Frame,
+    template: &Frame,
+    roi: [u32; 4],
+    min_ncc: f64,
+) -> Option<(u32, u32)> {
     let [rx, ry, rw, rh] = roi;
     if template.width == 0
         || template.height == 0
@@ -442,7 +451,7 @@ pub(crate) fn ncc_matches(image: &Frame, template: &Frame, roi: [u32; 4], min_nc
         || rx + rw > image.width
         || ry + rh > image.height
     {
-        return false;
+        return None;
     }
     let tw = template.width as usize;
     let th = template.height as usize;
@@ -466,11 +475,12 @@ pub(crate) fn ncc_matches(image: &Frame, template: &Frame, roi: [u32; 4], min_nc
         .sum::<f64>()
         .sqrt();
     if t_norm == 0.0 {
-        return false;
+        return None;
     }
     let x_max = rx + rw - template.width;
     let y_max = ry + rh - template.height;
     let mut best = f64::NEG_INFINITY;
+    let mut location = None;
     for oy in ry..=y_max {
         for ox in rx..=x_max {
             let mut ivals = Vec::with_capacity(tw * th * 3);
@@ -498,9 +508,10 @@ pub(crate) fn ncc_matches(image: &Frame, template: &Frame, roi: [u32; 4], min_nc
                 let ncc = dot / (i_sq.sqrt() * t_norm);
                 if ncc > best {
                     best = ncc;
+                    location = Some((ox, oy));
                 }
             }
         }
     }
-    best >= min_ncc
+    location.filter(|_| best >= min_ncc)
 }
