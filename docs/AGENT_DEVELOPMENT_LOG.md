@@ -385,6 +385,10 @@
 | 2027-01-02T07:52:47Z | Codex | 2027-01-02-1507-oneclick-story | END | S10 | 按用户目标和项目守则串行复核并跑全量回归 | done | 初版 76 项隔离窗口全量通过含拖动。补充唯一开放章节、双向滚动像素复核。窗口暂锁 EXE 的构建已在释放后复跑成功。最终 206 项 Rust、25 组主线回放、培欲本机回放及严格 Clippy、fmt 通过，work/all-final.log、work/story25-recheck.log。 |
 | 2027-01-02T07:52:47Z | Codex | 2027-01-02-1507-oneclick-story | BEGIN | S12 | 核验提交范围、并入主线及本地交付准备 | started | git diff --check、git status、git rev-parse、日志严格校验、提交前新增行检查、git merge --no-ff、tools/package.py |
 | 2027-01-02T07:52:47Z | Codex | 2027-01-02-1507-oneclick-story | END | S12 | 核验提交范围、并入主线及本地交付准备 | done | 主线 bee5c43 干净，16 个文件纳入复核，保留所有其他会话改动。已核实 origin 为 PUBLIC，不执行推送，交付结果另记。 |
+| 2027-01-02T07:53:20Z | Codex | 2027-01-02-1507-oneclick-story | BEGIN | S13 | 核验合并版本、打包与隔离解压窗口复查 | started | tools/package.py、work/verify-package.py、work/desktop.py、主程序、独立资源包和两份清单 |
+| 2027-01-02T07:59:50Z | Codex | 2027-01-02-1507-oneclick-story | END | S13 | 核验合并版本、打包与隔离解压窗口复查 | done | 功能 0be46a8 合入 1652179，任务标签已核实。干净 main 打包 000025，ZIP SHA-256 a206f5906dbd8fb3ecfeb1f05e2e15749d9229fa4b63603bd0ae015f8279df62，10 资源包、两清单、CRC 通过。首轮便携配置误用开发目录，加载本机 MuMu ADB 开始刷新，未运行游戏任务。新解压副本预设 config/auto-detect.txt 为 off，确认模拟 ADB，隔离窗口 77 项全部通过。work/portable-full.log、suite.json 核对 EXE e3e887637dfefc9a6788fc5133c9bca469b4fbe39669ab7266762e21fea5a4cc。无实号领取、无实际主线通关验收。 |
+| 2027-01-02T07:59:50Z | Codex | 2027-01-02-1507-oneclick-story | BEGIN | S14 | 归档本地验收证据并复核交付范围 | started | work/test_evidence.py、git diff、git tag、日志严格校验、仅日志提交合并 |
+| 2027-01-02T07:59:50Z | Codex | 2027-01-02-1507-oneclick-story | END | S14 | 归档本地验收证据并复核交付范围 | done | 复核五项证据检查通过，合并前功能标签指向 1652179，交付包、主程序、清单和资源校验相符。保留会话分支，公开远端不推送。 |
 
 ## DeepSeek
 
