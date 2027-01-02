@@ -12,7 +12,8 @@ type Level = (u32, u32);
 enum View {
     Lobby(Point),
     Prepare(Point),
-    Wave(bool),
+    Controls { auto: bool, fast: bool },
+    Reward(Point),
     Victory,
     Defeat,
     Low,
@@ -205,12 +206,23 @@ impl Search {
     }
 }
 
-fn observe(t: &Templates, f: &Frame, phase: Phase, ask: bool) -> Result<View, String> {
+fn observe(
+    t: &Templates,
+    f: &Frame,
+    phase: Phase,
+    ask: bool,
+    controls_ready: bool,
+) -> Result<View, String> {
     if sortie::energy_prompt(f) {
         return Ok(View::Low);
     }
     if sortie::is_sweep_dialog_frame(f) || sortie::is_sweep_result_frame(f) {
         return Ok(View::Sweep);
+    }
+    if matches!(phase, Phase::Navigate | Phase::Enter | Phase::Return) {
+        if let Some(point) = recognition::reward_close(t, f) {
+            return Ok(View::Reward(point));
+        }
     }
     if phase == Phase::Fight {
         if is_result_fail(t, f) {
@@ -220,7 +232,11 @@ fn observe(t: &Templates, f: &Frame, phase: Phase, ask: bool) -> Result<View, St
             return Ok(View::Victory);
         }
         if is_battle_wave(t, f) {
-            return Ok(View::Wave(is_battle_auto_off(t, f)));
+            return Ok(if controls_ready {
+                View::Unknown
+            } else {
+                recognition::battle_controls(f)
+            });
         }
     }
     if phase == Phase::Enter && sortie::is_prepare_sweep_frame(f) {
@@ -286,6 +302,10 @@ pub fn push_story<T: Transport>(
     let mut chapter = None;
     let mut cleared = 0;
     let mut search = Search::default();
+    let mut reward_sent = false;
+    // Both preferences persist across battles. Keep evidence local to this run.
+    let mut controls_ready = false;
+    let mut speed_sent = false;
     let mut auto_sent = false;
     let mut skip_sent = false;
     let mut confirmed = false;
@@ -295,6 +315,9 @@ pub fn push_story<T: Transport>(
         check_stop(stop)?;
         if Instant::now() >= deadline {
             let at = match phase {
+                Phase::Fight if !controls_ready && (auto_sent || speed_sent) => {
+                    "未确认自动战斗和加速均已开启，未重复点击，请核对战斗画面"
+                }
                 Phase::Fight => "开战后未确认胜负，请核对游戏结果",
                 Phase::Enter => "未确认新关的准备页或剧情结束，请检查队伍、体力和弹窗",
                 Phase::Return => "通关后未确认返回大厅或新关",
@@ -312,7 +335,7 @@ pub fn push_story<T: Transport>(
         {
             return Err("请保持 720×1280 或 1080×1920 竖屏，运行中不要切换分辨率。".into());
         }
-        let view = observe(t, &f, phase, skip_sent && !confirmed)?;
+        let view = observe(t, &f, phase, skip_sent && !confirmed, controls_ready)?;
         check_stop(stop)?;
         if view == View::Unknown || view != previous {
             previous = view;
@@ -329,6 +352,11 @@ pub fn push_story<T: Transport>(
                 ))
             }
             View::Sweep => return Err("出现速通或已通关界面，已停止，未速通。".into()),
+            View::Reward(p) if !reward_sent => {
+                progress("已识别剧情奖励，关闭后重新核对关卡。");
+                reward_sent = true;
+                Some(p)
+            }
             View::Skip(p) if !skip_sent => {
                 progress("识别到剧情，正在跳过。");
                 skip_sent = true;
@@ -406,6 +434,7 @@ pub fn push_story<T: Transport>(
                     }
                     ensure_next(last, level)?;
                 }
+                reward_sent = false;
                 current = Some(level);
                 phase = Phase::Enter;
                 skip_sent = false;
@@ -421,18 +450,36 @@ pub fn push_story<T: Transport>(
                 let (c, s) = current.ok_or("未确认关卡，拒绝出击。")?;
                 progress(&format!("普通主线 {c}-{s}，出击一次，消耗 10 体力。"));
                 phase = Phase::Fight;
-                auto_sent = false;
                 skip_sent = false;
                 confirmed = false;
                 Some(p)
             }
-            View::Wave(true) if phase == Phase::Fight && !auto_sent => {
-                progress("已识别战斗，开启自动战斗。");
+            View::Controls { fast: false, .. } if !speed_sent && !auto_sent => {
+                progress("已确认加速关闭，开启一次并复核。");
+                speed_sent = true;
+                Some(center(recognition::SPEED_ICON))
+            }
+            View::Controls {
+                fast: true,
+                auto: false,
+            } if !auto_sent => {
+                progress("已确认加速开启、自动战斗关闭，开启自动战斗一次并复核。");
                 auto_sent = true;
-                Some(center(BATTLE_AUTO_OFF_AREA))
+                Some(center(recognition::AUTO_ICON))
+            }
+            View::Controls {
+                fast: true,
+                auto: true,
+            } => {
+                controls_ready = true;
+                progress("已确认自动战斗和加速均开启，本轮后续战斗沿用。");
+                None
             }
             View::Defeat if phase == Phase::Fight => {
-                return Err(format!("战败，已停止推图。已通关 {cleared} 关，不重试。"))
+                let (c, s) = current.ok_or("战败画面缺少当前关卡记录。")?;
+                return Err(format!(
+                    "主线 {c}-{s} 战败，已停止推图。已通关 {cleared} 关，不重试。"
+                ));
             }
             View::Victory if phase == Phase::Fight => {
                 let level = current.take().ok_or("胜利画面缺少当前关卡记录。")?;
@@ -459,7 +506,9 @@ pub fn push_story<T: Transport>(
         }
         previous = View::Unknown;
         deadline = Instant::now()
-            + if phase == Phase::Fight {
+            + if phase == Phase::Fight && !controls_ready && (speed_sent || auto_sent) {
+                Duration::from_secs(12)
+            } else if phase == Phase::Fight {
                 BATTLE_RESULT_TIMEOUT
             } else {
                 Duration::from_secs(25)

@@ -2380,8 +2380,8 @@ def test(adb, appdata):
         route = clear / "story_frames"
         taps = clear / "story_taps"
         for names, result, expected in [
-            ("new story story confirm confirm prepare off on win lobby entry chapters two prepare on win next refill",
-             "未补充体力", ["new", "story", "confirm", "prepare", "off", "win", "lobby",
+            ("new story story confirm confirm prepare off fast on win lobby entry chapters two prepare on win next refill",
+             "未补充体力", ["new", "story", "confirm", "prepare", "off", "fast", "win", "lobby",
                          "entry", "chapters", "two", "prepare", "win", "next"]),
             ("new prepare on fail", "战败", ["new", "prepare"]),
             ("new prepare on win new", "重复或倒退", ["new", "prepare", "win"]),
@@ -2410,6 +2410,8 @@ def test(adb, appdata):
             if "confirm" in expected:
                 assert "12-1 胜利" in read(LOG) and "12-2 胜利" in read(LOG)
                 assert "13-1" in read(LOG)
+                assert read(LOG).count("本轮后续战斗沿用") == 1
+                assert [(int(x), int(y)) for n,x,y in rows if n in ("off", "fast")] == [(823, 140), (730, 140)]
                 assert all(25 < int(x) < 150 and 85 < int(y) < 188 for n,x,y in rows if n == "story")
                 assert all(575 < int(x) < 805 and 1145 < int(y) < 1228 for n,x,y in rows if n == "confirm")
             assert not (clear / "unknown_tap").exists()

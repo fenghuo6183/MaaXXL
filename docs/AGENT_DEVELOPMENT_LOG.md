@@ -389,6 +389,48 @@
 | 2027-01-02T07:59:50Z | Codex | 2027-01-02-1507-oneclick-story | END | S13 | 核验合并版本、打包与隔离解压窗口复查 | done | 功能 0be46a8 合入 1652179，任务标签已核实。干净 main 打包 000025，ZIP SHA-256 a206f5906dbd8fb3ecfeb1f05e2e15749d9229fa4b63603bd0ae015f8279df62，10 资源包、两清单、CRC 通过。首轮便携配置误用开发目录，加载本机 MuMu ADB 开始刷新，未运行游戏任务。新解压副本预设 config/auto-detect.txt 为 off，确认模拟 ADB，隔离窗口 77 项全部通过。work/portable-full.log、suite.json 核对 EXE e3e887637dfefc9a6788fc5133c9bca469b4fbe39669ab7266762e21fea5a4cc。无实号领取、无实际主线通关验收。 |
 | 2027-01-02T07:59:50Z | Codex | 2027-01-02-1507-oneclick-story | BEGIN | S14 | 归档本地验收证据并复核交付范围 | started | work/test_evidence.py、git diff、git tag、日志严格校验、仅日志提交合并 |
 | 2027-01-02T07:59:50Z | Codex | 2027-01-02-1507-oneclick-story | END | S14 | 归档本地验收证据并复核交付范围 | done | 复核五项证据检查通过，合并前功能标签指向 1652179，交付包、主程序、清单和资源校验相符。保留会话分支，公开远端不推送。 |
+| 2027-01-02T08:07:27Z | Codex | 2027-01-02-1607-story-live | BEGIN | S01 | 接续用户指定的主线实机验收，核对机位和交付版本 | started | MuMuManager info -v 0、本地进程和占用、完成/000025、工作区交接记录 |
+| 2027-01-02T08:07:27Z | Codex | 2027-01-02-1607-story-live | END | S01 | 接续用户指定的主线实机验收，核对机位和交付版本 | done | 0 号运行，管理器进程与 16384 监听归属一致。常驻窗口为 000024，识别未在运行且没有 ADB 活跃客户端。保留用户窗口，另隔离 000025，真实出击前确认使用上限。 |
+| 2027-01-02T08:07:28Z | Codex | 2027-01-02-1607-story-live | BEGIN | S02 | 只读检查目标应用、前台及画面 | started | 仅 0 号已连接的 MuMu ADB，get-state、dumpsys、wm size 与脱敏截图辨识；不登录。 |
+| 2027-01-02T08:17:23Z | Codex | 2027-01-02-1607-story-live | END | S02 | S02 | blocked | 前一会话中断，未留下只读画面验收结论。保留原工作树，本次按新授权重新核对。 |
+| 2027-01-02T08:17:23Z | Codex | 2027-01-02-1617-story-portable | BEGIN | S01 | 核对断点和基线，建立独立会话分支 | started | work/start.log、git worktree、main、旧会话交接单 |
+| 2027-01-02T08:17:23Z | Codex | 2027-01-02-1617-story-portable | END | S01 | S01 | done | 前任已停止，接续 1607-story-live，原日志保留。基线 913fb07。 |
+| 2027-01-02T08:17:23Z | Codex | 2027-01-02-1617-story-portable | BEGIN | S02 | 登记实机、推图和交付验收目标 | started | work/plan.json、HANDOFF.md、desk |
+| 2027-01-02T08:17:24Z | Codex | 2027-01-02-1617-story-portable | END | S02 | S02 | done | 已在本工作树建立任务和独立交接单，前次已交付内容不重做。 |
+| 2027-01-02T08:17:24Z | Codex | 2027-01-02-1617-story-portable | BEGIN | S03 | 核验实例、独占、安装来源及识别入口 | started | MuMuManager info -v 0、监听进程、离线版/README.md、src、tools |
+| 2027-01-02T08:18:25Z | Codex | 2027-01-02-1617-story-portable | END | S03 | S03 | done | 0 号管理器运行 PID 与监听一致，ADB 仅保持 0 号连接无活跃请求，常驻程序停止按钮不可用。origin PUBLIC。另有 DeepSeek 交付日志未闭合，后续同步主线。 |
+| 2027-01-02T08:18:25Z | Codex | 2027-01-02-1617-story-portable | BEGIN | S04 | 核对前台包与只读屏幕及既有程序守卫 | started | 0 号 get-state、dumpsys、wm size，src/adb.rs、src/resources.rs |
+| 2027-01-02T08:19:04Z | Codex | 2027-01-02-1617-story-portable | END | S04 | S04 | blocked | 0 号目标离线版 1.7.3 构建 19 已安装，1080×1920，当前前台为其他应用。未点击，待确认释放后再试。 |
+| 2027-01-02T08:19:04Z | Codex | 2027-01-02-1617-story-portable | BEGIN | S05 | 核对主线资源从 Git 到 EXE 及更新包的实际路径 | started | src/resources.rs、src/story*.rs、tools、000026、Windows OCR |
+| 2027-01-02T08:20:14Z | Codex | 2027-01-02-1617-story-portable | END | S05 | S05 | done | 已验证 000026 两份清单、10 包全部 152 张运行图（含主线 47 张）与 Git 跟踪源码字节一致。另有 25 张非运行时素材待分类。用户已切换，0 号前台确认为离线包。 |
+| 2027-01-02T08:20:14Z | Codex | 2027-01-02-1617-story-portable | BEGIN | S06 | 核实真实画面，准备解压版专用隔离窗口 | started | work/screen.py、work/desktop.py、tests/windows_preview.py、000026/config |
+| 2027-01-02T08:21:33Z | Codex | 2027-01-02-1617-story-portable | END | S06 | S06 | done | 0 号离线包前台，匹配大厅任务与出击模板。隔离副本关闭自动更新与自动搜索，启动前按序列号和离线版复核。 |
+| 2027-01-02T08:21:33Z | Codex | 2027-01-02-1617-story-portable | BEGIN | S07 | 从独立解压版第二页运行普通主线，按反馈核对实机状态 | started | work/live.py、work/live.log、work/real01、000026/MaaXXL.exe |
+| 2027-01-02T08:22:50Z | Codex | 2027-01-02-1617-story-portable | END | S07 | S07 | blocked | 000026 经第二页进入 12-1，剧情跳过、专用确认各一次。实机出现获得奖励层，遮挡下方 12-2 NEW，25 秒停在准备页超时，未出击。证据 work/real01/0005、0009、0014 及 result.txt。 |
+| 2027-01-02T08:22:50Z | Codex | 2027-01-02-1617-story-portable | BEGIN | S08 | 用真实阻断画面复现漏识别，校准奖励提示文字和点击位置 | started | 既有测试入口 local_story_replay、work/real01、work/story01、work/red.log |
+| 2027-01-02T08:24:52Z | Codex | 2027-01-02-1617-story-portable | END | S08 | S08 | done | work/red.log 5 例中 3 例失败，原版奖励层无点击。标题与 login/checkin_reward.png 匹配，实测 RMS 46.8–55.6，720 缩放 52，非目标高于 94。关闭提示分块误差目标约 0，非目标高于 25。第 7 帧已点击跳过，须改用点击前画面。 |
+| 2027-01-02T08:24:53Z | Codex | 2027-01-02-1617-story-portable | BEGIN | S09 | 复用内置奖励标题并匹配关闭提示，双帧只关闭一次 | started | src/story.rs、src/story/progression.rs、src/story/recognition.rs、tests/story_progression.rs |
+| 2027-01-02T08:24:55Z | Codex | 2027-01-02-1617-story-portable | END | S09 | S09 | done | 已接到推图公共执行入口，优先挡补给及速通。首次恢复与剧情后都要两帧一致，奖励不计战斗胜利。 |
+| 2027-01-02T08:24:55Z | Codex | 2027-01-02-1617-story-portable | BEGIN | S10 | 复跑奖励、遮挡和剧情路径并生成实机候选 | started | work/story01、cargo test --release --test story_progression、cargo build |
+| 2027-01-02T08:26:05Z | Codex | 2027-01-02-1617-story-portable | END | S10 | S10 | done | work/green3.log 双分辨率、单锚点拒绝、滞留不重复、12-1 新关到奖励五例通过。按进度抓取的剧情和确认帧均未稳定，连贯路径复用上版剧情与确认样本，地图和奖励为新实机样本。 |
+| 2027-01-02T08:26:05Z | Codex | 2027-01-02-1617-story-portable | BEGIN | S11 | 在同一实机奖励层恢复，验证新关、准备和战斗分支 | started | work/real02、work/live.log、独立无外置资源候选 |
+| 2027-01-02T08:26:47Z | Codex | 2027-01-02-1617-story-portable | END | S11 | S11 | blocked | 候选未附资源清单，便携配置目录未激活，手动 ADB 检查超时，未按推图按钮，未输入游戏。 |
+| 2027-01-02T08:26:48Z | Codex | 2027-01-02-1617-story-portable | BEGIN | S12 | 按单 EXE 配置规则隔离 LOCALAPPDATA 后验证离线推图 | started | work/real03、work/live.py、work/real02-test/MaaXXL.exe |
+| 2027-01-02T08:29:13Z | Codex | 2027-01-02-1617-story-portable | END | S12 | S12 | blocked | work/real03 只用 EXE 实机已关 12-1 奖励，12-2 出击一次。战斗停在手动，已通过停止推图停止。比较截图 0007–0019，自动按钮整图 RMS 38–39，去掉外缘 18 像素后为 0.1。未重开战斗。 |
+| 2027-01-02T08:29:13Z | Codex | 2027-01-02-1617-story-portable | BEGIN | S13 | 核对原战斗的自动和加速图标，采集状态变化 | started | work/real03、0 号离线版前台与战斗波次双帧复读，保留原战斗 |
+| 2027-01-02T08:31:32Z | Codex | 2027-01-02-1617-story-portable | END | S13 | S13 | done | work/controls 双帧匹配波次及白色箭头和 A 后，原战斗依次开加速、自动，三次复读白转绿。work/result12.png 为 12-2 深入调查战败，失败模板 RMS 18.6，未重试。新要求只在本轮首场核对。 |
+| 2027-01-02T08:31:32Z | Codex | 2027-01-02-1617-story-portable | BEGIN | S14 | 基于新需求校准首场双开关，构建真实顺序和反例回放 | started | work/controls、work/result12.png、work/red-controls.log、tests/story_progression.rs、tests/windows_preview.py |
+| 2027-01-02T08:33:23Z | Codex | 2027-01-02-1617-story-portable | END | S14 | S14 | done | work/red-controls.log 复现白色图标漏点和加速未处理，实测双箭头熄灭/高亮形状相同，自动开启后外环旋转。720 用例需整条路径同分辨率。 |
+| 2027-01-02T08:33:23Z | Codex | 2027-01-02-1617-story-portable | BEGIN | S15 | 实现每轮首次战斗双开关识别和一次确认，更新窗口回放期望 | started | src/story/recognition.rs、src/story/progression.rs、tests/windows_preview.py、work/regress |
+| 2027-01-02T08:33:25Z | Codex | 2027-01-02-1617-story-portable | END | S15 | S15 | done | 战斗波次内按图形和颜色识别，先加速，复核后自动；已确认则后续战斗跳过识别。未确认不重发，战败带关卡号。更新窗口回放。 |
+| 2027-01-02T08:33:25Z | Codex | 2027-01-02-1617-story-portable | BEGIN | S16 | 回归首战设置、击败停止和主线连续路径 | started | work/test-controls-test.log、work/test-regress.log、work/test-story01.log |
+| 2027-01-02T08:34:42Z | Codex | 2027-01-02-1617-story-portable | BEGIN | S17 | 按用户最新要求在已确认的 12-2 失败页单次识别再次挑战，复读下一画面 | started | work/result12.png、work/retry-live、屏幕模板与文字复读，不点伙伴强化 |
+| 2027-01-02T08:35:30Z | Codex | 2027-01-02-1617-story-portable | END | S17 | S17 | done | 双帧失败模板、12-2 深入调查和按钮文字通过，一次点击再次挑战后回同关准备页，未直接开战。证据 work/retry-live/after2.png。 |
+| 2027-01-02T08:35:30Z | Codex | 2027-01-02-1617-story-portable | BEGIN | S18 | 核实同关普通出击费用并只进行第二次实机战斗，检查开关沿用与结果 | started | work/retry-live、work/retry-fight、0 号离线版、不再重试 |
+| 2027-01-02T08:35:54Z | Codex | 2027-01-02-1617-story-portable | END | S16 | S16 | done | 8 组开关、25 组主线、5 组奖励回放通过。失败后不重试的旧要求已撤销，后续须用新版次数设置重新验证。 |
+| 2027-01-02T08:37:02Z | Codex | 2027-01-02-1617-story-portable | END | S18 | S18 | done | 初次通用文字读取未取费用，二次红色相似度人为界线过严，均未点击。改用项目费用模板阈值 0.97，白 1.0 红 0.810，双帧通过，出击一次。work/fight3.log 及 work/retry-final/battle06.png 二败，开关高亮延续，停止不再点。 |
+| 2027-01-02T08:37:02Z | Codex | 2027-01-02-1617-story-portable | BEGIN | S19 | 核对本阶段交付范围与待办并存档首场开关和奖励修改 | started | git diff --check、cargo fmt、日志校验，保存用户新增挑战总次数要求 |
+| 2027-01-02T08:37:51Z | Codex | 2027-01-02-1617-story-portable | END | S19 | S19 | done | cargo fmt --check、git diff --check 与非严格日志校验通过。仅暂存本阶段 5 个文件。原主线 DeepSeek 1244-startup-options/S06 未闭合，待原作者同步。按用户最新要求仍需接入同关默认两次和选项。 |
 
 ## DeepSeek
 

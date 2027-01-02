@@ -41,6 +41,86 @@ fn pixels(f: &Frame, [x, y, w, h]: [u32; 4], accept: impl Fn(u8, u8, u8) -> bool
     count
 }
 
+// A story-only stage can put a receipt over the next NEW marker. Match both
+// the shared reward title and the separate “点击空白处关闭” lettering. Never
+// act on the item, amount, or the map visible through the dim overlay.
+pub(super) fn reward_close(t: &Templates, original: &Frame) -> Option<Point> {
+    if match_rms(original, &t.reward_title, [405, 610, 295, 80], CANVAS) > 68.0 {
+        return None;
+    }
+    const CLOSE: &[u8] = &[
+        4, 29, 46, 51, 33, 10, 12, 39, 25, 8, 26, 12, 4, 25, 25, 4, 22, 21, 7, 27, 40, 30, 23, 69,
+        79, 43, 79, 55, 36, 57, 68, 38, 54, 53, 22, 81, 68, 12, 46, 72, 19, 50, 64, 46, 36, 70, 64,
+        36, 55, 45, 20, 55, 51, 22, 59, 59, 29, 73, 42, 24, 53, 88, 27, 60, 66, 39, 53, 67, 48, 30,
+        56, 58, 20, 56, 45, 25, 55, 55, 27, 48, 54, 28, 51, 26, 32, 37, 34, 41,
+    ];
+    let small = story_ocr::downscale_720(original);
+    let (error, area) = (862..=870)
+        .flat_map(|y| (291..=297).map(move |x| [x, y, 132, 20]))
+        .map(|area| (patch_error(&small, area, CLOSE, 22), area))
+        .min()?;
+    let (x, y) = center(area);
+    (error < 12 * 12).then(|| scaled(x, y))
+}
+
+// Inner glyphs on the 1080 reference canvas. The translucent corners show
+// the battlefield and cannot distinguish an unlit button from an active one.
+pub(super) const AUTO_ICON: [u32; 4] = [702, 112, 56, 56];
+pub(super) const SPEED_ICON: [u32; 4] = [795, 112, 56, 56];
+
+// Compare the distribution of dark strokes in 8×8 cells independently of
+// the button fill. A missing or covered button is neither off nor on.
+fn toggle(f: &Frame, [x, y, _, _]: [u32; 4], glyph: &[u8; 64], rotating: bool) -> Option<bool> {
+    let (mut green, mut white, mut error) = (0u32, 0u32, 0u32);
+    for (cell, &expected) in glyph.iter().enumerate() {
+        let left = x + cell as u32 % 8 * 7;
+        let top = y + cell as u32 / 8 * 7;
+        let mut dark = 0u32;
+        for j in top..top + 7 {
+            for i in left..left + 7 {
+                let sx = (2 * i + 1) * f.width / (2 * CANVAS.0);
+                let sy = (2 * j + 1) * f.height / (2 * CANVAS.1);
+                let k = ((sy * f.width + sx) * 4) as usize;
+                let (b, g, r) = (f.bgra[k], f.bgra[k + 1], f.bgra[k + 2]);
+                dark += u32::from(g < 110);
+                green += u32::from(r < 45 && g > 185 && (100..175).contains(&b));
+                white += u32::from(r > 210 && g > 205 && b > 190);
+            }
+        }
+        error += ((dark * 100 + 24) / 49)
+            .abs_diff(u32::from(expected))
+            .pow(2);
+    }
+    let on = match (green, white) {
+        (1300.., 0..=80) => true,
+        (0..=80, 1300..) => false,
+        _ => return None,
+    };
+    // Only the lit auto glyph animates its outer arrows.
+    let limit: u32 = if rotating && on { 32 } else { 12 };
+    (error < 64 * limit.pow(2)).then_some(on)
+}
+
+pub(super) fn battle_controls(f: &Frame) -> View {
+    const AUTO: [u8; 64] = [
+        0, 10, 59, 65, 65, 61, 16, 0, 10, 67, 10, 0, 0, 8, 63, 16, 57, 10, 0, 29, 27, 0, 6, 67, 12,
+        0, 0, 63, 65, 0, 27, 98, 96, 41, 27, 80, 80, 24, 0, 22, 67, 14, 45, 4, 4, 45, 6, 65, 10,
+        67, 8, 0, 0, 8, 63, 16, 0, 10, 59, 65, 65, 61, 16, 0,
+    ];
+    const FAST: [u8; 64] = [
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 29, 12, 14, 27, 0, 0, 0, 0, 57, 92, 55, 98, 49, 0, 0, 0, 57,
+        100, 100, 100, 100, 67, 2, 0, 57, 100, 100, 100, 100, 63, 2, 0, 57, 90, 51, 98, 43, 0, 0,
+        0, 24, 10, 12, 22, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ];
+    match (
+        toggle(f, AUTO_ICON, &AUTO, true),
+        toggle(f, SPEED_ICON, &FAST, false),
+    ) {
+        (Some(auto), Some(fast)) => View::Controls { auto, fast },
+        _ => View::Unknown,
+    }
+}
+
 fn gold(r: u8, g: u8, b: u8) -> bool {
     r >= 235 && (203..=245).contains(&g) && (40..=102).contains(&b)
 }

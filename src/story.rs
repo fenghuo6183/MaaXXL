@@ -138,6 +138,7 @@ struct Templates {
     battle_wave: Frame,
     battle_auto_off: Frame,
     result_fail: Frame,
+    reward_title: Frame,
     result_clear: Frame,
     home_icon: Frame,
 }
@@ -245,6 +246,10 @@ fn templates() -> Result<&'static Templates, String> {
                 result_fail: load(
                     crate::resources::template("story/result_fail.png")?,
                     "失败结算",
+                )?,
+                reward_title: load(
+                    crate::resources::template("login/checkin_reward.png")?,
+                    "获得奖励标题",
                 )?,
                 result_clear: load(
                     crate::resources::template("story/result_clear.png")?,
