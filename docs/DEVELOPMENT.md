@@ -76,3 +76,11 @@ MaaXXL 是无命令行参数的 Windows x64 桌面程序。顶栏有「日常」
 | [src/quest.rs](../src/quest.rs) | 任务模块：识别每日任务页或从大厅「任务」入口进入；先识别进度条节点 20 绿色宝箱状态，可领取时点击一次并确认奖励弹层与已领取状态；再点击一次底部「一键领取」并关闭奖励弹层、核对无剩余黄色领取行；最后返回大厅。`assets/quest/` 为每日页标题、返回键、一键领取、进度 20 宝箱及大厅任务入口模板。 |
 | [src/work.rs](../src/work.rs) | 打工模块：仅在大厅或打工页运行；先识别并点击「一键领取」，出现「获得奖励」弹窗后关闭；再识别并点击「一键打工」，在确认面板核验标题、勾选列与取消/提交按钮后提交一次并复核按钮状态；两者都不可用时跳过；结束时返回大厅。 |
 | [src/guild.rs](../src/guild.rs) | 公会模块：已加入时确认进入公会自动弹出的每日签到收据（五要素齐全才点一次确认键），校验公会任务页（标题、重置时钟、亮紫页签、返回与主页键）后核对「一键领取」两端金色角标与黄色填色，点击一次并确认奖励弹窗关闭、按钮转灰；已领跳过，不确定即报错不点击；结束时点主页键或返回键回大厅。入口点击后等待 8 秒未进入公会页时返回 `GuildEntry::Skipped` 与大厅/非大厅两种 `entry_skip_reason`，`GuildOutcome::skipped_reason` 记录原因，不加入/申请/创建/领取，队列继续；初始首帧不合法仍报错。`assets/guild/` 为 16 张模板，来源与阈值见 [GUILD.md](GUILD.md)。 |
+
+## 用户信息工具的验收
+
+在 Windows 中运行 `cargo test --locked --test user_info` 和 `python -X utf8 -B tests/windows_user_info.py target/debug/maa-xxl.exe`。后者启动独立窗口和模拟 ADB，核对空设备、布局、停止和未知页面。运行前用 `cargo build --locked` 构建程序。使用已解压的程序时可传入其实际路径。
+
+实拍回放需要本机离线版的原始 1080 × 1920 帧。将 `INFO_SAMPLES` 指向包含 `lobby_final.png`、`roster.png`、`card.png`、`wardrobe.png`、`preview_meng.png`、`preview_stable.png`、`bag.png` 和 `item.png` 的本地目录，运行 `cargo test --locked --test user_info -- --include-ignored`。窗口脚本的第二个参数也可传入该目录。预览样本应分别显示同一造型的“培欲获得”和黄色“解锁”，道具详情是金酒铃，持有 10008。回放用于验证已记录的页面与导航边界，不能证明完整账号已遍历。
+
+`src/user_info/vision.rs` 使用 Windows.Media.Ocr、实拍按钮的亮度特征和标题校验。只读路径读取原始画面，避开通用截图函数的帮助弹窗处理。批量路径由 `src/user_info/scan.rs` 执行，每次点击前重新校验画面，未通过即停。仅在独占设备时验证真实路径，不点击解锁或消耗操作。实拍截图仅留本机，图像及名称权益归游戏权利人，勿提交或分发。

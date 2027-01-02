@@ -212,6 +212,8 @@ static LAYOUT_BUSY: Cell<u32> = const { Cell::new(0) };
 mod completion;
 mod daily_list;
 mod targets;
+mod user_info;
+use user_info::*;
 mod update_page;
 use update_page::*;
 const TASK_CONTROLS: [usize; 9] = [
@@ -1076,6 +1078,12 @@ impl Fonts {
 }
 
 enum Request {
+    Info(
+        Device,
+        maa_xxl::user_info::Mode,
+        std::sync::Arc<std::sync::atomic::AtomicBool>,
+        mpsc::Sender<maa_xxl::user_info::Progress>,
+    ),
     Refresh,
     Connect(String),
     Diagnose(Device),
@@ -1123,6 +1131,7 @@ fn purchase_labels(options: &MarketOptions) -> Vec<&'static str> {
 }
 
 enum Response {
+    Info(Result<String, String>),
     TargetLost(String),
     CloseGame(Device),
     Devices(Discovery, bool),
@@ -1143,6 +1152,7 @@ type Outcome = Result<Response, String>;
 impl Request {
     fn task_name(&self) -> Option<&'static str> {
         match self {
+            Self::Info(..) => Some("获取用户信息"),
             Self::Login(..) => Some("登录"),
             Self::Market(..) => Some("市集"),
             Self::Sortie(..) => Some("出击"),
@@ -1158,7 +1168,8 @@ impl Request {
 
     fn task_device(&self) -> Option<&Device> {
         match self {
-            Self::Login(d)
+            Self::Info(d, ..)
+            | Self::Login(d)
             | Self::Market(d, _)
             | Self::Sortie(d, _)
             | Self::Summon(d)
@@ -1237,6 +1248,9 @@ impl Request {
 
     fn execute<T: maa_xxl::adb::Transport>(self, adb: &Adb<T>, app: GameApp) -> Outcome {
         match self {
+            Self::Info(d, mode, stop, events) => Ok(Response::Info(maa_xxl::user_info::scan(
+                adb, &d, mode, stop, events,
+            ))),
             Self::CloseGame(device) => {
                 completion::close_game(adb, &device, app)?;
                 Ok(Response::CloseGame(device))
@@ -1305,6 +1319,7 @@ struct SceneCache {
 }
 
 struct App {
+    info: InfoPanel,
     hwnd: HWND,
     fonts: Cell<Fonts>,
     scale: Cell<f32>,
@@ -1398,6 +1413,7 @@ pub fn run() -> Result<(), String> {
         let scale = dpi / 96.0;
         set_ui_scale(scale);
         let app = App {
+            info: InfoPanel::default(),
             hwnd,
             fonts: Cell::new(Fonts::new(scale)),
             scale: Cell::new(scale),
@@ -1479,7 +1495,7 @@ pub fn run() -> Result<(), String> {
                 }
                 if msg.wParam == VK_TAB as usize {
                     // Multiline EDIT controls claim Tab even when read-only.
-                    if [LOG, DETAIL_BODY, BATTLE_DETAIL, SETTINGS_HELP]
+                    if [LOG, DETAIL_BODY, BATTLE_DETAIL, SETTINGS_HELP, INFO_RESULTS]
                         .iter()
                         .any(|&id| msg.hwnd == app.control(id))
                     {
@@ -1673,13 +1689,14 @@ impl App {
             let handle = match id {
                 HEADER => f.title,
                 TASKS_TITLE | PANEL_TITLE | SETTINGS_TITLE | SETTINGS_HELP_TITLE | REPORT_TITLE
-                | WALLPAPER_TITLE | NAV_TITLE | BATTLE_TITLE | TOOLS_TITLE | UPDATES_TITLE => {
-                    f.section
-                }
+                | WALLPAPER_TITLE | NAV_TITLE | BATTLE_TITLE | TOOLS_TITLE | INFO_TITLE
+                | UPDATES_TITLE => f.section,
                 PROGRAM_TITLE | RESOURCES_TITLE => f.semibold,
-                PANEL_DESC | SETTINGS_HELP | DETAIL_BODY | BATTLE_DETAIL => f.regular,
+                PANEL_DESC | SETTINGS_HELP | DETAIL_BODY | BATTLE_DETAIL | INFO_RESULTS => {
+                    f.regular
+                }
                 LOG => f.log,
-                DEV_EMPTY | BATTLE_HINT | TOOLS_HINT => f.small,
+                DEV_EMPTY | BATTLE_HINT | TOOLS_HINT | INFO_HELP | INFO_TIP => f.small,
                 DONE_LABEL => f.label_bold,
                 PATH_LABEL | PORT_LABEL | DEV_LABEL | APP_LABEL | ROLE_LABEL | WALLPAPER_LABEL
                 | OPACITY_LABEL => f.label_bold,
@@ -1729,6 +1746,7 @@ impl App {
             LOG,
             DETAIL_BODY,
             BATTLE_DETAIL,
+            INFO_RESULTS,
             SORTIE_CHAPTER,
             SORTIE_STAGE,
             WALLPAPER_PATH,
@@ -1851,6 +1869,18 @@ impl App {
                 SS_NOPREFIX,
             ),
             (BATTLE_DETAIL, w!("EDIT"), "", memo),
+            (INFO_OPEN,w!("BUTTON"),"获取用户信息",button),
+            (INFO_DEVICES,w!("BUTTON"),"设备工具",button),
+            (INFO_TIP,w!("STATIC"),"识别前先选择设备和应用。\r\n\r\n只查看道具和造型，不使用、解锁或换装。切换游戏内账号前，请先清空记录。",SS_NOPREFIX),
+            (INFO_TITLE,w!("STATIC"),"获取用户信息",SS_NOPREFIX),
+            (INFO_HELP,w!("STATIC"),"外观从大厅、伙伴列表或角色卡开始。道具请先打开背包。逐个读取本屏完整条目，翻页后可继续。仅读当前项时，请先选中道具或带伙伴名的造型。",SS_NOPREFIX),
+            (INFO_OUTFITS,w!("BUTTON"),"逐个识别外观",button),
+            (INFO_ITEMS,w!("BUTTON"),"逐个识别道具",button),
+            (INFO_CURRENT,w!("BUTTON"),"仅读当前项",button),
+            (INFO_STOP,w!("BUTTON"),"停止",button),
+            (INFO_CLEAR,w!("BUTTON"),"清空",button),
+            (INFO_STATUS,w!("STATIC"),"",SS_NOPREFIX),
+            (INFO_RESULTS,w!("EDIT"),"",memo),
             (TOOLS_TITLE, w!("STATIC"), "设备工具", 0),
             (
                 TOOLS_HINT,
@@ -2068,6 +2098,15 @@ impl App {
                 }
             }
         } else if self.tab.get() == PAGE_TOOLS {
+            for id in [INFO_OPEN, INFO_DEVICES, INFO_TIP] {
+                visible[id] = true;
+            }
+            if self.info.open.get() {
+                for id in INFO_CONTROLS {
+                    visible[id] = true;
+                }
+                return visible;
+            }
             for id in [
                 TOOLS_TITLE,
                 TOOLS_HINT,
@@ -2627,6 +2666,10 @@ impl App {
 
     unsafe fn layout_tools(&self, w: i32, h: i32) {
         let g = Geometry::new(w, h);
+        self.layout_info(&g);
+        if self.info.open.get() {
+            return;
+        }
         let card = g.set_card;
         self.place(
             TOOLS_TITLE,
@@ -3061,7 +3104,7 @@ impl App {
         let (fg, bg, transparent) = if msg == WM_CTLCOLOREDIT {
             match id {
                 PATH | PORT | SORTIE_CHAPTER | SORTIE_STAGE => (INK, INNER_BG, false),
-                LOG | DETAIL_BODY | BATTLE_DETAIL => (INK_2, INNER_BG, false),
+                LOG | DETAIL_BODY | BATTLE_DETAIL | INFO_RESULTS => (INK_2, INNER_BG, false),
                 WALLPAPER_PATH => (INK_2, INNER_BG, false),
                 _ => (INK, INNER_BG, false),
             }
@@ -3687,6 +3730,11 @@ impl App {
         let gp = gfx(hdc);
         if !gp.is_null() {
             gp_card(gp, rect_of(g.set_card), glass);
+            gp_card(gp, rect_of(g.left), glass);
+            if self.info.open.get() {
+                GdipDeleteGraphics(gp);
+                return;
+            }
             for &field in &[g.set_path_box, g.set_devices] {
                 gp_round_rect(
                     gp,
@@ -4731,6 +4779,8 @@ impl App {
     unsafe fn update_status(&self, selected: Option<&Device>) {
         let status = if let Some(secs) = self.shutdown.remaining(Instant::now()) {
             format!("日常任务已完成，电脑将在 {secs} 秒后关机。请保存工作，点击左侧按钮可取消。")
+        } else if self.info.is_running() {
+            "正在读取用户信息，设备已锁定。可在工具页停止。".to_string()
         } else if let Some(run) = self.active.borrow().as_ref() {
             let total = run.tasks.len();
             let current = total - self.queue.borrow().len();
@@ -4760,7 +4810,11 @@ impl App {
                 .filter(|d| d.state == "device")
                 .map(|d| self.target_label(d))
                 .unwrap_or_else(|| "请先选择就绪设备".into());
-            format!("{target}    设备工具\r\n刷新、连接并诊断本机 MuMu 实例")
+            if self.info.open.get() {
+                format!("{target}    获取用户信息\r\n待解锁表示已获得造型，仍需在游戏中手动解锁")
+            } else {
+                format!("{target}    设备工具\r\n刷新、连接并诊断本机 MuMu 实例")
+            }
         } else {
             let names = self
                 .daily
@@ -4831,6 +4885,7 @@ impl App {
             selected.is_some_and(|d| d.state == "device") && self.picker.app.get().is_some();
         let focus = self.focus_task.get();
         let sortie_mode = self.sortie_mode.get();
+        self.enable_info(idle, ready);
         let on_daily = self.tab.get() == PAGE_DAILY;
         let on_battle = self.tab.get() == PAGE_BATTLE;
         let count = self.daily.runnable_count(sortie_mode);
@@ -4941,6 +4996,21 @@ impl App {
                 }
                 self.layout();
             }
+            return;
+        }
+        if event == 0
+            && matches!(
+                id,
+                INFO_OPEN
+                    | INFO_DEVICES
+                    | INFO_ITEMS
+                    | INFO_OUTFITS
+                    | INFO_CURRENT
+                    | INFO_CLEAR
+                    | INFO_STOP
+            )
+        {
+            self.info_command(id);
             return;
         }
         // Disabled controls can still receive queued notifications and programmatic edits.
@@ -5350,6 +5420,7 @@ impl App {
             _ => 0u8,
         };
         let start_msg = match &request {
+            Request::Info(..) => "正在读取所选应用的道具或外观…".to_string(),
             Request::CloseGame(d) => format!("正在核对 {} 的目标应用并关闭游戏…", d.serial),
             Request::Refresh => "正在刷新设备列表…".to_string(),
             Request::Connect(port) => {
@@ -5459,6 +5530,7 @@ impl App {
     }
 
     unsafe fn poll(&self) {
+        self.info_progress();
         let outcome = match self.pending.borrow().as_ref().map(Receiver::try_recv) {
             None => return,
             Some(Err(TryRecvError::Empty)) => {
@@ -5490,6 +5562,7 @@ impl App {
                 "设备无法确认，后续任务已取消，当前项结果待核对。请刷新并重新选择设备。",
             );
         }
+        self.finish_info(&outcome, self.discard.get() || changed);
         if self.discard.get() {
             self.append_log("选择已变化，上一条结果已丢弃。");
         } else {
@@ -5498,6 +5571,14 @@ impl App {
                     self.connection_feedback(&format!("失败：{error}"));
                 }
                 Err(error) => self.append_log(&format!("失败：{error}")),
+                Ok(Response::Info(result)) => {
+                    failed = result.is_err();
+                    self.append_log(if failed {
+                        "用户信息识别停止，请在工具页查看原因。"
+                    } else {
+                        "用户信息识别结束，结果见工具页。"
+                    });
+                }
                 Ok(Response::Devices(list, connected)) => self.populate(list, connected),
                 Ok(Response::Apps(device, apps)) if self.selected().as_ref() == Some(&device) => {
                     match apps {
