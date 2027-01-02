@@ -68,6 +68,8 @@
 | 2027-01-02T04:57:32Z | Codex | 2027-01-02-1244-agent-action-log | BEGIN | S20 | 运行提交后的严格验证 | started | 严格日志校验、工作区状态和最近提交 |
 | 2027-01-02T04:57:32Z | Codex | 2027-01-02-1244-agent-action-log | END | S20 | 运行提交后的严格验证 | done | 严格日志校验通过，工作区干净，会话提交链为 `7aab69c`、`d80c4a5`、`9d6cf62` |
 | 2027-01-02T04:57:46Z | Codex | 2027-01-02-1244-agent-action-log | BEGIN | S21 | 合并会话分支到 main | started | `git merge --no-ff` |
+| 2027-01-02T04:58:10Z | Codex | 2027-01-02-1244-agent-action-log | END | S21 | 合并会话分支到 main | blocked | 当前 worktree 不能切换 `main`，因为 `main` 已在另一个 worktree 检出。合并命令未改变历史 |
+| 2027-01-02T04:58:27Z | Codex | 2027-01-02-1244-agent-action-log | BEGIN | S22 | 在 main worktree 执行会话分支合并 | started | `D:\code\XXL MAA\local\maa-studio`、`git merge --no-ff` |
 ## DeepSeek
 
 | Time (UTC) | Agent | Session | Event | Step | Action | Status | Files / evidence |
