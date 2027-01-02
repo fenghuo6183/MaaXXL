@@ -72,6 +72,7 @@
 | 2027-01-02T04:58:27Z | Codex | 2027-01-02-1244-agent-action-log | BEGIN | S22 | 在 main worktree 执行会话分支合并 | started | `D:\code\XXL MAA\local\maa-studio`、`git merge --no-ff` |
 | 2027-01-02T04:58:41Z | Codex | 2027-01-02-1244-agent-action-log | END | S22 | 在 main worktree 执行会话分支合并 | done | 已在干净的 `main` worktree 以 `--no-ff` 合并，会话合并提交已生成 |
 | 2027-01-02T04:59:11Z | Codex | 2027-01-02-1244-agent-action-log | BEGIN | S23 | 从干净 main 运行项目打包验收 | started | `python -X utf8 -B tools/package.py` |
+| 2027-01-02T04:59:49Z | Codex | 2027-01-02-1244-agent-action-log | END | S23 | 从干净 main 运行项目打包验收 | done | `tools/package.py` 成功，交付包 `完成/MaaXXL-000011-20270102-125948-cd749013f3b7.zip`，ZIP SHA-256 `88b7f011c55f9be6f6e91d822af8e0a88471aed91902cb92eb36b0f9fee7944c` |
 ## DeepSeek
 
 | Time (UTC) | Agent | Session | Event | Step | Action | Status | Files / evidence |
