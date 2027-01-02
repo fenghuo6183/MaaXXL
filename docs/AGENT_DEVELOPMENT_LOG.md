@@ -353,6 +353,14 @@
 | 2027-01-02T07:34:12Z | Codex | 2027-01-02-1526-recognition-only | END | S10 | 复核打包基线和变更 | done | 基线 e644636，干净主线；6 项实现、用例与说明外加过程日志。远程为公开库，按授权不推送。 |
 | 2027-01-02T07:34:12Z | Codex | 2027-01-02-1526-recognition-only | BEGIN | S11 | 提交识别页改动 | started | git add 指定范围、git diff --cached --check、git commit |
 | 2027-01-02T07:34:13Z | Codex | 2027-01-02-1526-recognition-only | END | S11 | 提交识别页改动 | done | 实现 07451e4，保留日常登录和设置中的设备操作，旧设备工具专用控件删除。 |
+| 2027-01-02T07:34:14Z | Codex | 2027-01-02-1526-recognition-only | BEGIN | S12 | 合入主线并标注交付版本 | started | git merge --no-ff、git tag -a |
+| 2027-01-02T07:34:15Z | Codex | 2027-01-02-1526-recognition-only | END | S12 | 合入主线并标注交付版本 | done | 主线 b56205c706e433a9c5df87bb83e13a72d11c5042，标签 task-2027-01-02-1526-recognition-only，干净工作树及回读一致。 |
+| 2027-01-02T07:34:15Z | Codex | 2027-01-02-1526-recognition-only | BEGIN | S13 | 从干净主线打包并核对清单 | started | tools/package.py、work/recognition/verify_package.py |
+| 2027-01-02T07:34:28Z | Codex | 2027-01-02-1526-recognition-only | END | S13 | 从干净主线打包并核对清单 | done | 完成/MaaXXL-000024-20270102-153427-b56205c706e4.zip SHA256 1534cb3b97f8d5a409a7bbd1ccc1d18dffff1691e55eddf803c6c2e9f10e15f3，程序、两份清单和十个资源的版本、ID、摘要与 CRC 通过。 |
+| 2027-01-02T07:34:28Z | Codex | 2027-01-02-1526-recognition-only | BEGIN | S14 | 复验解压版工具入口与识别 | started | 解压目录 MaaXXL.exe、work/recognition/verify_portable.py、隔离模拟 ADB |
+| 2027-01-02T07:35:32Z | Codex | 2027-01-02-1526-recognition-only | END | S14 | 复验解压版工具入口与识别 | done | 程序原路径启动，确认旧控件移除、两个标签居中、连接设置选择设备、日常三组回厅与分类、手动停止及设备切换。5 组全过，启动日志和 EXE 哈希复检通过。模拟 ADB，未连接真机。 |
+| 2027-01-02T07:35:32Z | Codex | 2027-01-02-1526-recognition-only | BEGIN | S15 | 复核交付并归档验证记录 | started | git diff、工作树和标签、窗口截图、严格日志校验 |
+| 2027-01-02T07:35:33Z | Codex | 2027-01-02-1526-recognition-only | END | S15 | 复核交付并归档验证记录 | done | 工作树只剩日志，主线打包提交 b56205c。保留两张解压版实窗截图；origin PUBLIC，未推送或发布。归档合并仅变更日志。 |
 
 ## DeepSeek
 
