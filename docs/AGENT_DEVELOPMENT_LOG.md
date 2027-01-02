@@ -107,6 +107,7 @@
 | 2027-01-02T05:43:47Z | Codex | 2027-01-02-1337-deepseek-standard | END | S04 | 合并 DeepSeek 专项规范到 main | done | 已在干净 `main` worktree 使用 `--no-ff` 合并，规范文件和入口链接已进入主分支 |
 | 2027-01-02T05:44:06Z | Codex | 2027-01-02-1337-deepseek-standard | BEGIN | S05 | 创建任务 annotated tag | started | `task-2027-01-02-1344-deepseek-standard` |
 | 2027-01-02T05:44:24Z | Codex | 2027-01-02-1337-deepseek-standard | END | S05 | 创建任务 annotated tag | done | 已创建 `task-2027-01-02-1344-deepseek-standard` |
+| 2027-01-02T05:44:40Z | Codex | 2027-01-02-1337-deepseek-standard | BEGIN | S06 | 从干净 main 运行打包验收 | started | `python -X utf8 -B tools/package.py` |
 ## DeepSeek
 
 | Time (UTC) | Agent | Session | Event | Step | Action | Status | Files / evidence |
