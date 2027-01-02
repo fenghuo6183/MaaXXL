@@ -206,6 +206,11 @@
 | 2027-01-02T06:26:06Z | Codex | 2027-01-02-1353-user-info | BEGIN | S19 | 修正多会话追加日志的时间顺序 | started | 严格校验发现同步主线后本次较早记录在其他会话新记录之后，按 UTC 插入本会话记录 |
 | 2027-01-02T06:26:06Z | Codex | 2027-01-02-1353-user-info | END | S19 | 修正多会话追加日志的时间顺序 | done | 按 RFC 3339 排序本次记录，剔除新增行后与原日志逐字节比对通过（统一行尾） |
 | 2027-01-02T06:26:20Z | Codex | 2027-01-02-1353-user-info | BEGIN | S20 | 并入干净主线并核对合并范围 | started | git merge --no-ff 到 main，严格检查后由主线打包 |
+| 2027-01-02T06:26:22Z | Codex | 2027-01-02-1353-user-info | END | S20 | 并入干净主线并核对合并范围 | done | main ede4c4978c76b710f0f0062106d7bc0196c1105b。工作区会话分支快进至相同版本，功能文件相同 |
+| 2027-01-02T06:26:22Z | Codex | 2027-01-02-1353-user-info | BEGIN | S21 | 从干净主线打包并核验解压程序 | started | tools/package.py、程序与各资源清单、Windows 窗口及实拍回放 |
+| 2027-01-02T06:27:40Z | Codex | 2027-01-02-1353-user-info | END | S21 | 从干净主线打包并核验解压程序 | done | 主线 ede4c4978c76b710f0f0062106d7bc0196c1105b，完成/MaaXXL-000021-20270102-142645-ede4c4978c76.zip，SHA-256 21385ba5233c1d12b16d1448e6ee23733a3da85590ad0299cd4f872d37040251。ZIP CRC、主程序、两份清单、10 个资源包及解压程序工具页实拍帧回放均通过，模拟 ADB。 |
+| 2027-01-02T06:27:40Z | Codex | 2027-01-02-1353-user-info | BEGIN | S22 | 核定远端公开性、打标和交付复核 | started | gh repo view、任务 annotated tag、严格日志及 git status |
+| 2027-01-02T06:27:42Z | Codex | 2027-01-02-1353-user-info | END | S22 | 核定远端公开性、打标和交付复核 | done | task-2027-01-02-1353-user-info 指向打包合并版本；既有 origin 为 PUBLIC，不外发。仅剩核验记录归档 |
 ## DeepSeek
 
 | Time (UTC) | Agent | Session | Event | Step | Action | Status | Files / evidence |
