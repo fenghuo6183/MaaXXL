@@ -12,7 +12,7 @@ type Point = (u32, u32);
 
 /// All regions use the portrait 720 × 1280 reference canvas. No device coordinates
 /// or action targets leave this module.
-struct Marker {
+pub(super) struct Marker {
     image: Frame,
     // Sparse prefilter only. Every surviving candidate is checked on all pixels.
     probes: Vec<(usize, [u8; 3])>,
@@ -20,7 +20,7 @@ struct Marker {
 }
 
 impl Marker {
-    fn new(image: Frame, rms: u32) -> Self {
+    pub(super) fn new(image: Frame, rms: u32) -> Self {
         let mut probes = Vec::new();
         for y in (1..image.height).step_by(6) {
             for x in (1..image.width).step_by(6) {
@@ -71,7 +71,7 @@ impl Marker {
 
     /// RGB RMS retains brightness. Normalized correlation alone accepts the same
     /// icon behind a modal. Search every offset, including both ROI edges.
-    fn locate(&self, frame: &Frame, region: Region) -> Option<Point> {
+    pub(super) fn locate(&self, frame: &Frame, region: Region) -> Option<Point> {
         self.locate_with_rms(frame, region, self.rms)
     }
 
@@ -212,7 +212,12 @@ pub enum SettlementState {
     Unavailable,
 }
 
-fn color_count(frame: &Frame, [x, y, w, h]: Region, low: [u8; 3], high: [u8; 3]) -> usize {
+pub(super) fn color_count(
+    frame: &Frame,
+    [x, y, w, h]: Region,
+    low: [u8; 3],
+    high: [u8; 3],
+) -> usize {
     let mut count = 0;
     for row in y..y + h {
         let start = ((row * 720 + x) * 4) as usize;
