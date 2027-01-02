@@ -62,21 +62,11 @@ impl InfoPanel {
 
 pub(super) fn update_label(roles: bool, bag: bool) -> &'static str {
     match (roles, bag) {
-        (true, true) => "角色识别、背包识别",
-        (true, false) => "角色识别",
+        (true, true) => "伙伴识别、背包识别",
+        (true, false) => "伙伴识别",
         (false, true) => "背包识别",
         (false, false) => "请至少选择一项",
     }
-}
-
-pub(super) fn update_mode() -> Option<Mode> {
-    let (roles, bag) = (check_state(UPDATE_ROLES), check_state(UPDATE_BAG));
-    (roles || bag).then_some(Mode::Daily { roles, bag })
-}
-
-pub(super) fn update_note() -> String {
-    let choice = update_label(check_state(UPDATE_ROLES), check_state(UPDATE_BAG));
-    format!("{choice}\r\n\r\n从大厅开始，逐个核对当前屏幕的完整条目，完成后返回大厅。\r\n\r\n角色的造型状态和道具持有数可在“工具”里分别查看。不会使用道具、解锁或换装。")
 }
 
 impl Geometry {
@@ -238,7 +228,7 @@ impl App {
             .collect::<Vec<_>>();
         let roles = self.info.tab.get() == INFO_OUTFITS;
         let title = if roles {
-            "角色识别"
+            "伙伴识别"
         } else {
             "背包识别"
         };
@@ -350,24 +340,6 @@ impl App {
                 self.render_info();
                 self.set(INFO_STATUS, "已清空当前分类的记录。");
                 self.enable_actions();
-            }
-            INFO_START => {
-                let Some(d) = self.selected() else {
-                    return;
-                };
-                if self.picker.app.get().is_none() || self.pending.borrow().is_some() {
-                    return;
-                }
-                let mode = match (self.info.tab.get(), check_state(INFO_CURRENT)) {
-                    (INFO_OUTFITS, true) => Mode::CurrentOutfit,
-                    (INFO_ITEMS, true) => Mode::CurrentItem,
-                    (INFO_OUTFITS, false) => Mode::Outfits,
-                    _ => Mode::Items,
-                };
-                self.start(Request::Info(d, mode, None));
-                if self.pending.borrow().is_none() {
-                    self.set(INFO_STATUS, "无法启动，请检查设备连接。");
-                }
             }
             _ => {}
         }

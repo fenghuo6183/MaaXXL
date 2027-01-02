@@ -181,7 +181,6 @@ const FIELD_PAD: i32 = 12;
 const PORT_ROW: i32 = 32;
 const DEVICE_ROW: i32 = 42;
 const DEVICE_PAD: i32 = 3;
-const RUNNABLE_TASKS: [usize; TASK_CONTROLS.len()] = [0, 1, 2, 6, 4, 8, 5, 7, 3, UPDATE_INDEX];
 const NAV_CONNECTION: usize = 314;
 const NAV_WALLPAPER: usize = 315;
 const NAV_HELP: usize = 316;
@@ -198,9 +197,8 @@ const ROLE_LABEL: usize = 329;
 const ADD_TASK: usize = 330;
 const TASK_SCROLL: usize = 331;
 const REMOVE_TASK: usize = 332;
-const TASK_END: usize = REMOVE_TASK + TASK_CONTROLS.len();
-const CONTROL_LIMIT: usize = 400;
-const NO_TASK: usize = TASK_CONTROLS.len();
+const CONTROL_LIMIT: usize = 620;
+const NO_TASK: usize = COUNT;
 fn tab_id(page: u8) -> usize {
     match page {
         PAGE_DAILY => TAB_DAILY,
@@ -219,14 +217,17 @@ static LAYOUT_BUSY: Cell<u32> = const { Cell::new(0) };
 }
 
 mod completion;
+mod daily_config;
 mod daily_list;
+use daily_config::*;
+use maa_xxl::user_info::ScanOptions;
 mod startup;
 mod targets;
 mod user_info;
 use user_info::*;
 mod update_page;
 use update_page::*;
-const TASK_CONTROLS: [usize; 10] = [
+const BASE_CONTROLS: [usize; 10] = [
     CHECK_LOGIN,
     CHECK_GUILD,
     CHECK_PET,
@@ -238,17 +239,20 @@ const TASK_CONTROLS: [usize; 10] = [
     CHECK_SAUSAGE,
     CHECK_UPDATE,
 ];
-const CHECK_TASKS: [usize; 9] = [
-    CHECK_GUILD,
-    CHECK_PET,
-    CHECK_SORTIE,
-    CHECK_WORK,
-    CHECK_SUMMON,
-    CHECK_QUEST,
-    CHECK_MARKET,
-    CHECK_SAUSAGE,
-    CHECK_UPDATE,
-];
+
+const TASK_CONTROLS: [usize; COUNT] = {
+    let mut ids = [0; COUNT];
+    let mut i = 0;
+    while i < COUNT {
+        ids[i] = if i < BASE_CONTROLS.len() {
+            BASE_CONTROLS[i]
+        } else {
+            400 + i - BASE_CONTROLS.len()
+        };
+        i += 1;
+    }
+    ids
+};
 const BM_GETCHECK: u32 = 0x00F0;
 const BM_SETCHECK: u32 = 0x00F1;
 const BST_CHECKED: usize = 1;
@@ -528,7 +532,7 @@ const TASKS: [Task; 10] = [
         name: "更新数据",
         desc: "选择要更新的数据。运行时从游戏大厅开始，结果按类别显示在工具页。",
         plan: &[
-            "角色识别逐张打开伙伴卡，进入衣架查看造型和解锁状态",
+            "伙伴识别逐张打开伙伴卡，进入衣架查看造型和解锁状态",
             "背包识别逐个核对道具名称与持有数量",
             "只读本屏完整条目，完成后返回大厅。不会解锁、换装或使用道具",
         ],
@@ -536,21 +540,8 @@ const TASKS: [Task; 10] = [
 ];
 
 fn task_index(id: usize) -> Option<usize> {
-    match id {
-        CHECK_LOGIN => Some(0),
-        CHECK_GUILD => Some(1),
-        CHECK_PET => Some(2),
-        CHECK_SORTIE => Some(3),
-        CHECK_WORK => Some(4),
-        CHECK_SUMMON => Some(5),
-        CHECK_QUEST => Some(6),
-        CHECK_MARKET => Some(7),
-        CHECK_SAUSAGE => Some(8),
-        CHECK_UPDATE => Some(UPDATE_INDEX),
-        _ => None,
-    }
+    TASK_CONTROLS.iter().position(|&v| v == id)
 }
-
 fn detail_text(task: &Task) -> String {
     let mut text = format!(
         "【待开发】“{}”尚未接入真实流程。\r\n\r\n计划步骤\r\n",
@@ -859,7 +850,7 @@ impl Geometry {
         let tasks_title_y = top + 14;
         let rows_y = top + 54;
         let all_y = bottom - 56 - 34;
-        let rows = (TASK_CONTROLS.len() - 1) as i32; // The optional update task starts outside the list.
+        let rows = UPDATE_INDEX as i32; // The optional update task starts outside the list.
         let avail = all_y - 10 - rows_y;
         let row_step = (avail / rows).clamp(44, 50);
         let row_h = (row_step - 6).max(34);
@@ -1100,7 +1091,7 @@ impl Fonts {
 }
 
 enum Request {
-    Info(Device, maa_xxl::user_info::Mode, Option<InfoChannel>),
+    Info(Device, ScanOptions, Option<InfoChannel>),
     Refresh,
     Connect(String),
     Diagnose(Device),
@@ -1168,7 +1159,7 @@ struct ActiveRun {
     app: GameApp,
     device: Device,
     path: String,
-    tasks: Vec<&'static str>,
+    tasks: Vec<String>,
     purchases: usize,
 }
 
@@ -1216,10 +1207,9 @@ enum Response {
 type Outcome = Result<Response, String>;
 
 impl Request {
-    fn task_name(&self) -> Option<&'static str> {
+    fn task_name(&self) -> Option<&str> {
         match self {
-            Self::Info(_, maa_xxl::user_info::Mode::Daily { .. }, _) => Some("更新数据"),
-            Self::Info(..) => Some("工具识别"),
+            Self::Info(_, opts, _) => Some(&opts.name),
             Self::Login(..) => Some("登录"),
             Self::Market(..) => Some("市集"),
             Self::Sortie(..) => Some("出击"),
@@ -1392,7 +1382,14 @@ impl Request {
             Self::Info(d, mode, channel) => {
                 let (stop, events) = channel.ok_or("识别未能启动。")?;
                 Ok(Response::Info(maa_xxl::user_info::scan(
-                    adb, &d, mode, stop, events,
+                    adb,
+                    &d,
+                    maa_xxl::user_info::Mode::Daily {
+                        roles: mode.roles,
+                        bag: mode.bag,
+                    },
+                    stop,
+                    events,
                 )))
             }
             Self::CloseGame(device) => {
@@ -1481,6 +1478,7 @@ struct App {
     updates: Updates,
     focus_task: Cell<usize>,
     daily: daily_list::DailyList,
+    config: Config,
     sortie_mode: Cell<SortieMode>,
     sortie_difficulty: Cell<StoryDifficulty>,
     devices: RefCell<Vec<Device>>,
@@ -1579,6 +1577,7 @@ pub fn run() -> Result<(), String> {
             updates: Updates::default(),
             focus_task: Cell::new(0),
             daily: daily_list::DailyList::default(),
+            config: Config::default(),
             sortie_mode: Cell::new(SortieMode::Activity),
             sortie_difficulty: Cell::new(StoryDifficulty::Normal),
             devices: RefCell::default(),
@@ -1612,6 +1611,7 @@ pub fn run() -> Result<(), String> {
             GdiplusShutdown(gdiplus_token);
             return Err(e);
         }
+        app.restore_daily();
         app.init_wallpaper();
         app.init_transparency();
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, ptr::addr_of!(app) as isize);
@@ -1794,6 +1794,24 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 let id = wp & 0xffff;
                 let event = (wp >> 16) as u32;
                 app.command(id, event);
+                if SETTING_TEXT.with(Cell::get) == 0
+                    && (task_index(id).is_some()
+                        || removed_index(id).is_some()
+                        || matches!(id, ALL | NONE | SORTIE_CHAPTER | SORTIE_STAGE)
+                        || mode_from_control(id).is_some()
+                        || diff_from_control(id).is_some()
+                        || (id == ADD_TASK && event == CBN_SELENDOK))
+                {
+                    app.daily_changed();
+                }
+                0
+            }
+            WM_CLOSE => {
+                app.save_daily();
+                DefWindowProcW(hwnd, msg, wp, lp)
+            }
+            WM_TIMER if wp == SAVE_TIMER => {
+                app.save_daily();
                 0
             }
             WM_TIMER if wp == completion::SHUTDOWN_TIMER => {
@@ -2061,16 +2079,29 @@ impl App {
             (QUICK_STORY, w!("BUTTON"), "一键过主线", button),
             (QUICK_STOP, w!("BUTTON"), "停止推图", button),
             (INFO_START, w!("BUTTON"), "开始识别", button),
-            (INFO_TITLE, w!("STATIC"), "角色识别", SS_NOPREFIX),
+            (INFO_TITLE, w!("STATIC"), "伙伴识别", SS_NOPREFIX),
             (INFO_HELP, w!("STATIC"), "", SS_NOPREFIX),
-            (INFO_OUTFITS, w!("BUTTON"), "角色识别", button),
+            (INFO_OUTFITS, w!("BUTTON"), "伙伴识别", button),
             (INFO_ITEMS, w!("BUTTON"), "背包识别", button),
             (INFO_CURRENT, w!("BUTTON"), "仅读当前项", button),
             (INFO_STOP, w!("BUTTON"), "停止识别", button),
             (INFO_CLEAR, w!("BUTTON"), "清空记录", button),
             (INFO_STATUS, w!("STATIC"), "", SS_NOPREFIX),
+            (UPDATE_NAME,w!("EDIT"),"",edit|WS_BORDER),
+            (NAME_CAPTION,w!("STATIC"),"组件名称",SS_NOPREFIX),
+            (UPDATE_ADV,w!("BUTTON"),"高级设置",button),
+            (UPDATE_RUN,w!("BUTTON"),"仅运行此任务",button),
+            (ONLY,w!("BUTTON"),"仅识别指定伙伴",button),
+            (NAMES,w!("EDIT"),"",edit|WS_BORDER),
+            (RANGE_HINT,w!("STATIC"),"多个姓名用顿号分隔，也可从工具页加入",SS_NOPREFIX),
+            (SKILLS,w!("BUTTON"),"技能等级",button),
+            (RUNES,w!("BUTTON"),"符文进度",button),
+            (BAG_CAPTION,w!("STATIC"),"背包范围 · 可多选",SS_NOPREFIX),
+            (CONSUMABLE,w!("BUTTON"),"消耗品",button),
+            (MATERIAL,w!("BUTTON"),"素材",button),
+            (FRAGMENT,w!("BUTTON"),"伙伴碎片",button),
             (CHECK_UPDATE, w!("BUTTON"), "更新数据", button),
-            (UPDATE_ROLES, w!("BUTTON"), "角色识别", button),
+            (UPDATE_ROLES, w!("BUTTON"), "伙伴识别", button),
             (UPDATE_BAG, w!("BUTTON"), "背包识别", button),
             (INFO_RESULTS,w!("EDIT"),"",memo),
             (CHECK_LOGIN, w!("BUTTON"), "登录", button),
@@ -2153,8 +2184,13 @@ impl App {
             (startup::ST_STATUS, w!("STATIC"), "就绪。", SS_NOPREFIX),
             (startup::ST_MUMU_HINT, w!("STATIC"), "", SS_NOPREFIX),
         ];
-        let remove = (REMOVE_TASK..TASK_END).map(|id| (id, w!("BUTTON"), "移除", button));
-        for (id, class, text, style) in items.into_iter().chain(remove) {
+        let extra = TASK_CONTROLS[BASE_CONTROLS.len()..]
+            .iter()
+            .map(|&id| (id, w!("BUTTON"), "更新数据", button));
+        let remove = (0..COUNT)
+            .map(remove_id)
+            .map(|id| (id, w!("BUTTON"), "移除", button));
+        for (id, class, text, style) in items.into_iter().chain(remove).chain(extra) {
             let child = CreateWindowExW(
                 0,
                 class,
@@ -2172,7 +2208,8 @@ impl App {
             if child.is_null() {
                 return Err("无法创建窗口控件。".into());
             }
-            if class == w!("BUTTON")
+            // Class pointers from w! are not guaranteed to share an address across call sites.
+            if style == button
                 || matches!(
                     id,
                     PORT | ADD_TASK | INSTANCE | APPLICATION | ROLE | DONE_LABEL
@@ -2185,6 +2222,9 @@ impl App {
         self.apply_fonts();
         self.apply_metrics();
         self.init_startup();
+        for (id, n) in [(UPDATE_NAME, 32), (NAMES, 4096)] {
+            SendMessageW(self.control(id), 0xc5, n, 0);
+        }
         self.set(
             AUTO_DETECT,
             if self.tab.get() == PAGE_DAILY {
@@ -2259,7 +2299,7 @@ impl App {
             visible[TASK_SCROLL] = self.daily.overflow() > 0;
             for index in self.daily.visible_rows() {
                 visible[TASK_CONTROLS[index]] = true;
-                visible[REMOVE_TASK + index] = true;
+                visible[remove_id(index)] = true;
             }
             visible[DONE_LABEL] = true;
             visible[ALL] = true;
@@ -2302,10 +2342,8 @@ impl App {
                 }
             } else if self.focus_task.get() != NO_TASK {
                 visible[DETAIL_BODY] = true;
-                if self.focus_task.get() == UPDATE_INDEX {
-                    visible[UPDATE_ROLES] = true;
-                    visible[UPDATE_BAG] = true;
-                    visible[INFO_STOP] = self.info.is_running();
+                if update_slot(self.focus_task.get()) {
+                    self.update_controls(&mut visible);
                 }
                 if self.focus_task.get() == 7 {
                     for id in MARKET_OPTION_IDS {
@@ -2571,12 +2609,12 @@ impl App {
         }
         self.invalidate_task_row(previous);
         self.focus_task.set(index);
-        let task = &TASKS[index];
-        self.set(PANEL_TITLE, &format!("任务设置 · {}", task.name));
+        let task = &TASKS[index.min(UPDATE_INDEX)];
+        self.set(PANEL_TITLE, &format!("任务设置 · {}", self.row_name(index)));
         self.set(PANEL_DESC, task.desc);
         if index > 0 {
-            if index == UPDATE_INDEX {
-                self.set(DETAIL_BODY, &update_note());
+            if update_slot(index) {
+                self.show_update(index);
             } else if index == 1 {
                 self.set(DETAIL_BODY, GUILD_NOTE);
             } else if index == 6 {
@@ -2611,8 +2649,8 @@ impl App {
         if self.visible_controls.get()[TASK_CONTROLS[index]] {
             InvalidateRect(self.control(TASK_CONTROLS[index]), ptr::null(), 0);
         }
-        if self.visible_controls.get()[REMOVE_TASK + index] {
-            InvalidateRect(self.control(REMOVE_TASK + index), ptr::null(), 0);
+        if self.visible_controls.get()[remove_id(index)] {
+            InvalidateRect(self.control(remove_id(index)), ptr::null(), 0);
         }
     }
 
@@ -2977,38 +3015,8 @@ impl App {
             self.layout_startup_panel(content);
         } else {
             let inner = content.inset(10, 10);
-            if self.focus_task.get() == UPDATE_INDEX {
-                let width = (inner.w - 10) / 2;
-                for (i, id) in UPDATE_OPTIONS.into_iter().enumerate() {
-                    self.place(
-                        id,
-                        B4 {
-                            x: inner.x + (width + 10) * i as i32,
-                            y: inner.y,
-                            w: width,
-                            h: 34,
-                        },
-                    );
-                }
-                self.place(
-                    DETAIL_BODY,
-                    B4 {
-                        y: inner.y + 44,
-                        h: inner.h - 96,
-                        ..inner
-                    },
-                );
-                if self.info.is_running() {
-                    self.place(
-                        INFO_STOP,
-                        B4 {
-                            x: inner.x,
-                            y: inner.bottom() - 40,
-                            w: 138,
-                            h: 36,
-                        },
-                    );
-                }
+            if update_slot(self.focus_task.get()) {
+                self.layout_update(inner);
             } else if self.focus_task.get() == 7 {
                 // Reserve three option rows, then let the instructions use the rest.
                 let note_h = (inner.h - 3 * 42).min(152);
@@ -3736,7 +3744,7 @@ impl App {
     unsafe fn paint_daily_cards(&self, hdc: HDC, g: &Geometry) {
         let focus = self.focus_task.get();
         let (_, content) = self.task_panel(g);
-        let supported = RUNNABLE_TASKS.contains(&focus);
+        let supported = focus < COUNT;
         let chip = RECT {
             left: g.middle.right() - 22 - 64,
             top: g.panel_title_y + 2,
@@ -4116,9 +4124,9 @@ impl App {
             self.draw_tab_item(ds, id);
         } else if SETTINGS_NAV.contains(&id) {
             self.draw_settings_nav(ds, id);
-        } else if id == CHECK_LOGIN || CHECK_TASKS.contains(&id) {
+        } else if task_index(id).is_some() {
             self.draw_check_item(ds, id);
-        } else if (REMOVE_TASK..TASK_END).contains(&id) {
+        } else if removed_index(id).is_some() {
             let enabled = ds.itemState & ODS_DISABLED_RAW == 0;
             let color = if !enabled {
                 DISABLED_TEXT
@@ -4139,6 +4147,7 @@ impl App {
             || MARKET_OPTION_IDS.contains(&id)
             || startup::STARTUP_CHECKS.contains(&id)
             || UPDATE_OPTIONS.contains(&id)
+            || EXTRA_CHECKS.contains(&id)
             || id == INFO_CURRENT
         {
             self.draw_checkbox(ds, id);
@@ -4149,8 +4158,8 @@ impl App {
         // Focus uses a soft accent ring instead of the old system-blue box.
         let focusable = !(id == DEVICES
             || id == CHECK_LOGIN
-            || CHECK_TASKS.contains(&id)
-            || (REMOVE_TASK..TASK_END).contains(&id));
+            || task_index(id).is_some()
+            || removed_index(id).is_some());
         if focusable && ds.hwndItem == GetFocus() {
             let gp = gfx(ds.hDC);
             if !gp.is_null() {
@@ -4412,7 +4421,7 @@ impl App {
         let hdc = ds.hDC;
         let rect = ds.rcItem;
         let enabled = (ds.itemState & ODS_DISABLED_RAW) == 0;
-        let supported = task_index(id).is_some_and(|i| RUNNABLE_TASKS.contains(&i));
+        let supported = task_index(id).is_some();
         let checked = supported && check_state(id);
         let focused = task_index(id) == Some(self.focus_task.get());
         let pressing = task_index(id).is_some_and(|i| self.daily.pressing(i));
@@ -4803,7 +4812,7 @@ impl App {
     unsafe fn set(&self, id: usize, text: &str) {
         let editable = matches!(
             id,
-            PATH | PORT | WALLPAPER_PATH | SORTIE_CHAPTER | SORTIE_STAGE
+            PATH | PORT | WALLPAPER_PATH | SORTIE_CHAPTER | SORTIE_STAGE | UPDATE_NAME | NAMES
         );
         if !editable {
             let mut cache = self.texts.borrow_mut();
@@ -5042,7 +5051,7 @@ impl App {
             let names = self
                 .daily
                 .selected()
-                .map(|i| TASKS[i].name)
+                .map(|i| self.row_name(i))
                 .collect::<Vec<_>>();
             let target = selected
                 .filter(|d| d.state == "device")
@@ -5055,8 +5064,8 @@ impl App {
             };
             let order = if check_state(CHECK_SORTIE) && !self.sortie_mode.get().available() {
                 "挑战尚未接入，请更换出击模式或取消勾选出击".into()
-            } else if check_state(CHECK_UPDATE) && update_mode().is_none() {
-                "请在“更新数据”中至少勾选一项识别，或取消勾选该任务".into()
+            } else if !self.valid_updates() {
+                "请检查更新数据的识别选项、指定伙伴和背包范围".into()
             } else if names.is_empty() {
                 "请勾选要运行的任务".into()
             } else {
@@ -5137,13 +5146,10 @@ impl App {
             on_battle && self.task_kind.get() == 10 && !self.push_stop.load(Ordering::Acquire),
         );
         let count = self.daily.runnable_count(sortie_mode);
-        let valid_update =
-            !check_state(CHECK_UPDATE) || UPDATE_OPTIONS.into_iter().any(check_state);
+        let valid_update = self.valid_updates();
         let runnable =
             count > 0 && valid_update && (!check_state(CHECK_SORTIE) || sortie_mode.available());
-        for id in UPDATE_OPTIONS {
-            self.set_enabled(id, idle && on_daily && focus == UPDATE_INDEX);
-        }
+        self.enable_update(idle, ready);
         if countdown {
             self.set(LOGIN, "取消电脑关机");
         } else {
@@ -5336,14 +5342,12 @@ impl App {
             (startup::ST_REPORT, 0) => self.startup_report(),
             (id, 0)
                 if UPDATE_OPTIONS.contains(&id)
-                    && self.tab.get() == PAGE_DAILY
-                    && self.focus_task.get() == UPDATE_INDEX =>
+                    || EXTRA_CHECKS.contains(&id)
+                    || matches!(id, UPDATE_ADV | UPDATE_RUN) =>
             {
-                set_check_state(id, !check_state(id));
-                InvalidateRect(self.control(id), ptr::null(), 0);
-                self.set(DETAIL_BODY, &update_note());
-                self.enable_actions();
+                self.edit_update(id)
             }
+            (UPDATE_NAME | NAMES, EN_CHANGE) => self.edit_update(id),
             (id, 0) if MARKET_OPTION_IDS.contains(&id) => {
                 let checked = !check_state(id);
                 set_check_state(id, checked);
@@ -5363,20 +5367,20 @@ impl App {
                 InvalidateRect(self.control(ADD_TASK), ptr::null(), 0);
             }
             (ADD_TASK, CBN_SELENDOK) if self.tab.get() == PAGE_DAILY => self.add_task(),
-            (id, 0)
-                if (REMOVE_TASK..CONTROL_LIMIT).contains(&id) && self.tab.get() == PAGE_DAILY =>
-            {
-                self.remove_task(id - REMOVE_TASK);
+            (id, 0) if removed_index(id).is_some() && self.tab.get() == PAGE_DAILY => {
+                if let Some(i) = removed_index(id) {
+                    self.remove_task(i);
+                }
             }
-            (id, 0) if id == CHECK_LOGIN || CHECK_TASKS.contains(&id) => {
+            (id, 0) if task_index(id).is_some() => {
                 let Some(index) = task_index(id).filter(|&i| self.daily.includes(i)) else {
                     return;
                 };
-                if RUNNABLE_TASKS.contains(&index) {
+                {
                     let checked = !check_state(id);
                     set_check_state(id, checked);
                     InvalidateRect(self.control(id), ptr::null(), 1);
-                    let name = TASKS[index].name;
+                    let name = self.row_name(index);
                     let text = if checked {
                         format!("已勾选“{name}”。")
                     } else if self.daily.runnable_count(self.sortie_mode.get()) > 0 {
@@ -5396,7 +5400,7 @@ impl App {
                     if self.visible_controls.get()[check] {
                         InvalidateRect(self.control(check), ptr::null(), 0);
                     }
-                    names.push(TASKS[index].name);
+                    names.push(self.row_name(index));
                 }
                 if id == ALL && !names.is_empty() {
                     self.append_log(&format!("已全选可执行任务（{}）。", names.join("、")));
@@ -5592,6 +5596,11 @@ impl App {
         InvalidateRect(self.hwnd, ptr::null(), 0);
     }
 
+    fn info_request(&self, device: &Device, i: usize, mut options: ScanOptions) -> Request {
+        options.name = self.row_name(i);
+        Request::Info(device.clone(), options, None)
+    }
+
     unsafe fn build_checked_requests(&self, device: &Device) -> Result<Vec<Request>, String> {
         let mut requests = Vec::new();
         for index in self.daily.selected() {
@@ -5611,9 +5620,12 @@ impl App {
                 6 => requests.push(Request::Quest(device.clone())),
                 7 => requests.push(Request::Market(device.clone(), market_options_from_state())),
                 8 => requests.push(Request::Sausage(device.clone())),
-                UPDATE_INDEX => {
-                    let mode = update_mode().ok_or("请至少选择一项要更新的数据。")?;
-                    requests.push(Request::Info(device.clone(), mode, None));
+                i if update_slot(i) => {
+                    let opts = self
+                        .update_options(i)
+                        .filter(ScanOptions::valid)
+                        .ok_or("请检查组件的识别范围。")?;
+                    requests.push(self.info_request(device, i, opts));
                 }
                 _ => {}
             }
@@ -5661,7 +5673,11 @@ impl App {
             app,
             device: device.clone(),
             path: self.text(PATH),
-            tasks: requests.iter().filter_map(Request::task_name).collect(),
+            tasks: requests
+                .iter()
+                .filter_map(Request::task_name)
+                .map(str::to_owned)
+                .collect(),
             purchases: requests
                 .iter()
                 .find_map(|request| match request {
@@ -5734,10 +5750,7 @@ impl App {
             _ => 0u8,
         };
         let start_msg = match &request {
-            Request::Info(_,mode,..) => match mode {
-                maa_xxl::user_info::Mode::Daily{roles,bag} => format!("更新数据 · 正在执行{}",update_label(*roles,*bag)),
-                _ => format!("正在执行{}…", self.text(self.info.tab.get())),
-            },
+            Request::Info(_,opts,..)=>format!("{} · 正在执行{}",opts.name,update_label(opts.roles,opts.bag)),
             Request::CloseGame(d) => format!("正在核对 {} 的目标应用并关闭游戏…", d.serial),
             Request::Refresh => "正在刷新设备列表…".to_string(),
             Request::Connect(port) => {
@@ -5848,7 +5861,10 @@ impl App {
         });
         self.login_shown_secs.set(0);
         if let Request::Info(_, mode, channel) = &mut request {
-            *channel = Some(self.begin_info(*mode));
+            *channel = Some(self.begin_info(maa_xxl::user_info::Mode::Daily {
+                roles: mode.roles,
+                bag: mode.bag,
+            }));
         }
         self.pending.replace(Some(receive));
         self.enable_actions();
@@ -6220,7 +6236,7 @@ impl App {
                 let mut queue = self.queue.borrow_mut();
                 let names = queue
                     .iter()
-                    .filter_map(|(request, _)| request.task_name())
+                    .filter_map(|(request, _)| request.task_name().map(str::to_owned))
                     .collect::<Vec<_>>();
                 queue.clear();
                 names

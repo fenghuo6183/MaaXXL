@@ -10,7 +10,19 @@ use windows_sys::Win32::UI::{
 
 // IDs 1–4 are shared by the task runner, shutdown and both update timers.
 pub(super) const TASK_DRAG_TIMER: usize = 5;
-const DEFAULT_ORDER: [usize; TASK_CONTROLS.len()] = [0, 1, 2, 6, 4, 8, 5, 7, 3, UPDATE_INDEX];
+const DEFAULT_ORDER: [usize; TASK_CONTROLS.len()] = {
+    let mut v = [0; COUNT];
+    let mut i = 0;
+    while i < COUNT {
+        v[i] = if i < UPDATE_INDEX {
+            [0, 1, 2, 6, 4, 8, 5, 7, 3][i]
+        } else {
+            i
+        };
+        i += 1;
+    }
+    v
+};
 
 #[derive(Clone, Copy)]
 struct Drag {
@@ -34,7 +46,7 @@ pub(super) struct DailyList {
 impl Default for DailyList {
     fn default() -> Self {
         Self {
-            removed: Cell::new(std::array::from_fn(|i| i == UPDATE_INDEX)),
+            removed: Cell::new(std::array::from_fn(|i| i >= UPDATE_INDEX)),
             order: Cell::new(DEFAULT_ORDER),
             top: Cell::new(0),
             page: Cell::new(0),
@@ -71,7 +83,7 @@ impl DailyList {
         }
     }
 
-    fn reveal(&self, index: usize) {
+    pub(super) fn reveal(&self, index: usize) {
         if let Some(row) = self.indices().position(|i| i == index) {
             self.top.set(
                 self.top
@@ -102,7 +114,7 @@ impl DailyList {
     }
 
     pub(super) fn runnable(&self) -> impl Iterator<Item = usize> + '_ {
-        self.indices().filter(|&i| RUNNABLE_TASKS.contains(&i))
+        self.indices()
     }
 
     // Off-screen rows still participate. Removed rows never do.
@@ -116,7 +128,7 @@ impl DailyList {
             .count()
     }
 
-    fn set_removed(&self, index: usize, removed: bool) {
+    pub(super) fn set_removed(&self, index: usize, removed: bool) {
         let mut items = self.removed.get();
         items[index] = removed;
         self.removed.set(items);
@@ -197,7 +209,7 @@ impl App {
         if tip.is_null() {
             return;
         }
-        for id in std::iter::once(ADD_TASK).chain(REMOVE_TASK..CONTROL_LIMIT) {
+        for id in std::iter::once(ADD_TASK).chain((0..COUNT).map(remove_id)) {
             let tool = TTTOOLINFOW {
                 cbSize: mem::size_of::<TTTOOLINFOW>() as u32,
                 uFlags: TTF_IDISHWND | TTF_SUBCLASS,
@@ -218,10 +230,8 @@ impl App {
     pub(super) unsafe fn refresh_add_task(&self) {
         let combo = self.control(ADD_TASK);
         SendMessageW(combo, CB_RESETCONTENT, 0, 0);
-        let missing = TASKS
-            .iter()
-            .enumerate()
-            .any(|(i, _)| !self.daily.includes(i));
+        let vacant = (UPDATE_INDEX..COUNT).find(|&i| !self.daily.includes(i));
+        let missing = vacant.is_some() || (0..UPDATE_INDEX).any(|i| !self.daily.includes(i));
         let placeholder = if missing {
             "添加任务"
         } else {
@@ -229,7 +239,12 @@ impl App {
         };
         SendMessageW(combo, CB_ADDSTRING, 0, wide(placeholder).as_ptr() as isize);
         for (i, task) in TASKS.iter().enumerate() {
-            if !self.daily.includes(i) {
+            let i = if i == UPDATE_INDEX {
+                vacant.unwrap_or(NO_TASK)
+            } else {
+                i
+            };
+            if i != NO_TASK && !self.daily.includes(i) {
                 let row = SendMessageW(combo, CB_ADDSTRING, 0, wide(task.name).as_ptr() as isize);
                 SendMessageW(combo, CB_SETITEMDATA, row as usize, i as isize);
             }
@@ -241,7 +256,7 @@ impl App {
         for (index, id) in TASK_CONTROLS.into_iter().enumerate() {
             let enabled = idle && self.daily.includes(index);
             EnableWindow(self.control(id), enabled.into());
-            EnableWindow(self.control(REMOVE_TASK + index), enabled.into());
+            EnableWindow(self.control(remove_id(index)), enabled.into());
         }
         EnableWindow(self.control(ADD_TASK), idle.into());
         let selectable = idle && self.daily.runnable().next().is_some();
@@ -257,31 +272,28 @@ impl App {
             return;
         }
         let index = SendMessageW(combo, CB_GETITEMDATA, row as usize, 0) as usize;
-        if index >= TASKS.len() || self.daily.includes(index) {
+        if index >= COUNT || self.daily.includes(index) {
             return;
         }
         self.daily.set_removed(index, false);
-        if index == UPDATE_INDEX {
-            for id in UPDATE_OPTIONS {
-                set_check_state(id, true);
-            }
+        if update_slot(index) {
+            self.set_update(index, ScanOptions::default());
         }
         self.daily.reveal(index);
         self.refresh_add_task();
         self.set_focus_task(index);
-        self.append_log(&format!("已添加“{}”，尚未勾选。", TASKS[index].name));
+        self.append_log(&format!("已添加“{}”，尚未勾选。", self.row_name(index)));
     }
 
     pub(super) unsafe fn remove_task(&self, index: usize) {
         if !self.daily.includes(index) {
             return;
         }
+        let name = self.row_name(index);
         let previous = self.daily.indices().position(|i| i == index);
         self.daily.set_removed(index, true);
-        if index == UPDATE_INDEX {
-            for id in UPDATE_OPTIONS {
-                set_check_state(id, false);
-            }
+        if update_slot(index) {
+            self.remove_update(index);
         }
         if TASK_CONTROLS[index] == CHECK_MARKET {
             for id in MARKET_OPTION_IDS {
@@ -301,10 +313,7 @@ impl App {
         if focus == NO_TASK {
             SetFocus(self.control(ADD_TASK));
         }
-        self.append_log(&format!(
-            "已移除“{}”，可从“添加任务”加回。",
-            TASKS[index].name
-        ));
+        self.append_log(&format!("已移除“{}”，可从“添加任务”加回。", name));
     }
 
     unsafe fn scroll_to(&self, top: i32) {
@@ -487,6 +496,7 @@ impl App {
             self.cancel_task_drag();
             ReleaseCapture();
             if changed {
+                self.daily_changed();
                 let position = self
                     .daily
                     .indices()
@@ -495,7 +505,7 @@ impl App {
                     + 1;
                 self.append_log(&format!(
                     "已调整任务顺序：“{}”现在排在第 {position} 项。",
-                    TASKS[drag.task].name
+                    self.row_name(drag.task)
                 ));
             }
             self.set_focus_task(drag.task);
@@ -574,7 +584,7 @@ impl App {
                 },
             );
             self.place(
-                REMOVE_TASK + index,
+                remove_id(index),
                 B4 {
                     x: g.left.right() - 42 - scroll_width,
                     y,
