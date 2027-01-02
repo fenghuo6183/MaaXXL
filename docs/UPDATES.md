@@ -42,7 +42,7 @@ python -X utf8 -B tests/windows_auto_update.py dist/program/MaaXXL.exe
 
 `resources` 分支会生成 `resources.json` 和全部分类资源包 `MaaXXL-resources-<id>.zip`，每个 ZIP 使用 Store 方式，内含 `VERSION`、`ID` 和该分类目录下的全部允许 PNG。资源清单最多 16 个包，每个包 1 字节至 16 MiB；程序文件上限 128 MiB，清单上限 64 KiB。
 
-交付 ZIP 的目录布局为：根目录 `MaaXXL.exe`、`program.json`、`README.md`、`LICENSE`、`NOTICE`；`resource/` 内含 `resources.json` 与全部分类资源包；`config/`、`data/`、`cache/`、`logs/` 各带一份 `README.txt` 说明用途。客户端会优先使用解压目录旁的 `config/`、`data/updates/` 与 `logs/MaaXXL.log`；直接运行未带该目录布局的开发构建时仍使用 `%LOCALAPPDATA%\MaaXXL`。
+交付 ZIP 的目录布局为：根目录 `MaaXXL.exe`、`program.json`、`README.md`、`LICENSE`、`NOTICE`；`resource/` 内含 `resources.json` 与全部分类资源包；`config/`、`data/`、`cache/`、`logs/` 各带一份 `README.txt` 说明用途；其中 `cache/` 为预留目录，当前版本运行缓存保存在内存中，不在该目录写入临时文件。客户端会优先使用解压目录旁的 `config/`、`data/updates/` 与 `logs/MaaXXL.log`；直接运行未带该目录布局的开发构建时仍使用 `%LOCALAPPDATA%\MaaXXL`。
 
 窗口复验使用隔离的应用数据和临时测试版本号，并设置 `MAAXXL_NO_AUTO_UPDATE=1` 隔离启动自动检查；通过实际文件选择框确认程序与多分类资源互不影响、部分失败不阻止其余包、校验失败不落盘、重启后启用、恢复以及损坏回退。不会运行保存的测试版、连接真实设备或发布文件。`windows_auto_update.py` 需要能访问 GitHub Releases，不设置该开关，检查真实启动后台检查、下载暂存、状态提示与重启生效；网络不可达时测试失败而不是跳过。完整窗口回归另见 [开发与验收指南](DEVELOPMENT.md)。
 
