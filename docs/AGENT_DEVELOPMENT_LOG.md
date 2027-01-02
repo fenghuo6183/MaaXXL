@@ -317,6 +317,20 @@
 | 2027-01-02T07:22:02Z | Codex | 2027-01-02-1502-daily-update | END | S26 | 验证最终源码 | done | cargo test [202, 0, 3]（通过、失败、忽略）；user_info 含实拍回放 4 项及 release 实窗 5 组通过，正常退出。 |
 | 2027-01-02T07:22:02Z | Codex | 2027-01-02-1502-daily-update | BEGIN | S29 | 提交实现、文档与测试 | started | git add 明确清单、git diff --cached --check、git commit |
 | 2027-01-02T07:22:03Z | Codex | 2027-01-02-1502-daily-update | END | S29 | 提交实现、文档与测试 | done | 实现 01bdfd9，限定 12 个路径，严格日志和暂存区检查已通过。 |
+| 2027-01-02T07:22:04Z | Codex | 2027-01-02-1502-daily-update | BEGIN | S30 | 集成并标注交付版本 | started | main 干净工作树、git merge --no-ff、git tag -a |
+| 2027-01-02T07:22:05Z | Codex | 2027-01-02-1502-daily-update | END | S30 | 集成并标注交付版本 | done | 主线 47677780936b2599b254dbd37a9dff86f2d8a68c，标签 task-2027-01-02-1502-daily-update 回读一致，主线干净。 |
+| 2027-01-02T07:22:05Z | Codex | 2027-01-02-1502-daily-update | BEGIN | S31 | 从干净主线打包 | started | python -X utf8 -B tools/package.py |
+| 2027-01-02T07:22:43Z | Codex | 2027-01-02-1502-daily-update | END | S31 | 从干净主线打包 | done | 完成/MaaXXL-000023-20270102-152222-47677780936b.zip，SHA-256 3e2b84a3d7713501224dadd1f4182c56651dabc9d856fa151f68ca96c9e91dd6。 |
+| 2027-01-02T07:22:43Z | Codex | 2027-01-02-1502-daily-update | BEGIN | S32 | 解压复核程序和资源 | started | work/daily/verify_package.py、program.json 和 resource/resources.json |
+| 2027-01-02T07:22:44Z | Codex | 2027-01-02-1502-daily-update | END | S32 | 解压复核程序和资源 | done | 核对 README 提交号、程序及 10 个资源包大小、摘要、ID、VERSION、CRC，两份清单和便携目录一致。 |
+| 2027-01-02T07:22:44Z | Codex | 2027-01-02-1502-daily-update | BEGIN | S33 | 直接启动解压目录程序复验 | started | work/daily/verify_portable.py、模拟 ADB、离线回放 |
+| 2027-01-02T07:23:48Z | Codex | 2027-01-02-1502-daily-update | END | S33 | 直接启动解压目录程序复验 | done | 隔离桌面原路径启动解压后的 MaaXXL.exe，三种组合返回大厅、分类结果、单项回放、停止和设备隔离共 5 组通过。仅模拟 ADB，未连接真机。 |
+| 2027-01-02T07:23:48Z | Codex | 2027-01-02-1502-daily-update | BEGIN | S34 | 复检交付、版本和远程可见性 | started | git diff、git tag、gh repo view、work/daily/recheck.py |
+| 2027-01-02T07:23:52Z | Codex | 2027-01-02-1502-daily-update | END | S34 | 复检交付、版本和远程可见性 | done | git 版本及功能文件与标签一致，校验交付摘要、测试结果与实窗截图。gh repo view 核实 origin 为公开库，按授权不推送、不发布。 |
+| 2027-01-02T07:24:21Z | Codex | 2027-01-02-1502-daily-update | BEGIN | S35 | 以标准测试报告登记交付验收 | started | 旧脚本自定义输出未被进度工具识别，使用 unittest 复检交付及实际程序回放证据 |
+| 2027-01-02T07:24:36Z | Codex | 2027-01-02-1502-daily-update | END | S35 | 以标准测试报告登记交付验收 | done | unittest 实测包清单、合入版本和实窗记录，再执行 user_info 原图用例，desk verify 已通过。 |
+| 2027-01-02T07:25:03Z | Codex | 2027-01-02-1502-daily-update | BEGIN | S36 | 收尾归档前核对验收、变更与推送范围 | started | desk finish、只合入开发日志，保留交付标签，公开 origin 不推送 |
+| 2027-01-02T07:25:03Z | Codex | 2027-01-02-1502-daily-update | END | S36 | 收尾归档前核对验收、变更与推送范围 | done | 交接单 1/1，功能 01bdfd9 与日志 55221f2 已在主线 4767778；验收后仅追加本日志。任务分支保留，公开 origin 未推送。 |
 
 ## DeepSeek
 
